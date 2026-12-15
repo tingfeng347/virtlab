@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build() -> Path:
     include = Path(mujoco.__file__).resolve().parent / "include"
-    source = ROOT / "native" / "runtime.cpp"
+    sources = sorted((ROOT / "native").glob("*.cpp"))
     system = platform.system()
     suffix = {"Windows": ".dll", "Darwin": ".dylib"}.get(system, ".so")
     out = ROOT / "virtlab" / "physics" / ("virtlab_runtime" + suffix)
@@ -27,21 +27,24 @@ def build() -> Path:
                 "/LD",
                 "/std:c++20",
                 "/O2",
+                "/fp:precise",
+                "/utf-8",
                 "/EHsc",
                 f"/I{include}",
-                str(source),
+                *map(str, sources),
                 f"/Fe:{target}",
             ]
         else:
             command = shlex.split(os.environ.get("CXX", "c++")) + [
                 "-std=c++20",
                 "-O3",
+                "-ffp-contract=off",
                 "-fPIC",
                 "-fvisibility=hidden",
                 "-dynamiclib" if system == "Darwin" else "-shared",
                 "-I",
                 str(include),
-                str(source),
+                *map(str, sources),
                 "-o",
                 str(target),
             ]
