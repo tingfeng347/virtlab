@@ -1,5 +1,7 @@
 """Scene edits, Agent previews and the matching debug inspector."""
 
+import mujoco as mj
+import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox, QSlider, QStyle, QStyleOptionSlider, QToolButton
@@ -9,6 +11,7 @@ from virtlab.agent import propose
 from virtlab.desktop.window import Workbench
 from virtlab.project import Project
 from virtlab.robots import builtin
+from virtlab.runs import Episode
 
 
 @pytest.fixture
@@ -134,3 +137,41 @@ def test_scene_does_not_offer_edits_that_the_model_will_ignore(bench):
     w.after_edit()
     buttons = {b.accessibleName(): b for b in w.page.bottom.findChildren(QToolButton)}
     assert buttons["Panda"].isEnabled() and not buttons["收纳盒"].isEnabled()
+
+
+def test_replay_properties_follow_recorded_poses_including_added_blocks(bench):
+    w = bench
+    w.add_box({"position": [0.22, 0.18, 0.17], "rotation": [15, 90, 45]})
+    rid = Episode(w.project, place_offset=(0, -0.094), interval=0.2).finish()
+    w.ui.update(debug=rid, debug_time=0)
+    w.switch("debug")
+    for key, time in (("cube3", 0), ("cube3", 8.2), ("cube", 8.2), ("cube", 4.2)):
+        w.select(key)
+        w.seek(time)
+        start = w.world.model.joint(key + "_joint").qposadr[0]
+        pose = w.frame["qpos"][start : start + 7]
+        fields = w.page.inspector.fields
+        pos = [float(fields["position", i].text()) for i in range(3)]
+        angles = [float(fields["rotation", i].text()) for i in range(3)]
+        assert pos == pytest.approx(pose[:3], abs=0.00051)
+        quat = np.empty(4)
+        mj.mju_euler2Quat(quat, np.radians(angles), "xyz")
+        # The same rotation can be represented by either quaternion sign.
+        assert abs(quat @ pose[3:]) > 1 - 1e-6
+
+
+def test_live_recording_updates_agent_time_without_rebinding_a_draft(bench, qtbot):
+    w = bench
+    w.start_record()
+    w.toggle_agent()
+    w.step()
+    assert w.chat.ref.text().endswith("0.02 s")
+    qtbot.keyClicks(w.chat.input, "wasd cv")
+    w.step()
+    assert w.current_time() == 0.04 and not w.teleop.held
+    assert w.chat.ref.text().endswith("0.02 s") and w.chat.change.isVisible()
+    qtbot.mouseClick(w.chat.change, Qt.LeftButton)
+    assert w.chat.ref.text().endswith("0.04 s") and not w.chat.change.isVisible()
+    w.stop_record()
+    assert w.chat.input.toPlainText() == "wasd cv"
+    assert w.chat.change.isVisible() and w.chat.session["ref"]["run"] is None

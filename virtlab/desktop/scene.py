@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from functools import partial
 from pathlib import Path
 
 import mujoco as mj
+import numpy as np
 from PySide6.QtCore import QEvent, QLocale, QObject, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QDoubleValidator, QFontMetrics, QPixmap
 from PySide6.QtWidgets import (
@@ -356,6 +358,20 @@ class ObjectTree:
             )
 
 
+def _xyz_degrees(quat):
+    """Invert the scene's intrinsic xyz Euler convention for recorded free joints."""
+    r = np.empty(9)
+    mj.mju_quat2Mat(r, np.asarray(quat, dtype=float))
+    cos_y = math.hypot(r[0], r[1])
+    y = math.atan2(r[2], cos_y)
+    if cos_y > 1e-8:
+        x, z = math.atan2(-r[5], r[8]), math.atan2(-r[1], r[0])
+    else:
+        # At ±90° only a combined X/Z angle is observable.
+        x, z = 0, math.atan2(r[3], r[4])
+    return np.degrees((x, y, z))
+
+
 class Inspector:
     def __init__(self, host):
         self.host = host
@@ -702,14 +718,18 @@ class Inspector:
             if field == "joint" and (host.playing or not w.hasFocus()):
                 with QSignalBlocker(w):
                     w.setValue(frame["qpos"][i])
-            if (
-                host.mode == "debug"
-                and field == "position"
-                and self.key in ("cube", "spare", "bin")
-                and not self.object["fixed"]
-            ):
-                j = host.world.model.joint(self.key + "_joint")
-                w.setText(f"{frame['qpos'][j.qposadr[0] + i]:.3f}".replace("-0.000", "0.000"))
+        if (
+            host.mode == "debug"
+            and ("position", 0) in self.fields
+            and self.object["kind"] in ("box", "bin", "table")
+            and not self.object["fixed"]
+        ):
+            start = host.world.model.joint(self.key + "_joint").qposadr[0]
+            pose = frame["qpos"][start : start + 7]
+            angles = _xyz_degrees(pose[3:])
+            for i in range(3):
+                self.fields["position", i].setText(f"{pose[i]:z.3f}")
+                self.fields["rotation", i].setText(f"{angles[i]:z.1f}")
 
 
 def library(host):
@@ -833,6 +853,8 @@ class ScenePage:
         self.center.display(self.host.world.model, self.host.frame)
         if not self.host.ui.get("agent"):
             self.inspector.draw()
+        elif self.host.recording and self.host.chat:
+            self.host.chat.refresh()
         if self.timeline:
             self.timeline.update()
 
