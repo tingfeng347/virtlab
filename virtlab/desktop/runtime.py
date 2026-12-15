@@ -164,7 +164,10 @@ class Transport:
             status = jobs.get_job(self.project, j)["status"]
             if status == "completed":
                 return self.page.evaluate()
-            jobs.request(self.project, j, "pause" if status in jobs.ACTIVE else "resume")
+            try:
+                jobs.request(self.project, j, "pause" if status in jobs.ACTIVE else "resume")
+            except (ValueError, RuntimeError, OSError) as exc:
+                self.message(str(exc))
             self.page.refresh()
             return
         if not self.playing and self.current_time() >= self.duration() - 0.0001:

@@ -278,7 +278,11 @@ class Actions:
                     if m["type"] == "box":
                         self.add_box(m["config"])
                     else:
-                        job = jobs.submit(self.project, **m["config"])
+                        try:
+                            job = jobs.submit(self.project, **m["config"])
+                        except (ValueError, RuntimeError, OSError) as exc:
+                            self.message(str(exc))
+                            return
                         self.ui["job"] = job
                         self.switch("training")
 
@@ -348,8 +352,9 @@ class Actions:
             self.project.edit({key: patch}, base=self.state["revision"])
         except ValueError as exc:
             self.message(str(exc))
-        else:
-            self.ui["scene_selection"] = key if patch else "bin"
+            self.refresh()
+            return
+        self.ui["scene_selection"] = key if patch else "bin"
         self.after_edit()
 
     def after_edit(self):
