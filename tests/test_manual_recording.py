@@ -1,13 +1,12 @@
 """Follow a hand-operated pick through Qt recording, labelling and reopen."""
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from virtlab.access import Preferences
 from virtlab.desktop.window import Workbench
 from virtlab.project import Project
-
 
 pytestmark = pytest.mark.integration
 
@@ -17,7 +16,7 @@ def recording(qtbot, tmp_path):
     project = Project.create(tmp_path / "manual")
     prefs = Preferences(tmp_path / "preferences")
     host = Workbench(project, {"confirm_exit": False, "restore_layout": True}, prefs)
-    qtbot.addWidget(host)
+    qtbot.addWidget(host, before_close_func=lambda widget: widget.stop_record())
     host.show()
     host.activateWindow()
     qtbot.waitUntil(host.isActiveWindow)
@@ -132,3 +131,34 @@ def test_mouse_drag_grasp_and_release_times_survive_annotation_and_reopen(qtbot,
         assert reopened.current_time() == segment["start"]
         assert [v.request[1] for v in page.views] == [segment["start"]] * 3
     reopened.close()
+
+
+def test_key_release_with_shift_stops_motion(recording, qtbot):
+    view = recording.page.center
+    y = recording.teleop.command[1]
+    qtbot.keyPress(view, Qt.Key_W)
+    qtbot.keyClick(view, Qt.Key_Period)
+    moved = recording.teleop.command[1]
+    assert moved > y
+    qtbot.keyPress(view, Qt.Key_Shift)
+    qtbot.keyRelease(view, Qt.Key_W, Qt.ShiftModifier)
+    qtbot.keyRelease(view, Qt.Key_Shift)
+    qtbot.keyClick(view, Qt.Key_Period)
+    assert recording.teleop.command[1] == moved
+    assert not recording.teleop.held
+
+
+def test_drag_keeps_height_from_held_key(recording, qtbot):
+    view = recording.page.center
+    start = view.renderer.projection.point(recording.frame["ee"]).toPoint()
+    qtbot.mousePress(view, Qt.LeftButton, pos=start)
+    x, _, z, _ = recording.teleop.command
+    qtbot.keyPress(view, Qt.Key_E)
+    for step in range(5):
+        point = start + QPoint(4 * step, 0)
+        qtbot.mouseMove(view, point)
+        qtbot.keyClick(view, Qt.Key_Period)
+    qtbot.keyRelease(view, Qt.Key_E)
+    qtbot.mouseRelease(view, Qt.LeftButton, pos=point)
+    assert recording.teleop.command[0] > x
+    assert recording.teleop.command[2] == pytest.approx(z + 5 * 0.18 / recording.world.frequency)
