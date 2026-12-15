@@ -296,7 +296,7 @@ class AdvancedPages:
             self._key = text
             if self._models:
                 self._discovered_models([])
-            self._service_result.clear()
+            self._set_probe_status()
 
         key.textChanged.connect(edit_key)
 
@@ -308,7 +308,7 @@ class AdvancedPages:
                 key.clear()
                 if self._models:
                     self._discovered_models([])
-                self._service_result.clear()
+                self._set_probe_status()
 
         address.textChanged.connect(change_address)
         h.addWidget(key, 1)
@@ -338,6 +338,10 @@ class AdvancedPages:
             box.lineEdit().textEdited.connect(
                 lambda text, r=role: self.draft["models"].update({r: text.strip()})
             )
+            # After typing, reselecting the current row only emits activated.
+            box.activated.connect(
+                lambda index, r=role, b=box: self.draft["models"].update({r: b.itemData(index)})
+            )
             box.setToolTip(t("可直接输入模型 ID", "Type a model ID or choose one from the list"))
             self.model_inputs.append(box)
             add(t(zh, en), box, 49)
@@ -350,7 +354,7 @@ class AdvancedPages:
             height=65,
             rule=False,
         )
-        self._service_result = line()
+        self._service_result = line(t(*self._probe_status))
         self._service_result.setObjectName("serviceResult")
         self._service_result.setWordWrap(True)
         self.form.addWidget(self._service_result)
@@ -377,7 +381,14 @@ class AdvancedPages:
             value, ("", "", defaults()["models"], [])
         )
         self.draft.update(endpoint=endpoint, models=models)
+        self._set_probe_status()
         self.select("agent")
+
+    def _set_probe_status(self, zh="", en=""):
+        # The page is recreated when changing categories or the interface language.
+        self._probe_status = (zh, en)
+        if self.category == "agent":
+            self._service_result.setText(self.t(zh, en))
 
     def _valid_service(self, testing=False):
         url = self.draft["endpoint"]
@@ -413,8 +424,8 @@ class AdvancedPages:
     def _test_connection(self):
         if self._testing or not self._valid_service(True):
             return
-        endpoint, key = self.draft["endpoint"], self._key
-        self._service_result.setText(self.t("正在连接…", "Connecting…"))
+        provider, endpoint, key = self.draft["provider"], self.draft["endpoint"], self._key
+        self._set_probe_status("正在连接…", "Connecting…")
         self.test_button.setEnabled(False)
         result = self._testing = _POOL.submit(model_request, endpoint, key, timeout=6)
         timer = QTimer(self)
@@ -427,7 +438,7 @@ class AdvancedPages:
             self._testing = None
             if self.category == "agent":
                 self.test_button.setEnabled(True)
-            if (endpoint, key) != (self.draft["endpoint"], self._key):
+            if (provider, endpoint, key) != (self.draft["provider"], self.draft["endpoint"], self._key):
                 return
             try:
                 models = result.result()
@@ -436,19 +447,15 @@ class AdvancedPages:
                     for m in models
                     if isinstance(m, str) and 0 < len(m) < 256 and not (key and key in m)
                 )
-                if self.category == "agent":
-                    self._service_result.setText(
-                        self.t("连接成功", "Connected")
-                        + f" · {len(self._models)} "
-                        + self.t("个模型", "models")
-                    )
+                count = len(self._models)
+                noun = "model" if count == 1 else "models"
+                self._set_probe_status(f"连接成功 · {count} 个模型", f"Connected · {count} {noun}")
             except (OSError, HTTPException, ValueError, KeyError, TypeError, RuntimeError) as exc:
-                if self.category == "agent":
-                    self._service_result.setText(
-                        self.t("连接失败，请检查服务地址或密钥", "Connection failed. Check URL and key.")
-                        + " · "
-                        + type(exc).__name__
-                    )
+                reason = type(exc).__name__
+                self._set_probe_status(
+                    f"连接失败，请检查服务地址或密钥 · {reason}",
+                    f"Connection failed. Check URL and key. · {reason}",
+                )
 
         timer.timeout.connect(check)
         timer.start(70)

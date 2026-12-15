@@ -95,11 +95,17 @@ class _Number(QDoubleSpinBox):
 
 
 def _folder(value):
-    """Keep a new folder valid, but reject bad home expansions and regular files."""
+    """A new directory is valid only beneath an existing directory."""
     try:
         path = Path(value).expanduser()
-        if path.is_absolute() and (not path.exists() or path.is_dir()):
-            return path
+        if not path.is_absolute() or "\0" in str(path):
+            return None
+        ancestor = path
+        while not ancestor.exists():
+            if ancestor == ancestor.parent or ancestor.is_symlink():
+                return None
+            ancestor = ancestor.parent
+        return path if ancestor.is_dir() else None
     except (ValueError, OSError, RuntimeError):
         pass
     return None
@@ -115,6 +121,7 @@ class Settings(QDialog, AdvancedPages):
         self._services = {}
         self._models = []
         self._testing = None
+        self._probe_status = ("", "")
         self._searches = {}
         self._scrolls = {}
         self._selected_plugin = "urdf"
@@ -479,7 +486,6 @@ class Settings(QDialog, AdvancedPages):
         self.hex.setObjectName("hex")
         self.hex.setFixedHeight(32)
         self.hex.setFixedWidth(144 if self.width() >= 870 else 119)
-        self.hex.setMaxLength(7)
         self.hex.requested.connect(self.open_picker)
         self.hex.textEdited.connect(self._edit_hex)
         self.hex.returnPressed.connect(self._commit_hex)
@@ -745,6 +751,7 @@ class Settings(QDialog, AdvancedPages):
             self._key = ""
             self._services.clear()
             self._models = []
+            self._set_probe_status()
         if self.category == "plugins":
             for k in self.draft["extensions"]:
                 values["plugins"][k] = {
@@ -792,7 +799,12 @@ class Settings(QDialog, AdvancedPages):
         if _folder(self.draft["project_dir"]) is None:
             self.select("general")
             QMessageBox.warning(
-                self, self.windowTitle(), t("请选择完整的项目目录", "Choose an absolute project folder")
+                self,
+                self.windowTitle(),
+                t(
+                    "请选择完整的项目目录，路径中不能包含普通文件。",
+                    "Choose an absolute project folder. No part of its path can be a regular file.",
+                ),
             )
             return
         sim = self.draft["simulation"]
