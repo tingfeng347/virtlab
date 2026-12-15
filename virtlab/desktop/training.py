@@ -1,0 +1,773 @@
+"""Training dock. Read progress and immutable snapshots from the detached worker."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QHeaderView,
+    QInputDialog,
+    QLineEdit,
+    QMenu,
+    QProgressBar,
+    QProgressDialog,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
+from .. import jobs, runs
+from ..learning import SkillLibrary, load_policy
+from ..learning.train import DEFAULTS
+from ..storage import child
+from .charts import CameraView, Item, Plot, Records, bottom, header
+from .common import icon, line, panel
+
+
+def _buttons(host, dialog, text):
+    box = QDialogButtonBox()
+    accept = box.addButton(text, QDialogButtonBox.AcceptRole)
+    accept.setObjectName("primary")
+    accept.setDefault(True)
+    box.addButton(host.t("取消", "Cancel"), QDialogButtonBox.RejectRole)
+    box.accepted.connect(dialog.accept)
+    box.rejected.connect(dialog.reject)
+    return box, accept
+
+
+def _integers(lo, hi, value):
+    field = QSpinBox()
+    field.setRange(lo, hi)
+    field.setValue(value)
+    return field
+
+
+def _step(metric):
+    count = metric["steps"]
+    return f"step_{count // 1000:03d}k" if count and count % 1000 == 0 else f"step_{count:06d}"
+
+
+def _status(host, state):
+    return host.t(
+        *{
+            "queued": ("等待中", "Queued"),
+            "running": ("训练中", "Training"),
+            "pausing": ("正在暂停", "Pausing"),
+            "paused": ("已暂停", "Paused"),
+            "stopping": ("正在停止", "Stopping"),
+            "stopped": ("已停止", "Stopped"),
+            "completed": ("训练完成", "Completed"),
+            "failed": ("训练失败", "Failed"),
+            "interrupted": ("已中断", "Interrupted"),
+        }.get(state, ("未开始", "Not started"))
+    )
+
+
+def _separator(host):
+    separator = line()
+    separator.setFixedHeight(1)
+    separator.setStyleSheet(f"background:{host.colors['line']}; margin:0 10px")
+    return separator
+
+
+def _table(host, columns):
+    table = QTableWidget(0, columns)
+    table.verticalHeader().hide()
+    table.horizontalHeader().hide()
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+    table.verticalHeader().setDefaultSectionSize(36)
+    table.setShowGrid(False)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+    table.setStyleSheet(
+        "QTableWidget {border:0; background:transparent}"
+        "QTableWidget::item {padding:0 10px; border-bottom:1px solid " + host.colors["line"] + "}"
+    )
+    return table
+
+
+class Training:
+    def __init__(self, host):
+        self.host, self.project, self.ui, self.t = host, host.project, host.ui, host.t
+        self.task = None
+        self.tasks = []
+        self.history = []
+        self._preview_world = None
+        self._preview_key = None
+        self._world_job = None
+        self.left = self._left()
+        self.center = self._center()
+        self.right = self._right()
+        self.logs = _table(host, 2)
+        self.logs.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.logs.setColumnWidth(0, 160)
+        self.bottom = bottom(host, [(None, self.t("日志", "Logs"))], [self.logs], "training_tab")
+        self.refresh()
+
+    def _left(self):
+        host, t = self.host, self.t
+        left, column = panel(gap=6)
+        top, box = panel(name="dock")
+        box.addWidget(
+            header(
+                host,
+                t("训练任务", "Training jobs"),
+                ("plus", t("新建训练", "New training"), self.new_job),
+            )
+        )
+        self.job_list = Records(host, "training-jobs", self.select_job)
+        self.job_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.job_list.customContextMenuRequested.connect(self._context)
+        box.addWidget(self.job_list, 1)
+        column.addWidget(top, 56)
+        lower, box = panel(name="dock")
+        self.snapshots = Records(host, "training-checkpoints", self.select_checkpoint, indent=False)
+        self.snapshots.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.snapshots.customContextMenuRequested.connect(lambda pos: self._context(pos, True))
+        self.snapshots.itemDoubleClicked.connect(lambda _: self.compare())
+        self._lower = lower
+        box.addWidget(
+            header(
+                host,
+                t("检查点", "Checkpoints"),
+                ("chevron-down", t("展开或折叠", "Expand / collapse"), self._collapse),
+            )
+        )
+        box.addWidget(self.snapshots, 1)
+        column.addWidget(lower, 44)
+        self._collapse(toggle=False)
+        return left
+
+    def _collapse(self, toggle=True):
+        key = "checkpoints_collapsed"
+        if toggle:
+            self.ui[key] = not self.ui.get(key)
+        self._lower.setMaximumHeight(39 if self.ui.get(key) else 16777215)
+
+    def _center(self):
+        host, t, c = self.host, self.t, self.host.colors
+        center, body = panel(name="dock")
+        bar, row = panel(horizontal=True, name="header", margins=(15, 0, 12, 0), gap=10)
+        bar.setFixedHeight(43)
+        self.job_name = line(size=18)
+        self.steps = line()
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 10000)
+        self.progress.setTextVisible(False)
+        self.progress.setMinimumWidth(24)
+        self.progress.setMaximumWidth(310)
+        self.progress.setFixedHeight(5)
+        self.progress.setStyleSheet(
+            "QProgressBar{border:0;border-radius:2px;background:" + c["line"] + "}"
+            "QProgressBar::chunk{border-radius:2px;background:" + c["accent"] + "}"
+        )
+        row.addWidget(self.job_name, 1)
+        row.addWidget(self.steps)
+        row.addWidget(self.progress, 2)
+        self.primary, self.secondary = QPushButton(), QPushButton()
+        for button, slot in ((self.primary, self._primary), (self.secondary, self._secondary)):
+            button.setMinimumWidth(75)
+            button.setFixedHeight(30)
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        body.addWidget(bar)
+        self.reward = Plot(
+            host, t("平均回报", "Mean return"), training=True, select=self._graph_selected
+        )
+        self.success = Plot(
+            host, t("成功率", "Success rate"), training=True, percent=True, select=self._graph_selected
+        )
+        body.addWidget(self.reward, 52)
+        body.addWidget(_separator(host))
+        body.addWidget(self.success, 48)
+        return center
+
+    def _right(self):
+        host, t = self.host, self.t
+        right, column = panel(gap=6)
+        top, box = panel(name="dock")
+        box.addWidget(header(host, t("训练配置", "Training setup")))
+        self.fields = []
+        form = QFormLayout()
+        form.setContentsMargins(14, 10, 10, 16)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(8)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        for i, name in enumerate(
+            [
+                t("算法", "Algorithm"),
+                t("并行环境", "Environments"),
+                t("学习率", "Learning rate"),
+                t("批量大小", "Batch size"),
+                t("设备", "Device"),
+                t("随机种子", "Random seed"),
+            ]
+        ):
+            label = line(name)
+            label.setMinimumWidth(104)
+            field = QComboBox() if i in (0, 4) else QLineEdit()
+            if isinstance(field, QLineEdit):
+                field.setReadOnly(True)
+            field.setAccessibleName(name)
+            field.setFixedHeight(max(27, field.fontMetrics().height() + 5))
+            field.setToolTip(
+                t(
+                    "已固定的训练配置。新建训练可修改。",
+                    "Frozen configuration. Create a job to change it.",
+                )
+            )
+            self.fields.append(field)
+            form.addRow(label, field)
+        box.addLayout(form)
+        column.addWidget(top)
+        preview, box = panel(name="dock")
+        bar = header(
+            host,
+            t("训练预览", "Training preview"),
+            ("chevron-down", t("展开或折叠", "Expand / collapse"), self._toggle_preview),
+        )
+        box.addWidget(bar)
+        surface, layout = panel(margins=(5, 7, 5, 4))
+        self.preview = CameraView(host)
+        self.preview.setAccessibleName(t("训练预览", "Training preview"))
+        self.preview_timer = QTimer(self.preview)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.timeout.connect(self._render)
+        self.preview.reflow = lambda: self.preview_timer.start(70)
+        layout.addWidget(self.preview, 1)
+        box.addWidget(surface, 1)
+        self.preview_surface = surface
+        surface.setVisible(not self.ui.get("hide_training_preview", False))
+        column.addWidget(preview, 1)
+        return right
+
+    def _toggle_preview(self):
+        hide = self.ui["hide_training_preview"] = not self.ui.get("hide_training_preview", False)
+        self.preview_surface.setVisible(not hide)
+        if not hide:
+            self.preview_timer.start(0)
+
+    def _context(self, position, snapshot=False):
+        view = self.snapshots if snapshot else self.job_list
+        item = view.itemAt(position)
+        if item is None:
+            return
+        key = item.data(Qt.UserRole)
+        if key == "root":
+            return
+        if snapshot:
+            self.select_checkpoint(key)
+        else:
+            self.select_job(key)
+        menu = QMenu(self.host)
+        for title, slot in [
+            (self.t("对比检查点", "Compare checkpoints"), self.compare),
+            (self.t("独立评测", "Evaluate policy"), self.evaluate),
+            (self.t("发布为技能", "Publish skill"), self.publish),
+        ]:
+            menu.addAction(title, slot).setEnabled(bool(self.history))
+        menu.exec(view.viewport().mapToGlobal(position))
+
+    def _primary(self):
+        if not self.task:
+            self.new_job()
+        elif self.task["status"] == "completed":
+            self.evaluate()
+        else:
+            action = "pause" if self.task["status"] in jobs.ACTIVE else "resume"
+            self._request(action)
+
+    def _secondary(self):
+        if self.task and self.task["status"] in jobs.ACTIVE | {"paused"}:
+            self._request("stop")
+        else:
+            self.new_job()
+
+    def _request(self, action):
+        try:
+            jobs.request(self.project, self.task["id"], action)
+            self.refresh()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.host.message(str(exc))
+
+    def select_job(self, key):
+        if key == "root":
+            self.ui["training_folded"] = not self.ui.get("training_folded", False)
+        else:
+            self.ui.update(job=key, checkpoint=None)
+        self.refresh()
+
+    def select_checkpoint(self, key):
+        self.ui["checkpoint"] = key
+        self._curves()
+        self.preview_timer.start(0)
+
+    def _graph_selected(self, x):
+        if self.history:
+            best = min(self.history, key=lambda m: abs(m["steps"] - x))
+            self.snapshots.setCurrentRow(len(self.history) - self.history.index(best) - 1)
+            self.select_checkpoint(best["checkpoint"])
+
+    def _metric(self):
+        if not self.history:
+            return None
+        key = self.ui.get("checkpoint")
+        return next((m for m in self.history if m["checkpoint"] == key), self.history[-1])
+
+    def _curves(self):
+        current = self._metric()
+        marker = current["steps"] if current and self.ui.get("checkpoint") else None
+        for chart, field, color in (
+            (self.reward, "reward", "accent"),
+            (self.success, "success_rate", "blue"),
+        ):
+            values = [(m["steps"], m[field]) for m in self.history]
+            chart.curves(
+                [(chart.title, self.host.colors[color], values)] if values else [],
+                values[-1][0] if values else 1,
+                marker,
+            )
+
+    def _path(self, metric=None):
+        metric = metric or self._metric()
+        return child(jobs.folder(self.project, self.task["id"]), metric["checkpoint"])
+
+    def _render(self):
+        if not self.preview.isVisible():
+            return
+        if not self.history:
+            self._preview_key = None
+            demos = [r["id"] for r in self.project.runs() if r["kind"] == "demo"]
+            if demos:
+                self.preview.picture(demos[-1], 4.2, "viewport", 480, 380)
+                self.preview.caption = self.t("示范", "Demo") + " · " + demos[-1]
+            else:
+                self.preview.request = None
+                self.preview.display(QPixmap(), self.t("等待检查点", "Waiting for checkpoint"))
+            return
+        metric = self._metric()
+        w, h = max(60, self.preview.width()), max(60, self.preview.height())
+        key = self.task["id"], metric["policy_sha256"], w, h
+        if key == self._preview_key:
+            return
+        try:
+            policy = load_policy(self._path())
+            definition = self.task["definition"]
+            if policy.sha256 != metric["policy_sha256"]:
+                raise ValueError(self.t("检查点校验失败", "Checkpoint checksum failed"))
+            if self._world_job != key[0]:
+                self._preview_world = runs.make_world(
+                    self.project, definition["state"], definition["seed"]
+                )
+                self._base_fovy = self._preview_world.model.camera("viewport").fovy[0]
+                self._world_job = key[0]
+            world = self._preview_world
+            world.reset()
+            until = min(4.2, definition["state"]["protocol"]["timeout"])
+            while world.time < until - 1e-8:
+                world.step(policy(world.observe()))
+            world.model.camera("viewport").fovy[0] = min(68.0, self._base_fovy * max(1.0, 1.13 * h / w))
+            pix = self.host.media.render(
+                world.model, world.frame(), "viewport", int(w * 1.6), int(h * 1.6)
+            )
+            self.preview.request = None
+            self.preview.display(pix)
+            self.preview.setToolTip(f"{key[0]} · {_step(metric)} · {world.time:.2f} s")
+            self._preview_key = key
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            self.preview.display(QPixmap(), str(exc))
+
+    def _log(self):
+        t = self.t
+        logs = []
+        if self.task:
+            # Timestamps from the actual worker. The elapsed timer excludes pauses.
+            for metric in self.history:
+                elapsed = metric.get("seconds", 0)
+                at = f"+{elapsed:.2f} s"
+                logs.append((at, t("已保存检查点 ", "Checkpoint saved ") + _step(metric)))
+            at = datetime.fromisoformat(self.task["updated"]).astimezone().strftime("%H:%M:%S")
+            message = _status(self.host, self.task["status"])
+            if self.task["error"]:
+                message += " · " + self.task["error"]
+            logs.append((at, message))
+        self.logs.setRowCount(len(logs))
+        for row, (stamp, message) in enumerate(logs):
+            for col, text in enumerate((stamp, message)):
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                if not col:
+                    item.setTextAlignment(Qt.AlignCenter)
+                self.logs.setItem(row, col, item)
+        self.logs.scrollToBottom()
+        QTimer.singleShot(0, self.logs, self.logs.scrollToBottom)
+
+    def tick(self):
+        fresh = jobs.jobs(self.project)
+        if [(j["updated"], j["status"]) for j in fresh] != [
+            (j["updated"], j["status"]) for j in self.tasks
+        ]:
+            self.refresh(fresh)
+
+    def refresh(self, tasks=None):
+        t, c = self.t, self.host.colors
+        self.tasks = jobs.jobs(self.project) if tasks is None else tasks
+        current = self.ui.get("job")
+        self.task = next(
+            (j for j in self.tasks if j["id"] == current), self.tasks[-1] if self.tasks else None
+        )
+        job = self.task and self.task["id"]
+        self.ui["job"] = job
+        self.history = jobs.metrics(self.project, job) if self.task else []
+        if not any(m["checkpoint"] == self.ui.get("checkpoint") for m in self.history):
+            self.ui["checkpoint"] = None
+        opened = not self.ui.get("training_folded", False)
+        rows = [Item("root", self.project.name, expanded=opened)]
+        if opened:
+            for item in reversed(self.tasks):
+                color = (
+                    c["green"]
+                    if item["status"] in jobs.ACTIVE
+                    else "#EC695E"
+                    if item["status"] == "failed"
+                    else c["muted"]
+                )
+                rows.append(
+                    Item(
+                        item["id"],
+                        item["id"],
+                        "dot",
+                        0,
+                        "eye",
+                        color,
+                        _status(self.host, item["status"]),
+                    )
+                )
+        self.job_list.set_rows(rows, job)
+        self.snapshots.set_rows(
+            [
+                Item(
+                    m["checkpoint"], _step(m), "file", tooltip=f"{_step(m)}  ·  {m['success_rate']:.1%}"
+                )
+                for m in reversed(self.history)
+            ],
+            self.ui.get("checkpoint"),
+        )
+        self.job_name.setText(job or "—")
+        status = self.task["status"] if self.task else ""
+        metrics = self.task["progress"] if self.task else {}
+        definition = self.task["definition"] if self.task else {}
+        iteration, total = metrics.get("iteration", 0), definition.get("iterations", 1)
+        self.progress.setValue(round(10000 * iteration / total))
+        if iteration:
+            steps = metrics["steps"]
+            unit = t("样本", "samples") if metrics.get("step_unit") == "samples" else t("步", "steps")
+            self.steps.setText(f"{steps:,} / {round(steps * total / iteration):,} {unit}")
+        else:
+            self.steps.setText(f"0 / {total} " + t("轮", "updates") if self.task else "")
+        self.progress.setToolTip(f"{iteration}/{total} · " + _status(self.host, status))
+        active = status in jobs.ACTIVE
+        if not self.task:
+            action = "plus", t("新建", "New")
+        elif status == "completed":
+            action = "chart-line", t("评测", "Evaluate")
+        elif active:
+            action = "pause", t("暂停", "Pause")
+        else:
+            action = "play", t("继续", "Resume")
+        self.primary.setIcon(icon(action[0], c["text"], 16))
+        self.primary.setText(action[1])
+        self.primary.setEnabled(status not in ("stopping", "pausing"))
+        self.secondary.setVisible(bool(self.task))
+        stop = active or status == "paused"
+        self.secondary.setText(t("停止", "Stop") if stop else t("新建", "New"))
+        self.secondary.setIcon(icon("square" if stop else "plus", c["text"], 16))
+        self.secondary.setEnabled(status != "stopping")
+        algorithm = definition.get("algorithm", "ppo")
+        options = {**DEFAULTS[algorithm], **definition.get("options", {})}
+        for field, value in zip(
+            self.fields,
+            [
+                algorithm.upper(),
+                1,
+                options["learning_rate"],
+                options["batch_size"],
+                "CPU",
+                definition.get("seed", 42),
+            ],
+            strict=True,
+        ):
+            if isinstance(field, QComboBox):
+                field.clear()
+                field.addItem(str(value))
+            else:
+                field.setText(str(value))
+        self._curves()
+        self._log()
+        self.preview_timer.start(0)
+        if getattr(self.host, "chat", None):
+            self.host.chat.refresh()
+
+    def seek(self, _t):
+        self.preview_timer.start(0)
+
+    def new_job(self):
+        t = self.t
+        dialog = QDialog(self.host)
+        dialog.setWindowTitle(t("新建训练", "New training"))
+        dialog.setMinimumWidth(410)
+        form = QFormLayout(dialog)
+        form.setContentsMargins(22, 18, 22, 16)
+        form.setVerticalSpacing(10)
+        algorithm = QComboBox()
+        algorithm.addItems(["PPO", "BC"])
+        rounds = _integers(1, 100000, 8)
+        seed = _integers(0, 2**31 - 1, 42)
+        batch = _integers(2, 4096, 8)
+        rate = QDoubleSpinBox()
+        rate.setDecimals(6)
+        rate.setRange(0.000001, 1.0)
+        rate.setSingleStep(0.01)
+        rate.setValue(0.18)
+        for key, field in [
+            (t("算法", "Algorithm"), algorithm),
+            (t("训练轮数", "Updates"), rounds),
+            (t("学习率", "Learning rate"), rate),
+            (t("批量大小", "Batch size"), batch),
+            (t("随机种子", "Random seed"), seed),
+            (t("设备", "Device"), line("CPU · 1 " + t("环境", "environment"))),
+        ]:
+            field.setAccessibleName(key)
+            form.addRow(key, field)
+        summary = line(color=self.host.colors["muted"])
+        summary.setWordWrap(True)
+        form.addRow(summary)
+        buttons, start = _buttons(self.host, dialog, t("开始训练", "Start training"))
+        form.addRow(buttons)
+        selected = sum(
+            r["kind"] == "demo" and bool(r["labels"].get("selected")) for r in self.project.runs()
+        )
+
+        def select():
+            bc = algorithm.currentText() == "BC"
+            rounds.setValue(6 if bc else 8)
+            batch.setMinimum(1 if bc else 2)
+            rate.setValue(0.5 if bc else 0.18)
+            message = (
+                t(f"已选择 {selected} 条示范轨迹", f"{selected} selected demonstrations")
+                if selected
+                else t("请先在数据集中选择示范。", "Select demonstrations in Datasets first.")
+            )
+            summary.setText(
+                message
+                if bc
+                else t(
+                    "用物理回合学习夹爪开度和搬运高度。",
+                    "Learn grip width and clearance from simulated rollouts.",
+                )
+            )
+            start.setEnabled(bool(selected) or not bc)
+
+        algorithm.currentIndexChanged.connect(select)
+        select()
+        if dialog.exec() != QDialog.Accepted:
+            return
+        try:
+            job = jobs.submit(
+                self.project,
+                algorithm.currentText().lower(),
+                seed=seed.value(),
+                iterations=rounds.value(),
+                options={"batch_size": batch.value(), "learning_rate": rate.value()},
+            )
+            self.ui.update(job=job, checkpoint=None)
+            self.host.refresh()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.host.message(str(exc))
+
+    def _need_policy(self):
+        if not self.history:
+            self.host.message(self.t("请先完成一轮训练。", "Complete a training update first."))
+            return False
+        return True
+
+    def compare(self):
+        if self.ui.get("job") != (self.task and self.task["id"]):
+            self.refresh()
+        if not self._need_policy():
+            return
+        t = self.t
+        dialog = QDialog(self.host)
+        dialog.setWindowTitle(t("对比检查点", "Compare checkpoints") + " · " + self.task["id"])
+        dialog.setMinimumWidth(470)
+        layout = QVBoxLayout(dialog)
+        controls, row = panel(horizontal=True, gap=12)
+        choices = []
+        for default in [
+            max(0, self.history.index(self._metric()) - 1),
+            self.history.index(self._metric()),
+        ]:
+            combo = QComboBox()
+            combo.addItems([_step(m) for m in self.history])
+            combo.setCurrentIndex(default)
+            row.addWidget(combo, 1)
+            choices.append(combo)
+        layout.addWidget(controls)
+        table = _table(self.host, 3)
+        table.setRowCount(4)
+        layout.addWidget(table)
+        note = line(
+            t(
+                "训练采样指标。独立评测会使用新布局。",
+                "Training samples only. Evaluation uses held-out layouts.",
+            ),
+            color=self.host.colors["muted"],
+        )
+        layout.addWidget(note)
+
+        def update():
+            a, b = [self.history[combo.currentIndex()] for combo in choices]
+            for i, (title, key, fmt) in enumerate(
+                [
+                    (t("平均回报", "Mean return"), "reward", ".4f"),
+                    (t("成功率", "Success rate"), "success_rate", ".1%"),
+                    (t("损失", "Loss"), "loss", ".5g"),
+                    (t("回合数", "Episodes"), "episodes", "d"),
+                ]
+            ):
+                for j, value in enumerate([title, format(a[key], fmt), format(b[key], fmt)]):
+                    table.setItem(i, j, QTableWidgetItem(value))
+
+        for combo in choices:
+            combo.currentIndexChanged.connect(update)
+        update()
+        buttons, _ = _buttons(self.host, dialog, t("评测两者", "Evaluate both"))
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            self.evaluate([self.history[c.currentIndex()] for c in choices])
+
+    def evaluate(self, chosen=None):
+        if not self._need_policy():
+            return
+        t = self.t
+        dialog = QDialog(self.host)
+        dialog.setWindowTitle(t("独立评测", "Independent evaluation"))
+        dialog.setMinimumWidth(475)
+        form = QFormLayout(dialog)
+        definition = self.task["definition"]
+        current = self._metric()
+        options = QComboBox()
+        options.addItem(_step(current))
+        options.addItem(t("训练前后对比", "Before and after training"))
+        if chosen:
+            form.addRow(t("检查点", "Checkpoints"), line(" / ".join(_step(v) for v in chosen)))
+        else:
+            form.addRow(t("检查点", "Checkpoints"), options)
+        count, first_seed = _integers(1, 64, 3), _integers(0, 2**30, 101)
+        form.addRow(t("测试布局数", "Test cases"), count)
+        form.addRow(t("起始种子", "First seed"), first_seed)
+        state = definition["state"]
+        protocol = state["protocol"]
+        form.addRow(t("观测", "Observations"), line(", ".join(protocol["observations"])))
+        form.addRow(
+            t("评测规则", "Protocol"),
+            line(
+                f"v{protocol['version']} · {protocol['timeout']:g} s · "
+                + t("稳定 ", "stable ")
+                + f"{protocol['stable_time']:g} s"
+            ),
+        )
+        form.addRow(t("运行位置", "Location"), line(t("本地", "Local") + " · CPU"))
+        note = line(
+            t(
+                "抓起、入盒、松夹、保持稳定，全程不得碰撞盒沿。",
+                "Lift, place, release and settle without a rim collision.",
+            )
+        )
+        note.setWordWrap(True)
+        form.addRow(note)
+        buttons, _ = _buttons(self.host, dialog, t("开始评测", "Evaluate"))
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        policies = chosen or ([None, current] if options.currentIndex() else [current])
+        progress = QProgressDialog(
+            t("评测中…", "Evaluating…"), t("取消", "Cancel"), 0, count.value() * len(policies), self.host
+        )
+        progress.setWindowModality(Qt.ApplicationModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.show()
+        summaries, completed = [], 0
+        try:
+            for metric in policies:
+                path = (
+                    self._path(metric)
+                    if metric
+                    else jobs.folder(self.project, self.task["id"]) / "initial.json"
+                )
+                policy = load_policy(path)
+                if metric and policy.sha256 != metric["policy_sha256"]:
+                    raise ValueError(t("检查点校验失败", "Checkpoint checksum failed"))
+                results = []
+                for seed in range(first_seed.value(), first_seed.value() + count.value()):
+                    progress.setValue(completed)
+                    QApplication.processEvents()
+                    if progress.wasCanceled():
+                        break
+                    source = {
+                        "job": self.task["id"],
+                        "iteration": policy.iteration,
+                        "policy_sha256": policy.sha256,
+                    }
+                    results.extend(
+                        runs.evaluate(self.project, policy.as_dict(), [seed], state=state, source=source)
+                    )
+                    completed += 1
+                if results:
+                    title = _step(metric) if metric else t("训练前", "Initial")
+                    summaries.append(
+                        f"{title}   {sum(r['success'] for r in results)}/{len(results)}   ·   {results[0]['id']} – {results[-1]['id']}"
+                    )
+                if progress.wasCanceled():
+                    break
+        except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
+            summaries.append(str(exc))
+        finally:
+            progress.close()
+        if summaries:
+            self.host.message("\n".join(summaries))
+
+    def publish(self):
+        if not self._need_policy():
+            return
+        t = self.t
+        name, ok = QInputDialog.getText(
+            self.host,
+            t("发布为技能", "Publish skill"),
+            t("技能名称", "Skill name"),
+            text=t("放入盒子", "Place in bin"),
+        )
+        if not ok:
+            return
+        try:
+            policy = load_policy(self._path())
+            if policy.sha256 != self._metric()["policy_sha256"]:
+                raise ValueError(t("检查点校验失败", "Checkpoint checksum failed"))
+            library = SkillLibrary(child(self.project.root, "skills"))
+            version = library.publish(name, policy)
+            self.host.message(t("已保存技能", "Saved skill") + f" · {name} · {version[:12]}")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self.host.message(str(exc))

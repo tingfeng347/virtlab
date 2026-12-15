@@ -1,0 +1,456 @@
+"""Project, experiment and editor commands shared by menus and shortcuts."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QCursor, QDesktopServices
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QInputDialog,
+    QMenu,
+    QMessageBox,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import archive, jobs
+from ..agent import propose
+from ..learning import SkillLibrary
+from ..project import Project
+
+
+def popup(parent, items, pos=None):
+    menu = QMenu(parent)
+
+    def populate(m, items):
+        for item in items:
+            if not item:
+                m.addSeparator()
+                continue
+            label, action = item
+            if isinstance(action, list):
+                populate(m.addMenu(label), action)
+            else:
+                m.addAction(label, lambda checked=False, fn=action: fn())
+
+    populate(menu, items)
+    menu.exec(pos or QCursor.pos())
+    menu.deleteLater()
+
+
+class Actions:
+    def menus(self):
+        t = self.t
+        return [
+            (
+                t("文件", "File"),
+                [
+                    (t("新建项目…", "New Project…"), self.new_project),
+                    (t("打开项目…", "Open Project…"), self.open_project),
+                    (t("保存项目", "Save Project"), lambda: self.save(backup=True, notify=True)),
+                    (t("导入机器人…", "Import Robot…"), self.import_dialog),
+                    None,
+                    (t("导入项目包…", "Import Bundle…"), self.unpack),
+                    (t("导出轻量项目包…", "Export Project…"), self.pack),
+                    (t("导出完整实验包…", "Export Experiment…"), lambda: self.pack(True)),
+                    (
+                        t("打开项目目录", "Reveal Project"),
+                        lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.root))),
+                    ),
+                    None,
+                    (t("设置…", "Settings…"), self.settings),
+                    (t("退出", "Quit"), self.close),
+                ],
+            ),
+            (
+                t("编辑", "Edit"),
+                [
+                    (t("撤销", "Undo"), self.undo),
+                    (t("重做", "Redo"), self.redo),
+                    (t("添加方块", "Add Cube"), self.add_box),
+                    (t("删除所选", "Delete Selected"), self.delete_object),
+                    (t("版本记录…", "Revision History…"), self.history),
+                ],
+            ),
+            (
+                t("视图", "View"),
+                [
+                    (t("切换 Agent", "Toggle Agent"), self.toggle_agent),
+                    (t("切换左栏", "Toggle Left Dock"), lambda: self.toggle_dock("left")),
+                    (t("切换右栏", "Toggle Right Dock"), lambda: self.toggle_dock("right")),
+                    (t("聚焦所选", "Focus Selected"), lambda: self.view_tool("focus")),
+                    (t("重置布局", "Reset Layout"), self.reset_layout),
+                    None,
+                    (t("亮色 / 暗色", "Light / Dark"), self.toggle_theme),
+                    (t("设置外观…", "Appearance…"), self.settings),
+                ],
+            ),
+            (
+                t("仿真", "Sim"),
+                [
+                    (t("播放 / 暂停", "Play / Pause"), self.play),
+                    (t("单步", "Step"), self.step),
+                    (t("运行参考控制器", "Run Reference Controller"), lambda: self.run_debug(play=True)),
+                    (
+                        t("停止并保存示范", "Save Recording")
+                        if self.recording
+                        else t("遥操作示范…", "Teleoperate…"),
+                        self.start_record,
+                    ),
+                    (t("生成参考示范", "Record Reference Demo"), lambda: self.run_debug(kind="demo")),
+                    (t("加载策略…", "Load Policy…"), self.load_policy),
+                    (t("技能库", "Skill Library"), self.skills_menu),
+                    None,
+                    (t("新建训练…", "New Training…"), lambda: self.training_action("new_job")),
+                    (t("独立评测…", "Evaluate…"), lambda: self.training_action("evaluate")),
+                    (t("发布技能…", "Publish Skill…"), lambda: self.training_action("publish")),
+                    (t("评测规则…", "Evaluation Rules…"), self.rules),
+                    (t("运行记录…", "Run History…"), self.run_history),
+                ],
+            ),
+            (
+                t("帮助", "Help"),
+                [
+                    (t("帮助文档", "Documentation"), lambda: self.help("docs")),
+                    (t("开源许可", "Licenses"), lambda: self.help("license")),
+                    (t("关于 VirtLab", "About VirtLab"), lambda: self.settings("about")),
+                ],
+            ),
+        ]
+
+    def training_action(self, method):
+        if self.mode != "training":
+            self.switch("training")
+        if self.mode == "training":
+            getattr(self.page, method)()
+
+    def skills_menu(self):
+        lib = SkillLibrary(self.project.root / "skills")
+        entries = []
+        for s in lib.list():
+
+            def run(s=s):
+                state = self.project.state()
+                policy = lib.resolve(
+                    s["name"],
+                    s["version"],
+                    robot=(state["robot"] or {}).get("kind", "panda"),
+                    observations=state["protocol"]["observations"],
+                )
+                self.run_debug(policy=policy.as_dict(), play=True)
+
+            entries.append((s["name"] + " · " + s["version"][:10], run))
+        popup(
+            self,
+            entries + [(self.t("发布技能…", "Publish Skill…"), lambda: self.training_action("publish"))],
+        )
+
+    def load_policy(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, self.t("加载策略", "Load Policy"), str(self.project.root), "JSON (*.json)"
+        )
+        if path:
+            self.run_debug(policy=path, play=True)
+
+    def rules(self):
+        t = self.t
+        protocol = self.project.state()["protocol"]
+        stable, ok = QInputDialog.getDouble(
+            self,
+            t("评测规则", "Evaluation Rules"),
+            f"v{protocol['version']}    {protocol['timeout']:g} s\n"
+            + ", ".join(protocol["observations"])
+            + "\n"
+            + t(
+                "双指夹起 ≥5 cm，入盒、松开、无碰沿。\n新版本的稳定时间 (s)",
+                "Lift ≥5 cm, release in bin without rim contact.\nNew stability window (s)",
+            ),
+            protocol["stable_time"],
+            0.02,
+            protocol["timeout"] - 0.02,
+            2,
+        )
+        if ok:
+            self.project.configure(protocol={"stable_time": stable})
+
+    def view_tool(self, action):
+        if self.mode in ("scene", "debug"):
+            self.page.center.tool(action)
+
+    def toggle_dock(self, key):
+        self.ui[key + "_hidden"] = not self.ui.get(key + "_hidden", False)
+        self.layout_docks()
+
+    def reset_layout(self):
+        self.ui.update(left_hidden=False, right_hidden=False, hidden=[], agent=False)
+        self.rebuild()
+
+    def help(self, topic):
+        from . import __file__ as origin
+
+        root = Path(origin).parent
+        dialog = QDialog(self)
+        dialog.setWindowTitle("VirtLab")
+        dialog.resize(780, 560)
+        layout = QVBoxLayout(dialog)
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(True)
+        if topic == "license":
+            browser.setPlainText(
+                "\n\n".join(
+                    f"{p.name}\n{p.read_text()}"
+                    for p in [
+                        root / "LICENSE.lucide",
+                        root.parent / "models/panda/LICENSE",
+                        root.parent / "models/go2/LICENSE",
+                        root.parent / "models/go2/LICENSE.menagerie",
+                        root / "NOTICE.txt",
+                    ]
+                    if p.is_file()
+                )
+            )
+        else:
+            browser.setMarkdown(
+                (root / ("help.en.md" if self.prefs["lang"] == "en" else "help.md")).read_text()
+            )
+        layout.addWidget(browser)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
+    def modal(self, dialog):
+        overlay = QWidget(self)
+        overlay.setStyleSheet("background:rgba(0,0,0,84)")
+        overlay.setGeometry(self.rect())
+        old = self.focusWidget()
+        overlay.show()
+        self.active_dialog = dialog
+        try:
+            dialog.move(self.mapToGlobal(self.rect().center()) - dialog.rect().center())
+            return dialog.exec()
+        finally:
+            self.active_dialog = None
+            overlay.deleteLater()
+            if old and old.isVisible():
+                old.setFocus()
+            dialog.deleteLater()
+
+    def settings(self, category="appearance"):
+        from .settings import Settings
+
+        self.modal(Settings(self, category))
+
+    def import_dialog(self, model="go2"):
+        if self.recording:
+            return
+        from .import_dialog import ImportDialog
+
+        self.set_playing(False)
+        if self.mode != "scene":
+            self.switch("scene")
+        if self.modal(ImportDialog(self, model)) == QDialog.Accepted:
+            self.after_edit()
+
+    def asset(self, key):
+        if key == "go2":
+            return self.import_dialog()
+        if key == "panda" and self.project.state()["robot"]:
+            self.project.set_robot()
+            self.after_edit()
+        if not self.other_robot:
+            self.select(key)
+
+    def asset_menu(self):
+        items = [
+            (self.t("导入机器人…", "Import Robot…"), self.import_dialog),
+            ("Panda", lambda: self.import_dialog("panda")),
+            (self.t("添加方块", "Add Cube"), self.add_box),
+        ]
+        for key, manifest in self.prefs.get("extensions", {}).items():
+            if self.prefs["plugins"].get(key, {}).get("enabled"):
+
+                def use(m=manifest):
+                    if m["type"] == "box":
+                        self.add_box(m["config"])
+                    else:
+                        job = jobs.submit(self.project, **m["config"])
+                        self.ui["job"] = job
+                        self.switch("training")
+
+                items.append((manifest["name"], use))
+        popup(self, items)
+
+    def add_box(self, options=None):
+        if self.mode != "scene":
+            self.switch("scene")
+        if self.other_robot:
+            self.message(self.t("请先返回 Panda 实验台。", "Return to the Panda bench first."))
+            return
+        changes = propose(self.project, "scene", "添加方块")["args"]["changes"]
+        k = next(iter(changes))
+        while k in self.scene:
+            k = "cube" + str(int(k[4:]) + 1)
+        obj = next(iter(changes.values()))
+        obj.update(options or {})
+        self.edit(k, obj)
+
+    def delete_object(self):
+        if self.mode == "scene" and self.selection in self.scene:
+            self.edit(self.selection, None)
+
+    def preview_edit(self, changes, base):
+        plan = self.project.preview(changes, actor="modeler")
+        if plan["conflicts"] or plan["errors"]:
+            self.message("\n".join(plan["conflicts"] + plan["errors"]))
+            return
+        if not plan["diff"]:
+            self.notice(self.t("场景已是当前设置", "No changes"))
+            return
+        preview = "\n".join(f"{path}    {old} → {new}" for path, old, new in plan["diff"])
+        if QMessageBox.question(self, self.t("预览修改", "Preview Changes"), preview) == QMessageBox.Yes:
+            self.project.edit(changes, actor="modeler", base=base)
+            self.after_edit()
+
+    def edit(self, key, patch):
+        if self.mode != "scene":
+            self.notice(self.t("请在场景工作区修改下一次运行的场景", "Edit the next run in Scene"))
+            return
+        try:
+            self.project.edit({key: patch}, base=self.state["revision"])
+        except ValueError as exc:
+            self.message(str(exc))
+        else:
+            self.ui["scene_selection"] = key if patch else "bin"
+        self.after_edit()
+
+    def after_edit(self):
+        self.redo_stack.clear()
+        self.ui.update(debug=None, debug_time=0.0)
+        self.switch("scene")
+
+    def history(self):
+        records = self.project.history()[::-1]
+        opts = [f"v{r['id']}   {r['created'][:19]}    {r['author']}" for r in records]
+        selected, ok = QInputDialog.getItem(
+            self,
+            self.t("版本记录", "Revision History"),
+            self.t("恢复场景", "Restore scene"),
+            opts,
+            0,
+            False,
+        )
+        if ok:
+            self.project.restore_scene(records[opts.index(selected)]["id"])
+            self.after_edit()
+
+    def undo(self):
+        history = self.project.history()
+        ptr = history[-1]["changes"].get("restore_scene", history[-1]["id"])
+        if ptr <= 1:
+            return
+        self.redo_stack.append(ptr)
+        self.project.restore_scene(ptr - 1)
+        self.ui.update(debug=None, debug_time=0.0)
+        self.switch("scene")
+
+    def redo(self):
+        if not self.redo_stack:
+            return
+        self.project.restore_scene(self.redo_stack.pop())
+        self.ui.update(debug=None, debug_time=0.0)
+        self.switch("scene")
+
+    def run_history(self):
+        rows = self.project.runs()[::-1]
+        names = [f"{r['id']}   {r['kind']}    {r['result'].get('reason', '')}" for r in rows]
+        if not names:
+            return
+        name, ok = QInputDialog.getItem(
+            self, self.t("运行记录", "Run History"), self.t("回放", "Replay"), names, 0, False
+        )
+        if ok:
+            self.ui.update(debug=rows[names.index(name)]["id"], debug_time=0.0)
+            self.switch("debug")
+
+    def new_project(self):
+        name, ok = QInputDialog.getText(
+            self, self.t("新建项目", "New Project"), self.t("项目名称", "Project name")
+        )
+        if ok and name.strip() and Path(name).name == name and name not in (".", ".."):
+            self.set_project(Project.create(Path(self.prefs["project_dir"]).expanduser() / name, name))
+
+    def open_project(self):
+        path = QFileDialog.getExistingDirectory(
+            self, self.t("打开项目", "Open Project"), str(self.project.root.parent)
+        )
+        if path:
+            self.set_project(Project(path))
+
+    def pack(self, full=False):
+        rid = None
+        job = None
+        if full:
+            options = [r["id"] for r in reversed(self.project.runs())] + [
+                j["id"] for j in jobs.jobs(self.project)
+            ]
+            if not options:
+                self.message(self.t("尚无实验", "No experiments"))
+                return
+            key, ok = QInputDialog.getItem(
+                self,
+                self.t("完整实验包", "Experiment"),
+                self.t("选择记录", "Select run"),
+                options,
+                0,
+                False,
+            )
+            if not ok:
+                return
+            if key.startswith(("BC_", "PPO_")):
+                job = key
+            else:
+                rid = key
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            self.t("导出", "Export"),
+            str(self.project.root.parent / (self.project.name + ".vlab")),
+            "VirtLab (*.vlab)",
+        )
+        if path:
+            include = False
+            if self.project.state()["robot"]:
+                include = (
+                    QMessageBox.question(
+                        self,
+                        "VirtLab",
+                        self.t("包含有权分享的模型文件？", "Include model files you may share?"),
+                    )
+                    == QMessageBox.Yes
+                )
+            archive.export(self.project, path, run=rid, job=job, include_assets=include)
+            self.notice(path)
+
+    def unpack(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, self.t("导入项目包", "Import Bundle"), "", "VirtLab (*.vlab *.zip)"
+        )
+        if not path:
+            return
+        folder = QFileDialog.getExistingDirectory(self, self.t("选择空目录", "Empty directory"))
+        if folder:
+            p = archive.unpack(path, folder)
+            info = archive.capabilities(p)
+            self.message(
+                self.t("缺少依赖", "Missing dependencies")
+                + "\n"
+                + "\n".join(d["name"] for d in info["missing"])
+                if info["missing"]
+                else self.t("已验证项目包", "Bundle verified")
+            )
+            self.set_project(p)

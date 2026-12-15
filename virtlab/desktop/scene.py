@@ -1,0 +1,619 @@
+"""Scene and debug docks. Object identifiers never depend on translated display text."""
+
+from __future__ import annotations
+
+from functools import partial
+from pathlib import Path
+
+import mujoco as mj
+from PySide6.QtCore import QLocale, QSize, Qt, QTimer
+from PySide6.QtGui import QDoubleValidator, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSlider,
+    QToolButton,
+)
+
+from .common import icon, line, panel, tool
+from .timeline import bottom
+
+ORDER = ("table", "cube", "spare", "bin", "camera")
+GLYPHS = {
+    "table": "table-2",
+    "bin": "tray",
+    "camera": "camera",
+    "panda": "arm",
+    "robot": "arm",
+    "base": "base",
+    "arm": "arm",
+    "gripper": "gripper",
+    "project": "box",
+}
+
+
+def scroll(content):
+    box = QScrollArea()
+    box.setWidgetResizable(True)
+    box.setFrameShape(QScrollArea.NoFrame)
+    box.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    box.setWidget(content)
+    return box
+
+
+def title(text, gap=3):
+    bar, row = panel(horizontal=True, name="header", gap=gap, margins=(12, 0, 6, 0))
+    bar.setFixedHeight(37)
+    row.addWidget(line(text, bold=True, size=17))
+    row.addStretch()
+    return bar, row
+
+
+def button_icon(name, color, size):
+    label = QLabel()
+    label.setPixmap(icon(name, color, size).pixmap(QSize(size, size)))
+    label.setFixedSize(size + 1, size + 1)
+    return label
+
+
+def names(host):
+    t = host.t
+    if host.other_robot:
+        return {
+            "project": host.project.name,
+            "robot": host.robot["name"],
+            **{j["name"]: j["name"] for j in host.robot["joints"]},
+        }
+    return {
+        "project": host.project.name,
+        "panda": "Panda",
+        "base": t("基座", "Base"),
+        "arm": t("机械臂", "Arm"),
+        "gripper": t("夹爪", "Gripper"),
+        **{k: host.scene[k]["name"] for k in ORDER if k in host.scene},
+        **{k: v["name"] for k, v in host.scene.items() if k not in ORDER and k != "panda"},
+    }
+
+
+class ObjectTree:
+    def __init__(self, host):
+        self.host = host
+        self.rows = {}
+        self.widget, l = panel(name="dock")
+        t = host.t
+        bar, row = title(t("场景树", "Scene Tree"))
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(t("搜索对象", "Find object"))
+        self.search.setClearButtonEnabled(True)
+        self.search.hide()
+        self.search.textChanged.connect(self.show_matching)
+        row.addWidget(tool("search", self.open_search, tip=t("搜索", "Find")))
+        row.addWidget(tool("plus", host.asset_menu, tip=t("添加", "Add")))
+        l.addWidget(bar)
+        l.addWidget(self.search)
+        body, tree = panel(margins=(1, 5, 1, 4))
+        self.entries = names(host)
+        for key, label in self.entries.items():
+            child = key in ("arm", "base", "gripper") or (
+                host.other_robot and key not in ("project", "robot")
+            )
+            pad = 0 if key == "project" else 20 if not child else 40
+            item, x = panel(horizontal=True, gap=0, margins=(pad, 0, 4, 0), name="treeRow")
+            item.setFixedHeight(host.row)
+            collapse = key in ("project", "panda", "robot")
+            if collapse:
+                arrow = tool(
+                    "chevron-right" if key in self.collapsed() else "chevron-down",
+                    partial(self.fold, key),
+                    w=23,
+                    size=16,
+                )
+                x.addWidget(arrow)
+            else:
+                x.addSpacing(23)
+            label_button = tool(
+                GLYPHS.get(key, "box" if not child else "axis-3d"),
+                partial(host.select, key),
+                text=" " + label,
+                tip=label,
+                w=0,
+                h=host.row,
+                size=19,
+            )
+            label_button.setStyleSheet("text-align:left;padding-left:1px;background:transparent")
+            label_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            label_button.setMinimumWidth(0)
+            x.addWidget(label_button, 1)
+            eye = tool(
+                "eye-off" if key in host.ui["hidden"] else "eye",
+                partial(self.hide, key),
+                w=29,
+                h=28,
+                size=18,
+                tip=t("切换可见性", "Toggle visibility"),
+            )
+            x.addWidget(eye)
+            tree.addWidget(item)
+            self.rows[key] = item, label_button, eye, child
+        tree.addStretch()
+        self.scroller = scroll(body)
+        self.scroller.verticalScrollBar().valueChanged.connect(
+            lambda v: host.ui.update({host.mode + "_scroll": v})
+        )
+        saved = host.ui.get(host.mode + "_scroll", 0)
+        QTimer.singleShot(0, self.scroller, lambda: self.scroller.verticalScrollBar().setValue(saved))
+        l.addWidget(self.scroller, 1)
+        self.show_matching()
+        self.update()
+        if host.mode == "debug":
+            res, r = panel(name="dock")
+            res.setFixedHeight(176 if host.height() >= 850 else 135)
+            h, hl = title(t("资源", "Assets"))
+            hl.addWidget(tool("chevron-down", lambda: inner.setVisible(not inner.isVisible())))
+            r.addWidget(h)
+            inner, items = panel()
+            for label, fn in [
+                (t("机器人", "Robots"), host.import_dialog),
+                (t("场景", "Scenes"), lambda: host.switch("scene")),
+                (t("策略", "Policies"), host.skills_menu),
+            ]:
+                b = tool("folder", fn, text=" " + label, w=0, h=31, size=19)
+                b.setStyleSheet("text-align:left;padding-left:35px")
+                items.addWidget(b)
+            r.addWidget(inner)
+            r.addStretch()
+            l.addSpacing(4)
+            l.addWidget(res)
+
+    def collapsed(self):
+        return self.host.ui.setdefault(self.host.mode + "_fold", [])
+
+    def fold(self, key):
+        groups = self.collapsed()
+        groups.remove(key) if key in groups else groups.append(key)
+        self.rows[key][0].layout().itemAt(0).widget().setIcon(
+            icon("chevron-right" if key in groups else "chevron-down")
+        )
+        self.show_matching()
+
+    def open_search(self):
+        self.search.setVisible(not self.search.isVisible())
+        if self.search.isVisible():
+            self.search.setFocus()
+        else:
+            self.search.clear()
+
+    def show_matching(self, *_):
+        text = self.search.text().strip().lower()
+        for key, (row, label, eye, child) in self.rows.items():
+            show = key == "project" or (
+                "project" not in self.collapsed()
+                and (not child or not ({"panda", "robot"} & set(self.collapsed())))
+            )
+            row.setVisible(text in label.text().lower() if text else show)
+
+    def hide(self, key):
+        hidden = self.host.ui["hidden"]
+        keys = list(self.rows) if key == "project" else [key]
+        if key in hidden:
+            self.host.ui["hidden"] = [k for k in hidden if k not in keys]
+        else:
+            hidden.extend(k for k in keys if k not in hidden)
+        for k in keys:
+            self.rows[k][2].setIcon(icon("eye-off" if k in self.host.ui["hidden"] else "eye"))
+        self.host.page.draw()
+
+    def update(self):
+        for k, (item, btn, eye, child) in self.rows.items():
+            selected = k == self.host.selection
+            c = self.host.colors
+            item.setStyleSheet(
+                "QWidget#treeRow{background:" + (c["selected"] if selected else "transparent") + "}"
+            )
+            btn.setIcon(
+                icon(
+                    GLYPHS.get(k, "box" if not child else "axis-3d"),
+                    c["accent"] if selected else c["text"],
+                    19,
+                )
+            )
+
+
+class Inspector:
+    def __init__(self, host):
+        self.host = host
+        self.widget, l = panel(name="dock")
+        t = host.t
+        self.fields = {}
+        self.key = key = host.selection
+        self.camera = None
+        bar, _ = title(t("属性", "Properties"))
+        l.addWidget(bar)
+        content, self.layout = panel(margins=(10, 0, 10, 0))
+        obj, r = panel(horizontal=True, gap=9, margins=(5, 0, 0, 0))
+        obj.setFixedHeight(43)
+        r.addWidget(button_icon(GLYPHS.get(key, "box"), host.colors["accent"], 23))
+        r.addWidget(line(names(host).get(key, key), bold=True, size=17), 1)
+        self.layout.addWidget(obj)
+        self.object = host.scene.get(key)
+        if host.other_robot or key in ("arm", "gripper", "base", "panda"):
+            self.joints()
+        elif self.object:
+            self.transforms()
+            self.properties()
+        else:
+            self.layout.addWidget(line(f"v{host.state['revision']} · {host.project.name}"))
+        self.layout.addStretch()
+        self.scroller = scroll(content)
+        tag = f"{host.mode}_{key}_scroll"
+        previous = host.ui.get(tag, 0)
+        self.scroller.verticalScrollBar().valueChanged.connect(lambda v: host.ui.update({tag: v}))
+        QTimer.singleShot(0, self.scroller, lambda: self.scroller.verticalScrollBar().setValue(previous))
+        l.addWidget(self.scroller, 1)
+        if host.mode == "debug" and not host.other_robot:
+            self.camera = QLabel()
+            self.camera.setAlignment(Qt.AlignCenter)
+            self.camera.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+            self.camera.setScaledContents(True)
+            self.camera.setMinimumHeight(85)
+            self.camera.setMaximumHeight(252 if host.height() >= 850 else 138)
+            self.combo = QComboBox()
+            for k, label in (
+                ("rgb", "RGB"),
+                ("depth", t("深度", "Depth")),
+                ("segmentation", t("分割", "Segmentation")),
+                ("wrist", t("腕部", "Wrist")),
+                ("overhead", t("俯视", "Overhead")),
+            ):
+                self.combo.addItem(host.scene["camera"]["name"] + "  ·  " + label, k)
+            self.combo.setCurrentIndex(max(0, self.combo.findData(host.ui.get("channel", "rgb"))))
+            self.combo.currentIndexChanged.connect(self.change_camera)
+            self.combo.setFixedHeight(35)
+            self.combo.setStyleSheet("QComboBox{border-radius:0;padding-left:10px}")
+            l.addWidget(self.combo)
+            l.addWidget(self.camera, 1)
+
+    def change_camera(self, *_):
+        self.host.ui["channel"] = self.combo.currentData()
+        self.draw()
+
+    def section(self, text):
+        b = tool("chevron-down", text=" " + text, w=0, h=34, size=15)
+        b.setStyleSheet(
+            f"text-align:left;font-weight:600;border-radius:0;border-bottom:1px solid {self.host.colors['line']};border-top:1px solid {self.host.colors['line']}"
+        )
+        self.layout.addWidget(b)
+        container, body = panel(gap=5, margins=(3, 5, 1, 9))
+
+        def collapse():
+            show = container.isHidden()
+            container.setVisible(show)
+            b.setIcon(icon("chevron-down" if show else "chevron-right"))
+
+        b.clicked.connect(collapse)
+        self.layout.addWidget(container)
+        return body
+
+    def number(self, field, value, index=None, *, digits=3, unit=""):
+        editor = QLineEdit(f"{value:.{digits}f}" + unit)
+        editor.setObjectName(field + str(index))
+        editor.setAlignment(
+            Qt.AlignRight | Qt.AlignVCenter if index is not None else Qt.AlignLeft | Qt.AlignVCenter
+        )
+        editor.setFixedHeight(26)
+        editor.setMinimumWidth(36)
+        editor.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        editor.setReadOnly(self.host.mode == "debug")
+        if not unit:
+            v = QDoubleValidator(-9999, 9999, 6, editor)
+            v.setLocale(QLocale.c())
+            editor.setValidator(v)
+
+        def apply():
+            if not editor.isModified():
+                return
+            editor.setModified(False)
+            text = editor.text().replace(unit, "").strip()
+            try:
+                new = float(text)
+            except ValueError:
+                editor.setText(str(value) + unit)
+                return
+            if index is not None:
+                vector = list(self.object[field])
+                vector[index] = new
+                new = vector
+            self.host.edit(self.key, {field: new})
+
+        editor.editingFinished.connect(apply)
+        self.fields[(field, index)] = editor
+        return editor
+
+    def transforms(self):
+        t = self.host.t
+        body = self.section(t("变换", "Transform"))
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        body.addLayout(grid)
+        for i, (axis, c) in enumerate(zip("XYZ", ("#ed473c", "#65ce64", "#5599f2"))):
+            grid.addWidget(line(axis, color=c), 0, i + 1, Qt.AlignCenter)
+            grid.setColumnStretch(i + 1, 1)
+        for j, (field, desc, unit) in enumerate(
+            [
+                ("position", t("位置", "Position"), "m"),
+                ("rotation", t("旋转", "Rotation"), "°"),
+                ("size", t("尺寸", "Size"), "m"),
+            ],
+            1,
+        ):
+            grid.addWidget(line(desc, size=15), j, 0)
+            for i, v in enumerate(self.object[field]):
+                grid.addWidget(self.number(field, v, i, digits=1 if j == 2 else 3), j, i + 1)
+            grid.addWidget(line(unit, size=14), j, 4)
+        grid.setColumnMinimumWidth(0, 53)
+
+    def properties(self):
+        t = self.host.t
+        obj = self.object
+        if self.key == "camera":
+            return
+
+        def pair(body, label, widget):
+            wrapper, row = panel(horizontal=True, gap=6)
+            desc = line(label, size=15)
+            desc.setMinimumWidth(85 if self.host.prefs["lang"] == "zh" else 95)
+            row.addWidget(desc)
+            row.addWidget(widget, 1)
+            body.addWidget(wrapper)
+
+        def collision():
+            w = QComboBox()
+            w.addItem(t("复合体", "Compound") if self.key == "bin" else t("盒体", "Box"))
+            w.setToolTip(t("由对象几何生成", "Derived from object geometry"))
+            return w
+
+        if self.host.mode == "debug" or self.key != "bin":
+            body = self.section(t("物理", "Physics"))
+            for field, name, unit in (
+                ("mass", t("质量", "Mass"), " kg"),
+                ("friction", t("摩擦系数", "Friction"), ""),
+            ):
+                w = self.number(field, obj[field], digits=2, unit=unit)
+                estimated = self.host.state["sources"][self.key][field] == "estimated"
+                w.setToolTip(t("估算参数", "Estimated") if estimated else t("手动输入", "Manual"))
+                pair(body, name, w)
+            pair(body, t("碰撞", "Collision"), collision())
+        if self.host.mode == "scene":
+            body = self.section(t("材质", "Material"))
+            btn = QPushButton("   ▾")
+            btn.setStyleSheet("text-align:right")
+            swatch = QLabel(btn)
+            swatch.setGeometry(9, 5, 20, 20)
+            swatch.setStyleSheet(f"background:{obj['color']};border:1px solid #aaa;border-radius:2px")
+
+            def change():
+                from PySide6.QtGui import QColor
+
+                color = QColorDialog.getColor(QColor(obj["color"]), self.host)
+                if color.isValid():
+                    self.host.edit(self.key, {"color": color.name()})
+
+            btn.clicked.connect(change)
+            pair(body, t("材质", "Material"), btn)
+            wrap, h = panel(horizontal=True, gap=10)
+            slider = QSlider(Qt.Horizontal)
+            slider.setMinimumWidth(15)
+            slider.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            slider.setRange(0, 100)
+            slider.setValue(round(obj["roughness"] * 100))
+            number = self.number("roughness", obj["roughness"], digits=2)
+            number.setFixedWidth(64)
+            slider.valueChanged.connect(lambda v: number.setText(f"{v / 100:.2f}"))
+            slider.sliderReleased.connect(
+                lambda: self.host.edit(self.key, {"roughness": slider.value() / 100})
+            )
+            h.addWidget(slider)
+            h.addWidget(number)
+            pair(body, t("粗糙度", "Roughness"), wrap)
+            if self.key == "bin":
+                body = self.section(t("碰撞", "Collision"))
+                pair(body, t("碰撞", "Collision"), collision())
+            body = self.section(t("刚体", "Rigid Body"))
+            fixed = QCheckBox(t(" 固定", " Fixed"))
+            fixed.setChecked(obj["fixed"])
+            fixed.toggled.connect(lambda v: self.host.edit(self.key, {"fixed": v}))
+            body.addWidget(fixed)
+
+    def joints(self):
+        host = self.host
+        t = host.t
+        world = host.world
+        model = world.model
+        if self.key == "base":
+            self.object = host.scene["panda"]
+            self.key = "panda"
+            self.transforms()
+            return
+        body = self.section(t("关节", "Joints"))
+        frame = host.frame
+        for j in range(model.njnt):
+            joint = model.joint(j)
+            name = joint.name or f"joint_{j}"
+            finger = "finger" in name
+            if joint.type[0] not in (mj.mjtJoint.mjJNT_SLIDE, mj.mjtJoint.mjJNT_HINGE):
+                continue
+            if host.other_robot and self.key != "robot" and name != self.key:
+                continue
+            if self.key == "gripper" and not finger or self.key == "arm" and finger:
+                continue
+            wrap, h = panel(horizontal=True, gap=2)
+            label = line(name, size=14)
+            wrap.setToolTip(name)
+            h.addWidget(label, 1)
+            spin = QDoubleSpinBox()
+            spin.setDecimals(4)
+            spin.setSingleStep(0.005 if finger else 0.05)
+            limits = joint.range if joint.limited[0] else [-6.28, 6.28]
+            spin.setRange(*limits)
+            spin.setValue(frame["qpos"][joint.qposadr[0]])
+            spin.setFixedWidth(115)
+            spin.setEnabled(not host.recording and not host.playing)
+            spin.editingFinished.connect(lambda n=name, b=spin: host.pose(n, b.value()))
+            h.addWidget(spin)
+            self.fields[("joint", int(joint.qposadr[0]))] = spin
+            body.addWidget(wrap)
+            unit = "m" if joint.type[0] == mj.mjtJoint.mjJNT_SLIDE else "rad"
+            axis = ", ".join(f"{v:g}" for v in joint.axis)
+            body.addWidget(
+                line(
+                    f"{t('轴向', 'Axis')} ({axis})    [{limits[0]:.3f}, {limits[1]:.3f}] {unit}",
+                    size=12,
+                    color=host.colors["muted"],
+                )
+            )
+        if not host.other_robot:
+            row, h = panel(horizontal=True, gap=6)
+            for text, gap in [
+                (t("打开夹爪", "Open gripper"), 0.04),
+                (t("合拢夹爪", "Close gripper"), 0),
+            ]:
+                b = QPushButton(text)
+                b.clicked.connect(lambda _, v=gap: host.pose("finger_joint1", v))
+                h.addWidget(b)
+            body.addWidget(row)
+
+    def draw(self):
+        host = self.host
+        frame = host.frame
+        if self.camera is not None:
+            image = host.media.render(host.world.model, frame, self.combo.currentData(), 384, 276)
+            self.camera.setPixmap(image)
+        if host.mode == "debug" or host.other_robot:
+            for (field, i), w in self.fields.items():
+                if field == "joint" and not w.hasFocus():
+                    w.setValue(frame["qpos"][i])
+                if (
+                    field == "position"
+                    and self.key in ("cube", "spare", "bin")
+                    and not self.object["fixed"]
+                ):
+                    j = host.world.model.joint(self.key + "_joint")
+                    w.setText(f"{frame['qpos'][j.qposadr[0] + i]:.3f}".replace("-0.000", "0.000"))
+
+
+def library(host):
+    t = host.t
+    box, layout = panel(name="dock")
+    header, h = panel(horizontal=True, name="header", gap=36, margins=(10, 0, 14, 0))
+    header.setFixedHeight(38)
+    name = line(t("  资源库  ", "  Assets  "), bold=True, size=17)
+    name.setStyleSheet("border-bottom:3px solid " + host.colors["active"])
+    h.addWidget(name)
+    h.addWidget(line(t("项目   /   模型", "Project   /   Models")))
+    h.addStretch()
+    search = QLineEdit()
+    search.setPlaceholderText(t("搜索", "Search"))
+    search.addAction(icon("search", host.colors["muted"]), QLineEdit.LeadingPosition)
+    search.setFixedSize(211, 29)
+    h.addWidget(search)
+    layout.addWidget(header)
+    body, row = panel(horizontal=True, gap=12, margins=(12, 5, 16, 9))
+    folders, left = panel()
+    folders.setFixedWidth(185)
+    buttons = []
+    for i, label in enumerate([t("机器人", "Robots"), t("道具", "Props"), t("材质", "Materials")]):
+
+        def filter_by(idx=i):
+            if idx == 2:
+                host.select("bin")
+            for k, w in buttons:
+                w.setVisible(
+                    (idx == 0) == (k in ("go2", "panda")) if idx != 2 else k in ("bin", "cube", "table")
+                )
+            search.clear()
+
+        b = tool("folder", filter_by, text=" " + label, w=0, h=30)
+        b.setStyleSheet("text-align:left;padding-left:15px")
+        left.addWidget(b)
+    left.addStretch()
+    row.addWidget(folders)
+    for key, label in [
+        ("panda", "Panda"),
+        ("go2", "Go2"),
+        ("table", t("工作台", "Table")),
+        ("bin", t("收纳盒", "Bin")),
+        ("cube", t("方块", "Cube")),
+        ("camera", t("相机", "Camera")),
+    ]:
+        wrapper, v = panel(gap=4)
+        b = QToolButton()
+        pix = QPixmap(str(Path(__file__).with_name("thumbs") / (key + ".png")))
+        b.setIcon(pix)
+        b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        b.setMinimumWidth(30)
+        b.setMaximumWidth(168)
+        b.setIconSize(QSize(122, 96))
+        b.setStyleSheet(
+            f"QToolButton{{background:{host.colors['hover']};border-radius:4px}} QToolButton:hover{{border:1px solid {host.colors['accent']}}}"
+        )
+        b.clicked.connect(lambda _, k=key: host.asset(k))
+        v.addWidget(b, 1)
+        title = line(label)
+        title.setAlignment(Qt.AlignCenter)
+        v.addWidget(title)
+        row.addWidget(wrapper, 1)
+        buttons.append((key, wrapper))
+    search.textChanged.connect(
+        lambda text: [
+            w.setVisible(text.lower() in (k + w.layout().itemAt(1).widget().text()).lower())
+            for k, w in buttons
+        ]
+    )
+    layout.addWidget(body, 1)
+    return box
+
+
+class ScenePage:
+    def __init__(self, host):
+        from .viewport import Viewport
+
+        self.host = host
+        self.tree = ObjectTree(host)
+        self.left = self.tree.widget
+        self.center = Viewport(host, host.mode)
+        self.right, rl = panel()
+        self.inspector = Inspector(host)
+        rl.addWidget(self.inspector.widget)
+        self.timeline = None
+        if host.mode == "debug":
+            self.bottom, self.timeline = bottom(host)
+        else:
+            self.bottom = library(host)
+        self.draw()
+
+    def draw(self):
+        self.center.display(self.host.world.model, self.host.frame)
+        if not self.host.ui.get("agent"):
+            self.inspector.draw()
+        if self.timeline:
+            self.timeline.update()
+
+    def selected(self):
+        self.tree.update()
+        old = self.inspector.widget
+        self.inspector = Inspector(self.host)
+        self.right.layout().replaceWidget(old, self.inspector.widget)
+        old.hide()
+        old.deleteLater()
+        self.draw()
+
+    def dispose(self):
+        self.center.dispose()
