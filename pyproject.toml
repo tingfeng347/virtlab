@@ -1,0 +1,28 @@
+[project]
+name = "virtlab"
+version = "0.1.0"
+description = "Local robotics experiments and desktop workbench"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mujoco==4.1.0",
+    "numpy>=2.2,<3",
+    "scipy>=1.15",
+    "pillow>=11",
+    "gymnasium>=1.1",
+    "PySide6-Essentials>=6.10,<6.13",
+    "PySide6-Addons>=6.10,<6.13",
+]
+[project.scripts]
+virtlab = "virtlab.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff", "pyinstaller", "pytest-qt", "pybind11"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["integration: end-to-end physical or process test"]
+
+[tool.ruff]
+line-length = 105
+target-version = "py312"
