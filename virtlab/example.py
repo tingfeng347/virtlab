@@ -27,7 +27,12 @@ def populate(project: Project, *, training=False):
     good = Episode(project, seed=0, interval=0.2).finish()
     failure = Episode(project, seed=0, place_offset=(0, -0.094), interval=0.2).finish()
     recovered = Episode.branch(project, failure, 3.8, offset=(0, 0.04)).finish()
-    project.put("example", dict(debug=good, original=failure, branch=recovered, demo="EP_006"))
+    project.put(
+        "example",
+        dict(
+            debug=failure, reference=good, original=failure, branch=recovered, demo="EP_006", guide=True
+        ),
+    )
     if training:
         from .jobs import submit
 

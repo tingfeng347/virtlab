@@ -171,3 +171,24 @@ def test_unbundled_geometry_editing_and_relink(host, qtbot, tmp_path):
     qtbot.wait(80)
     assert not host.model_error and host.other_robot
     assert not archive.capabilities(lite)["missing"]
+
+
+def test_3d_proposal_can_be_cancelled(host, qtbot, monkeypatch):
+    host.switch("scene")
+    host.toggle_agent()
+    host.chat.input.setPlainText("Set the bin width to 28 cm")
+    host.chat.send()
+    answer = host.chat.session["messages"][-1]
+    original = host.project.state()
+
+    def discard(*_):
+        qtbot.wait(100)
+        assert host.scene["bin"]["size"][0] == pytest.approx(0.28)
+        assert host.page.center.renderer.source is not host.world.model
+        assert host.project.state() == original
+        return QMessageBox.No
+
+    monkeypatch.setattr(QMessageBox, "question", discard)
+    host.chat.action(answer)
+    assert host.scene == original["scene"] and host.project.state() == original
+    assert host.page.center.renderer.source is host.world.model

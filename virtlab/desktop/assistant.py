@@ -29,9 +29,12 @@ class Chat:
     def __init__(self, host):
         self.host = host
         self.mode = host.mode
-        self.chats = host.ui.setdefault("chats", {}).setdefault(
-            self.mode, [{"messages": [], "draft": ""}]
-        )
+        sessions = host.ui.setdefault("chats", {})
+        if self.mode not in sessions:
+            sessions[self.mode] = [
+                self.example() if host.ui.get("guide") else {"messages": [], "draft": ""}
+            ]
+        self.chats = sessions[self.mode]
         self.session = self.chats[-1]
         self.t = t = host.t
         self.widget, l = panel(name="dock")
@@ -97,6 +100,40 @@ class Chat:
         self.refresh()
         self.render()
 
+    def example(self):
+        """Only the bundled tutorial starts with a worked, local example."""
+        h = self.host
+        prompts = {
+            "scene": ("把盒子加宽 4 厘米，位置别动。", "Widen the bin by 4 cm without moving it."),
+            "debug": ("为什么方块碰到了盒沿？", "Why was there rim contact?"),
+            "datasets": ("帮我标出放置动作。", "Locate the placement segment."),
+            "experiments": ("这两次有什么不同？", "What changed between these runs?"),
+            "training": ("最近的成功率怎么样？", "How has the success rate changed?"),
+        }
+        ref = self.reference()
+        intro = {"draft": "", "messages": []}
+        if self.mode in ("scene", "debug") and h.other_robot:
+            return intro
+        if self.mode == "scene" and (h.selection != "bin" or h.state["revision"] != 1):
+            return intro
+        if self.mode == "debug" and ref.get("run") != h.project.get("example", {}).get("debug"):
+            return intro
+        prompt = h.t(*prompts[self.mode])
+        answer = propose(h.project, self.mode, prompt, ref)
+        if answer.get("tool"):
+            intro["messages"] = [
+                {"user": True, "text": prompt, "ref": ref, "example": True},
+                {
+                    "user": False,
+                    "text": answer[h.prefs["lang"]],
+                    "ref": ref,
+                    "example": True,
+                    "tool": answer["tool"],
+                    "args": answer["args"],
+                },
+            ]
+        return intro
+
     def reference(self):
         h = self.host
         from .scene import names
@@ -114,7 +151,16 @@ class Chat:
         if self.mode == "training":
             j = h.ui.get("job")
             return {"label": j or "—", "job": j}
-        rid = h.ui.get("demo" if self.mode == "datasets" else "branch") or h.ui.get("original")
+        if self.mode == "experiments":
+            from .experiments import _title
+
+            a, b = h.ui.get("original"), h.ui.get("branch")
+            return {
+                "label": " · ".join(_title(h, k) for k in (a, b) if k) or "—",
+                "run": b or a,
+                "original": a,
+            }
+        rid = h.ui.get("demo")
         return {"label": rid or "—", "run": rid}
 
     def refresh(self):
@@ -177,7 +223,10 @@ class Chat:
         ):
             return
         remote = h.prefs.get("endpoint") and self.provider.currentData() != "offline"
-        if remote and h.prefs.get("provider") != "local":
+        from urllib.parse import urlsplit
+
+        local = urlsplit(h.prefs["endpoint"]).hostname in ("127.0.0.1", "localhost", "::1")
+        if remote and (not local or h.prefs.get("provider") != "local"):
             if (
                 QMessageBox.question(
                     h,
@@ -228,13 +277,16 @@ class Chat:
             "edit": ("box", t("预览修改", "Preview Changes")),
             "branch": ("git-branch", t("新建调试分支", "New Debug Branch")),
             "compare": ("git-compare", t("对比检查点", "Compare Checkpoints")),
-            "seek": ("play", t("查看片段", "View Segment")),
+            "seek": ("git-branch", t("定位到分支点", "Jump to Branch"))
+            if self.mode == "experiments"
+            else ("play", t("查看片段", "View Segment")),
         }
         for msg in self.session["messages"]:
             text = line(msg["text"])
             text.setWordWrap(True)
             text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            text.setToolTip(msg["ref"]["label"])
+            sample = t("示例对话 · ", "Example · ") if msg.get("example") else ""
+            text.setToolTip(sample + msg["ref"]["label"])
             if msg["user"]:
                 text.setStyleSheet(
                     f"border-radius:8px;background:{self.host.colors['hover']};padding:10px 13px"
@@ -264,10 +316,17 @@ class Chat:
         if tool_name == "branch":
             h.branch(args["run"], args["time"])
         elif tool_name == "compare":
+            h.set_playing(False)
             h.ui["job"] = args["job"]
+            h.page.refresh()
             h.page.compare()
         elif tool_name == "seek":
-            h.ui["demo" if h.mode == "datasets" else "branch"] = args["run"]
+            h.set_playing(False)
+            if h.mode == "datasets":
+                h.page.select(args["run"])
+            else:
+                h.ui.update(branch=args["run"], original=args.get("original"))
+                h.page.refresh()
             h.seek(args["time"])
         elif tool_name == "edit":
             h.preview_edit(args["changes"], args["base"])

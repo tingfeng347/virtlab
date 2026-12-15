@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 from urllib import parse, request
@@ -29,7 +30,7 @@ def propose(project, workspace, message, context=None):
             delta *= {"mm": 0.001, "毫米": 0.001, "米": 1.0, "m": 1.0}.get(m[2] if m else None, 0.01)
             size = scene["bin"]["size"].copy()
             initial = size[0]
-            size[0] = round(delta if re.search("改为|改成|设为|\bto\b", text) else initial + delta, 6)
+            size[0] = round(delta if re.search(r"改为|改成|设为|\bto\b", text) else initial + delta, 6)
             changes = {"bin": {"size": size}}
             plan = project.preview(changes, actor="modeler")
             if plan["conflicts"] or plan["errors"]:
@@ -55,7 +56,9 @@ def propose(project, workspace, message, context=None):
                     for k, item in default_scene().items()
                 }
             else:
-                n = len(scene) - 3
+                n = 3
+                while f"cube{n}" in scene:
+                    n += 1
                 pos = [0.22 + 0.065 * ((n - 3) % 6), 0.18 - 0.065 * ((n - 3) // 6), 0.02]
                 changes = {
                     f"cube{n}": {**default_scene()["cube"], "name": f"方块_{n:02}", "position": pos}
@@ -108,27 +111,65 @@ def propose(project, workspace, message, context=None):
     if rid := context.get("run"):
         run = project.run(rid)
         d = run["definition"]
-        if workspace == "experiments" and d.get("parent"):
+
+        def explain(score):
+            return {
+                "success": ("方块已稳定放入盒内", "the block settled inside the bin"),
+                "rim_collision": ("碰到了盒沿", "there was rim contact"),
+                "no_grasp": ("双指没有同时夹到方块", "the fingers did not grasp the block"),
+                "not_lifted": ("未夹起到要求的高度", "the lift was too low"),
+                "not_released": ("夹爪没有松开", "the gripper did not release"),
+                "outside_bin": ("方块未完全进入盒内", "the block was outside the bin"),
+                "unstable": ("方块没有稳定落下", "the block did not settle"),
+                "timeout": ("超过限定时间", "the time limit was exceeded"),
+            }.get(score.get("reason"), ("未评分", "unscored"))
+
+        reason, english = explain(run["result"])
+        if workspace == "experiments":
+            other_id = context.get("original") or d.get("parent")
+            if not other_id or other_id == rid:
+                return result("先选择两条运行记录。", "Choose two runs to compare.")
+            original = project.runs(other_id)[0]
+            prior, old_en = explain(original["result"])
+            if d.get("parent") != other_id:
+                return result(
+                    f"{other_id} {prior}。{rid} {reason}。", f"{other_id} {old_en}. {rid} {english}."
+                )
             x, y = d["modification"]["offset"]
-            dist = (x * x + y * y) ** 0.5 * 100
+            dist = math.hypot(x, y) * 100
+            axis = "X" if x and not y else "Y" if y and not x else "XY"
             return result(
-                f"放置目标相差 {dist:g} cm，分支从 {d['at']:.2f} s 开始。",
-                f"Targets differ by {dist:g} cm. Branch starts at {d['at']:.2f} s.",
+                f"分支把放置点沿 {axis} 轴移动了 {dist:g} cm，{reason}。原始运行{prior}。",
+                f"The target moved {dist:g} cm along {axis}. In the branch {english}. In the original {old_en}.",
                 "seek",
                 run=rid,
+                original=other_id,
                 time=d["at"],
             )
         at = context.get("time", 4.2)
         checkpoints = [cp["time"] for cp in run["checkpoints"].values() if cp["time"] <= at - 0.39]
-        if checkpoints:
+        if run["result"].get("reason") == "rim_collision":
+            release = next(
+                (f for f in run["frames"] if f.get("time", 0) > 4 and f.get("grip", 0) > 0.047), None
+            )
+            if release and all(k in release["obs"] for k in ("place", "ee")):
+                dx, dy = (release["obs"]["ee"][i] - release["obs"]["place"][i] for i in (0, 1))
+                cm = 100 * math.hypot(dx, dy)
+                reason = f"松开夹爪时，末端距盒子中心约 {cm:.1f} cm，记录里有碰沿接触"
+                english = f"Rim contact was recorded. At release the tool was about {cm:.1f} cm from the centre in XY"
+        if checkpoints and run["kind"] != "robot":
             t = max(checkpoints)
             return result(
-                f"可以从 {t:.2f} s 的保存点新建调试分支，保留原始记录。",
-                f"Branch at {t:.2f} s and keep the original.",
+                f"{reason}。可以从 {t:.2f} s 重新试一次。",
+                f"{english.capitalize()}. Branch at {t:.2f} s and keep the original.",
                 "branch",
                 run=rid,
                 time=t,
             )
+        return result(
+            f"{reason}。此前没有可用的抓放保存点。",
+            f"{english.capitalize()}. No earlier pick-and-place checkpoint.",
+        )
     return result("请先选择有保存点的轨迹。", "Select a trajectory with checkpoints.")
 
 
@@ -196,6 +237,11 @@ class Tools:
         if self.role == "modeler":
             if method == "scene":
                 return project.state()["scene"]
+            if method == "repair":
+                from .project import repair, validate
+
+                fixed, estimates = repair(args["scene"])
+                return {"scene": fixed, "estimates": estimates, "errors": validate(fixed)}
             if method == "preview":
                 preview = project.preview(args["changes"], actor="modeler")
                 return {k: v for k, v in preview.items() if k != "state"}

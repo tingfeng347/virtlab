@@ -254,8 +254,9 @@ class Project(Store):
             rules["version"] += 1
             state["protocol"] = edit["protocol"] = rules
         if reward is not None:
-            if not all(isinstance(v, (float, int)) and math.isfinite(v) for v in reward.values()):
-                raise ValueError("Invalid reward")
+            from .learning.episodes import reward_weights
+
+            reward_weights(reward)
             state["reward"] = edit["reward"] = reward
         if simulation:
             sim = {**state["simulation"], **simulation}
@@ -265,9 +266,8 @@ class Project(Store):
                 and -100 <= sim["gravity"] <= 100
             ):
                 raise ValueError("Invalid simulation defaults")
-            ratio = 1 / (sim["frequency"] * sim["timestep"])
-            if ratio < 1 or abs(round(ratio) - ratio) > 1e-6:
-                raise ValueError("每个控制周期必须包含整数个物理步")
+            if sim["frequency"] * sim["timestep"] > 1:
+                raise ValueError("物理步长不能超过控制周期")
             state["simulation"] = edit["simulation"] = sim
         return self._commit(state["revision"], state, actor, edit)
 
