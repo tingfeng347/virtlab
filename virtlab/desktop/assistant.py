@@ -61,6 +61,10 @@ class _Message(QTextEdit):
         self.document().documentLayout().documentSizeChanged.connect(self._fit)
         self.setPlainText(message["text"])
 
+    def sizeHint(self):
+        # AlignRight otherwise reserves QTextEdit's default width even for a shorter fixed bubble.
+        return super().sizeHint().boundedTo(self.maximumSize())
+
     def _fit(self, size):
         self.setFixedHeight(ceil(size.height()) + self.padding)
 
