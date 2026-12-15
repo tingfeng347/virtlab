@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from functools import partial
 from pathlib import Path
 
 import mujoco as mj
+import numpy as np
 from PySide6.QtCore import QEvent, QLocale, QObject, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QDoubleValidator, QFontMetrics, QPixmap
 from PySide6.QtWidgets import (
@@ -133,8 +135,15 @@ class _Number(QLineEdit):
 
     def __init__(self, text):
         super().__init__(text)
+        self.original = text
         self.max_size = min(20, self.font().pixelSize())
         self.textChanged.connect(self._fit)
+
+    def focusOutEvent(self, event):
+        # Qt skips editingFinished for intermediate input such as "" or "-".
+        if self.isModified() and not self.hasAcceptableInput():
+            self.setText(self.original)
+        super().focusOutEvent(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -152,12 +161,20 @@ class _Number(QLineEdit):
             self.setFont(font)
 
 
-class _JointSpin(QDoubleSpinBox):
+class _FocusedWheel:
     def wheelEvent(self, event):
         if self.hasFocus():
             super().wheelEvent(event)
         else:
             event.ignore()
+
+
+class _JointSpin(_FocusedWheel, QDoubleSpinBox):
+    pass
+
+
+class _MaterialSlider(_FocusedWheel, QSlider):
+    pass
 
 
 def names(host):
@@ -341,6 +358,20 @@ class ObjectTree:
             )
 
 
+def _xyz_degrees(quat):
+    """Invert the scene's intrinsic xyz Euler convention for recorded free joints."""
+    r = np.empty(9)
+    mj.mju_quat2Mat(r, np.asarray(quat, dtype=float))
+    cos_y = math.hypot(r[0], r[1])
+    y = math.atan2(r[2], cos_y)
+    if cos_y > 1e-8:
+        x, z = math.atan2(-r[5], r[8]), math.atan2(-r[1], r[0])
+    else:
+        # At ±90° only a combined X/Z angle is observable.
+        x, z = 0, math.atan2(r[3], r[4])
+    return np.degrees((x, y, z))
+
+
 class Inspector:
     def __init__(self, host):
         self.host = host
@@ -432,6 +463,18 @@ class Inspector:
         container.setHidden(folded)
         return body
 
+    def _edit(self, patch):
+        # The model reload replaces this inspector while the next field is
+        # receiving focus. Restore that field on the new page after the edit.
+        focus = self.host.focusWidget()
+        keep = isinstance(focus, (_Number, QSlider)) and self.widget.isAncestorOf(focus)
+        name = focus.objectName() if keep else None
+        self.host.edit(self.key, patch)
+        if name and self.host.mode == "scene" and self.host.page.inspector.key == self.key:
+            target = self.host.page.inspector.widget.findChild(type(focus), name)
+            if target is not None:
+                target.setFocus(Qt.TabFocusReason)
+
     def number(self, field, value, index=None, *, digits=3, unit=""):
         editor = _Number(f"{value:.{digits}f}" + unit)
         editor.setObjectName(field + str(index))
@@ -442,6 +485,9 @@ class Inspector:
         editor.setMinimumWidth(36)
         editor.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         editor.setReadOnly(self.host.mode == "debug")
+        if field == "size" and self.object["kind"] in ("robot", "camera"):
+            editor.setReadOnly(True)
+            editor.setToolTip(self.host.t("此对象不支持缩放", "This object cannot be scaled"))
         if index is not None:
             editor.setStyleSheet("padding:0 2px")
         if not unit:
@@ -457,13 +503,13 @@ class Inspector:
             try:
                 new = float(text)
             except ValueError:
-                editor.setText(str(value) + unit)
+                editor.setText(editor.original)
                 return
             if index is not None:
                 vector = list(self.object[field])
                 vector[index] = new
                 new = vector
-            self.host.edit(self.key, {field: new})
+            self._edit({field: new})
 
         editor.editingFinished.connect(apply)
         self.fields[(field, index)] = editor
@@ -552,17 +598,18 @@ class Inspector:
             btn.clicked.connect(change)
             pair(body, t("材质", "Material"), btn)
             wrap, h = panel(horizontal=True, gap=10)
-            slider = QSlider(Qt.Horizontal)
+            slider = _MaterialSlider(Qt.Horizontal)
+            slider.setFocusPolicy(Qt.StrongFocus)
+            slider.setObjectName("roughnessSlider")
             slider.setMinimumWidth(15)
             slider.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             slider.setRange(0, 100)
             slider.setValue(round(obj["roughness"] * 100))
             number = self.number("roughness", obj["roughness"], digits=2)
             number.setFixedWidth(64)
-            slider.valueChanged.connect(lambda v: number.setText(f"{v / 100:.2f}"))
-            slider.sliderReleased.connect(
-                lambda: self.host.edit(self.key, {"roughness": slider.value() / 100})
-            )
+            slider.setTracking(False)
+            slider.sliderMoved.connect(lambda v: number.setText(f"{v / 100:.2f}"))
+            slider.valueChanged.connect(lambda v: self._edit({"roughness": v / 100}))
             h.addWidget(slider)
             h.addWidget(number)
             pair(body, t("粗糙度", "Roughness"), wrap)
@@ -665,14 +712,18 @@ class Inspector:
             if field == "joint" and (host.playing or not w.hasFocus()):
                 with QSignalBlocker(w):
                     w.setValue(frame["qpos"][i])
-            if (
-                host.mode == "debug"
-                and field == "position"
-                and self.key in ("cube", "spare", "bin")
-                and not self.object["fixed"]
-            ):
-                j = host.world.model.joint(self.key + "_joint")
-                w.setText(f"{frame['qpos'][j.qposadr[0] + i]:.3f}".replace("-0.000", "0.000"))
+        if (
+            host.mode == "debug"
+            and ("position", 0) in self.fields
+            and self.object["kind"] in ("box", "bin", "table")
+            and not self.object["fixed"]
+        ):
+            start = host.world.model.joint(self.key + "_joint").qposadr[0]
+            pose = frame["qpos"][start : start + 7]
+            angles = _xyz_degrees(pose[3:])
+            for i in range(3):
+                self.fields["position", i].setText(f"{pose[i]:z.3f}")
+                self.fields["rotation", i].setText(f"{angles[i]:z.1f}")
 
 
 def library(host):
@@ -734,6 +785,9 @@ def library(host):
         pix = QPixmap(str(Path(__file__).with_name("thumbs") / (key + ".png")))
         b.setIcon(pix)
         b.setToolTip(label)
+        if host.other_robot and key not in ("go2", "panda"):
+            b.setEnabled(False)
+            b.setToolTip(t("请先返回 Panda 实验台", "Return to the Panda bench first"))
         b.setAccessibleName(label)
         b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         b.setMinimumWidth(30)
@@ -793,6 +847,8 @@ class ScenePage:
         self.center.display(self.host.world.model, self.host.frame)
         if not self.host.ui.get("agent"):
             self.inspector.draw()
+        elif self.host.recording and self.host.chat:
+            self.host.chat.refresh()
         if self.timeline:
             self.timeline.update()
 

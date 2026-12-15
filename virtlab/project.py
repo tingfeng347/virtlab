@@ -111,7 +111,11 @@ def validate(scene):
                 continue
             overlap = half + h - abs(p - pos)
             if min(overlap) > 1e-6:
-                errors.append(f"{key} ↔ {other} · 包围盒相交 {1000 * min(overlap):.1f} mm")
+                center = (np.maximum(pos - half, p - h) + np.minimum(pos + half, p + h)) / 2
+                xyz = ", ".join(f"{v:z.4f}" for v in center)
+                errors.append(
+                    f"{key} ↔ {other} · 包围盒相交 {1000 * min(overlap):.1f} mm · 重叠中心 XYZ ({xyz}) m"
+                )
     return errors
 
 
