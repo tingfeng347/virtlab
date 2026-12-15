@@ -13,6 +13,36 @@ from .project import OBSERVATIONS
 from .storage import encode
 
 
+def _requested_width(text, current):
+    """Distinguish an absolute width from an increment. Ambiguous input stays read-only."""
+    if re.search(r"不要(?:再)?(?:加宽|改|变)|别加宽|\b(?:don't|do not)\s+(?:widen|change)", text):
+        return None
+    # If both a source and a target are specified, only the target describes
+    # the new dimension. A decimal value with no unit is too easy to misread.
+    target = re.split(r"改为|改成|改到|设为|设成|调到|调整至|加宽至|加宽到|缩到|\bto\b", text)
+    absolute = len(target) > 1
+    value = target[-1] if absolute else text
+    measures = re.findall(
+        r"(?<![A-Za-z_0-9.+-])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(毫米|厘米|公分|米|mm|cm|m)(?![a-z])",
+        value,
+    )
+    if len(measures) != 1:
+        return None
+    number, unit = measures[0]
+    amount = float(number) * {"mm": 0.001, "毫米": 0.001, "米": 1.0, "m": 1.0}.get(unit, 0.01)
+    if not math.isfinite(amount) or amount <= 0:
+        return None
+    if absolute:
+        return amount
+    if re.search(r"窄|减小|减少|收窄|缩小|narrow|reduce|decrease", text):
+        return current - amount
+    if re.search(r"加宽|变宽|拓宽|增加|增大|widen|wider|increase", text):
+        return current + amount
+    if re.search(r"设置|宽度为|设定|\bset\b", text):
+        return amount
+    return None
+
+
 def propose(project, workspace, message, context=None):
     """Offline command interpreter. Nothing in this function changes project data."""
     context = context or {}
@@ -24,13 +54,23 @@ def propose(project, workspace, message, context=None):
     if workspace == "scene":
         state = project.state()
         scene = state["scene"]
-        if re.search("加宽|变宽|拓宽|宽度|widen|wider|width", text):
-            m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(mm|cm|毫米|厘米|公分|m|米)?", text)
-            delta = float(m[1]) if m else 4.0
-            delta *= {"mm": 0.001, "毫米": 0.001, "米": 1.0, "m": 1.0}.get(m[2] if m else None, 0.01)
+        if re.search(r"宽|窄|widen|wider|width|narrow|how wide", text):
+            if re.search(r"方块|桌面|工作台|\b(?:cube|block|table|bench)\b", text) and not re.search(
+                r"盒|\b(?:box|bin)\b", text
+            ):
+                return result(
+                    "离线宽度指令只支持收纳盒。其他物体可在属性中修改尺寸。",
+                    "Offline width commands apply to the bin. Use Properties for other objects.",
+                )
             size = scene["bin"]["size"].copy()
             initial = size[0]
-            size[0] = round(delta if re.search(r"改为|改成|设为|\bto\b", text) else initial + delta, 6)
+            width = _requested_width(text, initial)
+            if width is None or round(width, 6) == initial:
+                return result(
+                    f"收纳盒当前宽 {initial * 100:g} cm。可输入“加宽 4 厘米”或“宽度设为 28 厘米”。",
+                    f"The bin is {initial * 100:g} cm wide. Try “widen by 4 cm” or “set width to 28 cm”.",
+                )
+            size[0] = round(width, 6)
             changes = {"bin": {"size": size}}
             plan = project.preview(changes, actor="modeler")
             if plan["conflicts"] or plan["errors"]:
@@ -43,7 +83,25 @@ def propose(project, workspace, message, context=None):
                 changes=changes,
                 base=state["revision"],
             )
-        if re.search("建|搭|创建|添加|generate|create|build|add", text):
+        if re.search("检查|诊断|碰撞|质量|惯量|validate|inspect|diagnos|inertia", text):
+            from .project import validate
+
+            problems = validate(scene)
+            if problems:
+                details = "\n".join(problems)
+                return result("场景检查发现问题\n" + details, "Scene diagnostics\n" + details)
+            key = context.get("key") if context.get("key") in scene else "cube"
+            obj = scene[key]
+            src = state["sources"][key]
+            mass = obj["mass"]
+            return result(
+                f"场景尺寸、物理参数和包围盒检查通过。{obj['name']} 的质量为 {mass:g} kg"
+                f"（{'估算' if src['mass'] == 'estimated' else '手动输入'}），"
+                f"惯量{'为估算值' if src['inertia'] == 'estimated' else '由用户设置'}。",
+                f"Dimensions, physical properties and bounding boxes passed validation. "
+                f"{obj['name']} · mass {mass:g} kg ({src['mass']}) · inertia {src['inertia']}.",
+            )
+        if re.search(r"生成|创建|新建|搭建|添加|建一个|搭一个|\b(?:generate|create|build|add)\b", text):
             from .physics import default_scene
 
             if re.search("工作台|实验台|bench|table", text):
@@ -136,6 +194,15 @@ def propose(project, workspace, message, context=None):
             if d.get("parent") != other_id:
                 return result(
                     f"{other_id} {prior}。{rid} {reason}。", f"{other_id} {old_en}. {rid} {english}."
+                )
+            if d["modification"].get("manual"):
+                return result(
+                    f"从 {d['at']:.2f} s 起由人接管。分支{reason}，原始运行{prior}。",
+                    f"Manual control starts at {d['at']:.2f} s. In the branch {english}. In the original {old_en}.",
+                    "seek",
+                    run=rid,
+                    original=other_id,
+                    time=d["at"],
                 )
             x, y = d["modification"]["offset"]
             dist = math.hypot(x, y) * 100

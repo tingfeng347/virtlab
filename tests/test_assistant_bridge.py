@@ -110,3 +110,52 @@ def test_auto_navigation_only_when_enabled(tmp_path, qtbot):
         w.chat.send()
         assert w.current_time() == pytest.approx(expected) and w.ui["demo"] == demo
     w.close()
+
+
+@pytest.mark.parametrize(
+    ("message", "width"),
+    [
+        ("把盒子加宽4厘米，位置不变", 0.28),
+        ("把盒子宽度从24 cm调整至28 cm", 0.28),
+        ("把收纳盒宽度设为0.27米", 0.27),
+        ("Set the bin width to 0.275 m", 0.275),
+        ("Widen it by 40 mm", 0.28),
+        ("把收纳盒缩窄2公分", 0.22),
+        ("Reduce bin width by 10 mm", 0.23),
+    ],
+)
+def test_offline_width_changes_distinguish_targets_and_offsets(tmp_path, message, width):
+    from virtlab.agent import propose
+
+    p = Project.create(tmp_path / "bench")
+    p.edit({"bin": {"position": [0.51, -0.22, 0.05]}})
+    answer = propose(p, "scene", message)
+    assert answer["tool"] == "edit"
+    assert answer["args"]["changes"] == {"bin": {"size": [width, 0.18, 0.1]}}
+    assert p.state()["scene"]["bin"]["size"][0] == 0.24
+
+
+def test_offline_read_only_questions_and_manual_takeover(tmp_path):
+    from virtlab.agent import propose
+
+    p = Project.create(tmp_path / "bench")
+    for message in (
+        "盒子现在有多宽？",
+        "不要加宽4 cm",
+        "加宽 -4 cm",
+        "widen by 0.04",
+        "What is the width?",
+        "请给出建议",
+        "把方块加宽4厘米",
+    ):
+        assert propose(p, "scene", message)["tool"] is None
+    p.edit({"cube": {"mass": 0.13}})
+    status = propose(p, "scene", "检查质量和惯量", {"key": "cube"})
+    assert status["tool"] is None and "0.13 kg" in status["zh"] and "手动输入" in status["zh"]
+    rid = Episode(p, interval=0.2).finish()
+    child = Episode.branch(p, rid, 3.8, manual=True)
+    child.step(child.world.expert())
+    branch = child.save()
+    note = propose(p, "experiments", "为什么？", {"run": branch, "original": rid})
+    assert "人接管" in note["zh"] and "0 cm" not in note["zh"]
+    assert note["args"]["time"] == pytest.approx(3.8)
