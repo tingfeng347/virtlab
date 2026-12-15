@@ -102,8 +102,14 @@ class Workbench(QMainWindow, Actions, Transport):
             "experiments_time": 8.2,
             **project.get("example", {}),
         }
+        # Re-opening this same directory may race the next layout autosave.
+        # Conversations are project data even when dock restoration is off.
+        same_project = hasattr(self, "project") and self.project.root == project.root
+        saved = deepcopy(self.ui) if same_project else project.get("layout", {})
         if self.prefs["restore_layout"]:
-            ui.update(project.get("layout", {}))
+            ui.update(saved)
+        elif "chats" in saved:
+            ui["chats"] = saved["chats"]
         ids = {r["id"] for r in project.runs()}
         for k in ("debug", "demo", "original", "branch"):
             if ui.get(k) not in ids:

@@ -79,6 +79,29 @@ def test_workspace_and_project_keep_separate_conversations(workspace, qtbot, tmp
         assert w.chat.session["messages"][0]["text"] == mode + "\nquestion"
 
 
+@pytest.mark.parametrize("restore_layout", [True, False])
+def test_reopening_without_layout_preserves_conversation_and_draft(
+    workspace, qtbot, tmp_path, restore_layout
+):
+    w = workspace
+    project = w.project
+    send(w, qtbot, "What went wrong?")
+    w.chat.input.setPlainText("保留这条草稿")
+    w.prefs["restore_layout"] = restore_layout
+    # Opening the same path before the next autosave must use the live conversation.
+    w.set_project(Project(project.root))
+    assert bool(w.chat) is restore_layout
+    w.set_project(Project.create(tmp_path / "second"))
+    w.set_project(project)
+    w.save()
+    session = project.get("layout")["chats"]["debug"][-1]
+    assert session["messages"][0]["text"] == "What went wrong?"
+    assert session["draft"] == "保留这条草稿"
+    if not w.chat:
+        click(qtbot, w.agent_button)
+    assert w.chat.input.toPlainText() == session["draft"]
+
+
 def test_user_bubbles_share_the_right_edge_at_any_length(workspace, qtbot):
     w = workspace
     for message in ("好", "帮我标出放置动作。", "What changed in this run? " * 5):
