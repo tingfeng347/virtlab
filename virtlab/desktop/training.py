@@ -34,6 +34,7 @@ from .. import jobs, runs
 from ..learning import SkillLibrary, load_policy
 from ..learning.policy import INTERFACE
 from ..learning.train import DEFAULTS
+from ..project import Conflict
 from ..storage import child
 from .charts import CameraView, Item, Plot, Records, bottom, header, sidebar
 from .common import icon, line, panel
@@ -47,6 +48,7 @@ def _buttons(host, dialog, text):
     box.addButton(host.t("取消", "Cancel"), QDialogButtonBox.RejectRole)
     box.accepted.connect(dialog.accept)
     box.rejected.connect(dialog.reject)
+    dialog.finished.connect(dialog.deleteLater)
     return box, accept
 
 
@@ -147,14 +149,6 @@ def _report(host, title, results):
             + " · ".join(f"{reason} × {count}" for reason, count in reasons.items())
         )
     return "\n".join(parts)
-
-
-def _selected_demos(project):
-    return {
-        r["id"]: r["labels"]
-        for r in project.runs()
-        if r["kind"] == "demo" and r["labels"].get("selected")
-    }
 
 
 def _separator(host):
@@ -457,9 +451,16 @@ class Training:
                 marker,
             )
 
-    def _path(self, metric=None):
-        metric = metric or self._metric()
-        return child(jobs.folder(self.project, self.task["id"]), metric["checkpoint"])
+    def _policy(self, job, metric):
+        name = metric["checkpoint"] if metric else "initial.json"
+        policy = load_policy(child(jobs.folder(self.project, job), name))
+        if metric and (
+            policy.sha256 != metric["policy_sha256"]
+            or policy.iteration != metric["iteration"]
+            or policy.algorithm != metric["algorithm"]
+        ):
+            raise ValueError(self.t("检查点校验失败", "Checkpoint checksum failed") + f" · {job}")
+        return policy
 
     def _render(self):
         if not self.preview.isVisible():
@@ -480,10 +481,8 @@ class Training:
         if key == self._preview_key:
             return
         try:
-            policy = load_policy(self._path())
+            policy = self._policy(key[0], metric)
             definition = self.task["definition"]
-            if policy.sha256 != metric["policy_sha256"]:
-                raise ValueError(self.t("检查点校验失败", "Checkpoint checksum failed"))
             if self._world_job != key[0]:
                 self._preview_world = runs.make_world(
                     self.project, definition["state"], definition["seed"]
@@ -494,7 +493,7 @@ class Training:
             world.reset()
             until = min(4.2, definition["state"]["protocol"]["timeout"])
             while world.time < until - 1e-8:
-                world.step(policy(world.observe()))
+                world.step(policy(runs.observe(world, definition["state"]["protocol"])))
             world.model.camera("viewport").fovy[0] = min(68.0, self._base_fovy * max(1.0, 1.13 * h / w))
             pix = self.host.media.render(
                 world.model, world.frame(), "viewport", int(w * 1.6), int(h * 1.6)
@@ -513,8 +512,8 @@ class Training:
         if self.task:
             # Timestamps from the actual worker. The elapsed timer excludes pauses.
             for metric in self.history:
-                elapsed = metric.get("seconds", 0)
-                at = f"+{elapsed:.2f} s"
+                elapsed = metric.get("seconds")
+                at = f"+{elapsed:.2f} s" if elapsed is not None else "—"
                 logs.append((at, t("已保存检查点 ", "Checkpoint saved ") + _step(metric)))
             at = datetime.fromisoformat(self.task["updated"]).astimezone().strftime("%H:%M:%S")
             message = _status(self.host, self.task["status"])
@@ -619,13 +618,16 @@ class Training:
         self.job_name.setToolTip(self.steps.text() + " · " + self.progress.toolTip())
         algorithm = definition.get("algorithm", "ppo")
         options = {**DEFAULTS[algorithm], **definition.get("options", {})}
+        size = options["batch_size"]
+        if algorithm == "bc" and type(size) is int:
+            size = min(size, len(definition["demos"]))
         for field, value in zip(
             self.fields,
             [
                 algorithm.upper(),
                 1,
                 options["learning_rate"],
-                options["batch_size"],
+                size,
                 "CPU",
                 definition.get("seed", 42),
             ],
@@ -679,7 +681,7 @@ class Training:
         form.addRow(summary)
         buttons, start = _buttons(self.host, dialog, t("开始训练", "Start training"))
         form.addRow(buttons)
-        demos = _selected_demos(self.project)
+        demos = jobs.selected_demos(self.project)
         selected = len(demos)
         missing = sorted(set(INTERFACE["observations"]) - set(state["protocol"]["observations"]))
         robot = state["robot"]
@@ -688,8 +690,10 @@ class Training:
         def select():
             bc = algorithm.currentText() == "BC"
             rounds.setValue(6 if bc else 8)
-            batch.setMinimum(1 if bc else 2)
-            rate.setValue(0.5 if bc else 0.18)
+            defaults = DEFAULTS[algorithm.currentText().lower()]
+            batch.setRange(1 if bc else 2, max(1, min(selected, 4096)) if bc else 4096)
+            batch.setValue(defaults["batch_size"])
+            rate.setValue(defaults["learning_rate"])
             message = (
                 t(f"已选择 {selected} 条示范轨迹", f"{selected} selected demonstrations")
                 if selected
@@ -713,28 +717,29 @@ class Training:
 
         algorithm.currentIndexChanged.connect(select)
         select()
-        if dialog.exec() != QDialog.Accepted:
+        if dialog.exec() != QDialog.Accepted or not start.isEnabled():
             return
         try:
-            stale = self.project.state()["revision"] != state["revision"]
-            if stale or (algorithm.currentText() == "BC" and demos != _selected_demos(self.project)):
-                self.host.message(
-                    t(
-                        "场景或示范已变更，请重新核对训练设置。",
-                        "Scene or demos changed. Review the training setup again.",
-                    )
-                )
-                return
             job = jobs.submit(
                 self.project,
                 algorithm.currentText().lower(),
                 seed=seed.value(),
                 iterations=rounds.value(),
                 options={"batch_size": batch.value(), "learning_rate": rate.value()},
+                expected_revision=state["revision"],
+                expected_demos=demos if algorithm.currentText() == "BC" else None,
             )
             self.ui.update(job=job, checkpoint=None)
             self.host.refresh()
+        except Conflict:
+            self.host.message(
+                t(
+                    "场景或示范已变更，请重新核对训练设置。",
+                    "Scene or demos changed. Review the training setup again.",
+                )
+            )
         except (OSError, ValueError, RuntimeError) as exc:
+            self.refresh()
             self.host.message(str(exc))
 
     def _need_policy(self):
@@ -748,6 +753,9 @@ class Training:
             self.refresh()
         if not self._need_policy():
             return
+        history = self.history
+        if len(history) == 1:
+            return self.evaluate(before=True)
         t = self.t
         dialog = QDialog(self.host)
         dialog.setWindowTitle(t("对比检查点", "Compare checkpoints") + " · " + self.task["id"])
@@ -755,12 +763,10 @@ class Training:
         layout = QVBoxLayout(dialog)
         controls, row = panel(horizontal=True, gap=12)
         choices = []
-        for default in [
-            max(0, self.history.index(self._metric()) - 1),
-            self.history.index(self._metric()),
-        ]:
+        selected = history.index(self._metric())
+        for default in [selected - 1, selected] if selected else [0, 1]:
             combo = QComboBox()
-            combo.addItems([_step(m) for m in self.history])
+            combo.addItems([_step(m) for m in history])
             combo.setCurrentIndex(default)
             row.addWidget(combo, 1)
             choices.append(combo)
@@ -777,8 +783,12 @@ class Training:
         )
         layout.addWidget(note)
 
+        buttons, start = _buttons(self.host, dialog, t("评测两者", "Evaluate both"))
+        layout.addWidget(buttons)
+
         def update():
-            a, b = [self.history[combo.currentIndex()] for combo in choices]
+            a, b = [history[combo.currentIndex()] for combo in choices]
+            start.setEnabled(a["iteration"] != b["iteration"])
             for i, (title, key, fmt) in enumerate(
                 [
                     (t("平均回报", "Mean return"), "reward", ".4f"),
@@ -793,12 +803,10 @@ class Training:
         for combo in choices:
             combo.currentIndexChanged.connect(update)
         update()
-        buttons, _ = _buttons(self.host, dialog, t("评测两者", "Evaluate both"))
-        layout.addWidget(buttons)
-        if dialog.exec() == QDialog.Accepted:
-            self.evaluate([self.history[c.currentIndex()] for c in choices])
+        if dialog.exec() == QDialog.Accepted and start.isEnabled():
+            self.evaluate([history[c.currentIndex()] for c in choices])
 
-    def evaluate(self, chosen=None):
+    def evaluate(self, chosen=None, *, before=False):
         if not self._need_policy():
             return
         t = self.t
@@ -809,10 +817,13 @@ class Training:
         job = self.task["id"]
         state = self.task["definition"]["state"]
         current = self._metric()
+        initial_sha = self.task["progress"].get("initial_sha256")
         options = QComboBox()
         options.setObjectName("evaluation-policy")
         options.addItem(f"{job} · {_step(current)}")
-        options.addItem(t("训练前后对比", "Before and after training"))
+        options.addItem(t("训练前后对比", "Before and after training") + f" · {_step(current)}")
+        if before:
+            options.setCurrentIndex(1)
         # Freeze the exact policy versions at dialog creation. Another worker may
         # save new checkpoints before the evaluation is confirmed.
         candidates = []
@@ -824,7 +835,7 @@ class Training:
                 continue
             metric = other["progress"]
             candidates.append((other["id"], metric))
-            options.addItem(f"{job} ↔ {other['id']} · {_step(metric)}")
+            options.addItem(f"{job} · {_step(current)} ↔ {other['id']} · {_step(metric)}")
         if chosen:
             form.addRow(t("检查点", "Checkpoints"), line(" / ".join(_step(v) for v in chosen)))
         else:
@@ -845,8 +856,9 @@ class Training:
             policies = [(job, current), candidates[options.currentIndex() - 2]]
         else:
             policies = [(job, current)]
+        seeds = range(first_seed.value(), first_seed.value() + count.value())
         progress = QProgressDialog(
-            t("评测中…", "Evaluating…"), t("取消", "Cancel"), 0, count.value() * len(policies), self.host
+            t("评测中…", "Evaluating…"), t("取消", "Cancel"), 0, len(seeds) * len(policies), self.host
         )
         progress.setWindowModality(Qt.ApplicationModal)
         progress.setMinimumDuration(0)
@@ -854,16 +866,20 @@ class Training:
         progress.show()
         summaries, completed = [], 0
         try:
-            for policy_job, metric in policies:
-                path = child(
-                    jobs.folder(self.project, policy_job),
-                    metric["checkpoint"] if metric else "initial.json",
-                )
-                policy = load_policy(path)
-                if metric and policy.sha256 != metric["policy_sha256"]:
-                    raise ValueError(t("检查点校验失败", "Checkpoint checksum failed"))
+            # Load both frozen versions before creating any permanent records.
+            verified = [(name, m, self._policy(name, m)) for name, m in policies]
+            if verified[0][1] is None:
+                initial, target = verified[0][2], verified[1][2]
+                if (
+                    initial.iteration != 0
+                    or initial.algorithm != target.algorithm
+                    or initial.training_id != target.training_id
+                    or (initial_sha and initial.sha256 != initial_sha)
+                ):
+                    raise ValueError(t("初始策略校验失败", "Initial policy checksum failed"))
+            for policy_job, metric, policy in verified:
                 results = []
-                for seed in range(first_seed.value(), first_seed.value() + count.value()):
+                for seed in seeds:
                     progress.setValue(completed)
                     QApplication.processEvents()
                     if progress.wasCanceled():
@@ -881,11 +897,15 @@ class Training:
                     title = _step(metric) if metric else t("训练前", "Initial")
                     summaries.append(_report(self.host, f"{policy_job} · {title}", results))
                 if progress.wasCanceled():
+                    summaries.append(
+                        t("已取消，保留已完成的记录。", "Cancelled. Completed runs were saved.")
+                    )
                     break
         except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
             summaries.append(str(exc))
         finally:
             progress.close()
+            progress.deleteLater()
         if summaries:
             self.host.message("\n\n".join(summaries))
 
@@ -904,9 +924,7 @@ class Training:
         if not ok:
             return
         try:
-            policy = load_policy(child(jobs.folder(self.project, job), metric["checkpoint"]))
-            if policy.sha256 != metric["policy_sha256"]:
-                raise ValueError(t("检查点校验失败", "Checkpoint checksum failed"))
+            policy = self._policy(job, metric)
             library = SkillLibrary(child(self.project.root, "skills"))
             version = library.publish(name, policy)
             self.host.message(t("已保存技能", "Saved skill") + f" · {name} · {version[:12]}")

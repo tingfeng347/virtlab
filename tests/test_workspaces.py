@@ -11,11 +11,13 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
     QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPushButton,
     QSpinBox,
     QTableWidget,
 )
@@ -403,3 +405,153 @@ def test_frozen_jobs_independent_evaluations_and_transferred_skill(host, qtbot, 
     ).finish()
     repeat = restored.run(restored_run)
     assert repeat["result"] == saved["result"] and repeat["frames"] == saved["frames"]
+
+
+@pytest.mark.integration
+def test_training_parameters_preview_and_formal_pair(host, qtbot, monkeypatch):
+    from virtlab.learning import Policy, load_policy, randomized_scene
+    from virtlab.learning.storage import read
+
+    project = host.project
+    allowed = ["time", "pick", "place"]
+    project.configure(protocol={"observations": allowed})
+    demo = Episode(project, kind="demo").finish()
+    project.annotate(demo, selected=True)
+    host.switch("training")
+    page = host.page
+    original = Policy.__call__
+    seen = set()
+
+    def inspect(self, obs):
+        seen.add(tuple(sorted(obs)))
+        return original(self, obs)
+
+    monkeypatch.setattr(Policy, "__call__", inspect)
+
+    def configure(dialog):
+        dialog.findChild(QComboBox).setCurrentText("BC")
+        updates, batch, seed = dialog.findChildren(QSpinBox)
+        assert batch.maximum() == batch.value() == 1
+        updates.setValue(5)
+        seed.setValue(948)
+        dialog.findChild(QDoubleSpinBox).setValue(0.475)
+
+    _respond(configure)
+    page.new_job()
+
+    def ready():
+        page.tick()
+        return page.task["status"] == "completed" and page._preview_key is not None
+
+    qtbot.waitUntil(ready, timeout=20000)
+    task = page.task
+    assert len(page.history) == 5 and task["definition"]["algorithm"] == "bc"
+    assert [page.fields[i].text() for i in [1, 2, 3, 5]] == ["1", "0.475", "1", "948"]
+    folder = jobs.folder(project, task["id"])
+    state = task["definition"]["state"]
+    checkpoint = read(folder / task["progress"]["checkpoint"])
+    assert checkpoint["options"] == {"batch_size": 1, "learning_rate": 0.475}
+    assert checkpoint["seed"] == 948
+    assert seen == {tuple(sorted(allowed))}
+    initial = folder / "initial.json"
+    assert load_policy(initial).sha256 == task["progress"]["initial_sha256"]
+
+    def before_after(dialog):
+        combo = dialog.findChild(QComboBox, "evaluation-policy")
+        combo.setCurrentIndex(1)
+        count, seed = dialog.findChildren(QSpinBox)
+        count.setValue(2)
+        seed.setValue(541)
+
+    _respond(before_after)
+    page.evaluate()
+    trials = [r for r in project.runs() if r["kind"] == "evaluation"]
+    assert len(trials) == 4, host.notices
+    for trial in trials:
+        record = project.run(trial["id"])
+        d = record["definition"]
+        assert d["seed"] in [541, 542]
+        assert d["state"]["scene"] == randomized_scene(state["scene"], d["seed"], split="test")
+        assert d["state"]["protocol"] == state["protocol"]
+        assert all(set(f["obs"]) == set(allowed) for f in record["frames"])
+        key = "initial_sha256" if d["source"]["iteration"] == 0 else "policy_sha256"
+        assert d["source"]["policy_sha256"] == d["policy_sha256"] == task["progress"][key]
+    for seed in (541, 542):
+        pair = [r for r in trials if r["definition"]["seed"] == seed]
+        assert {r["definition"]["source"]["iteration"] for r in pair} == {0, 5}
+        assert len({r["definition"]["scene_sha256"] for r in pair}) == 1
+    assert seen == {tuple(sorted(allowed))}
+
+    # Both policy files are verified before any result is recorded, even when
+    # the second file in the comparison is the damaged one.
+    latest = folder / task["progress"]["checkpoint"]
+    original_bytes = latest.read_bytes()
+    latest.write_bytes((folder / page.history[0]["checkpoint"]).read_bytes())
+    _respond(before_after)
+    page.evaluate()
+    assert "校验" in host.notices[-1]
+    latest.write_bytes(original_bytes)
+    initial.write_bytes((folder / "policy.json").read_bytes())
+    _respond(before_after)
+    page.evaluate()
+    assert "校验" in host.notices[-1]
+    assert [r for r in project.runs() if r["kind"] == "evaluation"] == trials
+
+
+@pytest.mark.integration
+def test_compare_uses_distinct_versions(host):
+    host.project.configure(protocol={"timeout": 1})
+    jobs.submit(host.project, "ppo", iterations=2, options={"batch_size": 2}, detached=False)
+    host.switch("training")
+    page = host.page
+    page.select_checkpoint(page.history[0]["checkpoint"])
+
+    def choose(dialog):
+        left, right = dialog.findChildren(QComboBox)
+        assert left.currentIndex() != right.currentIndex()
+        left.setCurrentIndex(right.currentIndex())
+        evaluate = dialog.findChild(QPushButton, "primary")
+        assert not evaluate.isEnabled()
+
+    _respond(choose)
+    page.compare()
+    assert not host.project.runs()
+
+
+def test_training_form_locks_for_missing_observations_and_empty_selection(host):
+    host.switch("training")
+    page = host.page
+
+    def missing_demo(dialog):
+        start = dialog.findChild(QPushButton, "primary")
+        assert start.isEnabled()
+        dialog.findChild(QComboBox).setCurrentText("BC")
+        assert not start.isEnabled()
+
+    _respond(missing_demo)
+    page.new_job()
+    assert not jobs.jobs(host.project)
+    host.project.configure(protocol={"observations": ["time", "pick"]})
+
+    def missing_place(dialog):
+        assert not dialog.findChild(QPushButton, "primary").isEnabled()
+        assert any("place" in label.text() for label in dialog.findChildren(QLabel))
+
+    _respond(missing_place)
+    page.new_job()
+    assert not jobs.jobs(host.project)
+
+
+@pytest.mark.integration
+def test_single_checkpoint_compare_offers_the_initial_version(host):
+    host.project.configure(protocol={"timeout": 1})
+    jobs.submit(host.project, "ppo", iterations=1, options={"batch_size": 2}, detached=False)
+    host.switch("training")
+
+    def accept_pair(dialog):
+        assert dialog.findChild(QComboBox, "evaluation-policy").currentIndex() == 1
+        dialog.findChildren(QSpinBox)[0].setValue(1)
+
+    _respond(accept_pair)
+    host.page.compare()
+    assert [r["definition"]["source"]["iteration"] for r in host.project.runs()] == [0, 1]
