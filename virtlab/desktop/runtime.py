@@ -296,7 +296,7 @@ class Transport:
             field.setDecimals(2)
             field.setSuffix(" cm")
             if axis == "Y" and run["result"].get("reason") == "rim_collision":
-                field.setValue(-4)
+                field.setValue(4 if run["definition"].get("place_offset", [0, 0])[1] < 0 else -4)
             fields.append(field)
             form.addRow(t("放置偏移 ", "Placement offset ") + axis, field)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)

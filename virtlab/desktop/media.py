@@ -55,12 +55,13 @@ class Media:
             self.cameras[key] = Camera(model, w, h)
         self.cameras.move_to_end(key)
         sensor = self.cameras[key]
-        view = channel if channel in ("viewport", "wrist", "overhead") else "camera"
+        raw_view, _, raw_mode = channel.partition("_")
+        view = raw_view if raw_view in ("viewport", "wrist", "overhead") else "camera"
         if view not in [model.camera(i).name for i in range(model.ncam)]:
             view = (
                 "viewport" if any(model.camera(i).name == "viewport" for i in range(model.ncam)) else -1
             )
-        mode = channel if channel in ("depth", "segmentation") else "rgb"
+        mode = raw_mode or (channel if channel in ("depth", "segmentation") else "rgb")
         return pixmap(colorize(model, sensor.capture(frame, camera=view, channels=[mode]))[mode])
 
     def picture(self, rid, t, channel="viewport", width=480, height=320):
