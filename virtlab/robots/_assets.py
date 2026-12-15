@@ -80,15 +80,11 @@ class Source:
     def read(cls, path: str | Path, guard: GUARD | None = None) -> Source:
         selected = Path(path).expanduser()
         if selected.is_symlink():
-            raise PermissionError(
-                "Select the model directly, not through a symbolic link"
-            )
+            raise PermissionError("Select the model directly, not through a symbolic link")
         if selected.suffix.lower() not in _MODEL_SUFFIXES:
             raise ValueError("Select an MJCF (.xml, .mjcf) or URDF model")
         source = cls(selected.resolve(strict=True), guard)
-        source.root = _xml(
-            source._load(PurePosixPath(source.path.name), _MODEL_SUFFIXES)
-        )
+        source.root = _xml(source._load(PurePosixPath(source.path.name), _MODEL_SUFFIXES))
         if source.root.tag == "mujoco":
             source.format = "MJCF"
             source._expand(source.root)
@@ -103,9 +99,7 @@ class Source:
             for license_name in ("LICENSE", "LICENSE.menagerie"):
                 candidate = source.path.parent / license_name
                 if candidate.is_file():
-                    source._load(
-                        PurePosixPath(license_name), {candidate.suffix.lower()}
-                    )
+                    source._load(PurePosixPath(license_name), {candidate.suffix.lower()})
         digest = hashlib.sha256()
         digest.update(source.path.name.encode() + b"\0")
         for name, data in sorted(source.files.items()):
@@ -132,14 +126,8 @@ class Source:
         if suffixes == _MODEL_SUFFIXES:
             limit = min(limit, _MAX_XML)
         info = resolved.stat()
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_size > limit
-            or len(self.files) >= 4096
-        ):
-            raise ValueError(
-                f"Asset is not a regular file or exceeds the import budget: {relative}"
-            )
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or len(self.files) >= 4096:
+            raise ValueError(f"Asset is not a regular file or exceeds the import budget: {relative}")
         with resolved.open("rb") as stream:
             data = stream.read(info.st_size + 1)
         if len(data) != info.st_size:
@@ -181,13 +169,8 @@ class Source:
         for visual in self.root.iter("visual"):
             for extra in visual.findall("material")[1:]:
                 visual.remove(extra)
-                if (
-                    "Only the first URDF material per visual is used"
-                    not in self.warnings
-                ):
-                    self.warnings.append(
-                        "Only the first URDF material per visual is used"
-                    )
+                if "Only the first URDF material per visual is used" not in self.warnings:
+                    self.warnings.append("Only the first URDF material per visual is used")
 
     def _resolve_assets(self) -> None:
         # Compiler paths are consumed here. The compiler receives synthetic basenames,
@@ -200,15 +183,11 @@ class Source:
         names: dict[str, str] = {}
         for elem in self.root.iter():
             if elem.tag in {"plugin", "extension", "attach", "include", "flexcomp"}:
-                raise PermissionError(
-                    f"Unsupported external model feature: <{elem.tag}>"
-                )
+                raise PermissionError(f"Unsupported external model feature: <{elem.tag}>")
             if elem.tag == "size" and any(
                 k in elem.attrib for k in ("memory", "nstack", "njmax", "nconmax")
             ):
-                raise ValueError(
-                    "Explicit MuJoCo memory allocation overrides are unsupported"
-                )
+                raise ValueError("Explicit MuJoCo memory allocation overrides are unsupported")
             for attribute, name in list(elem.attrib.items()):
                 key = attribute.lower()
                 if key == "plugin":
@@ -220,9 +199,7 @@ class Source:
                 }:
                     continue
                 if elem.tag not in _ASSET_SUFFIXES or key not in {"file", "filename"}:
-                    raise PermissionError(
-                        f"Unsupported model reference: <{elem.tag} {attribute}=…>"
-                    )
+                    raise PermissionError(f"Unsupported model reference: <{elem.tag} {attribute}=…>")
                 directory = dirs.get(
                     "texturedir" if elem.tag == "texture" else "meshdir",
                     dirs.get("assetdir", PurePosixPath(".")),
@@ -231,9 +208,7 @@ class Source:
                 data = self._load(relative, _ASSET_SUFFIXES[elem.tag])
                 if self.format == "MJCF" and "name" not in elem.attrib:
                     elem.set("name", relative.stem)
-                virtual = names.setdefault(
-                    str(relative), f"asset_{len(names)}{relative.suffix.lower()}"
-                )
+                virtual = names.setdefault(str(relative), f"asset_{len(names)}{relative.suffix.lower()}")
                 elem.set(attribute, virtual)
                 self.vfs[virtual] = data
 
@@ -242,9 +217,7 @@ class Source:
             joints = {j.get("name") for j in self.root.iter("joint")}
             # The upstream standalone Go2 files deliberately omit a ground plane.
             world = self.root.find("worldbody")
-            has_floor = any(
-                g.get("type") == "plane" for g in self.root.findall("./worldbody/geom")
-            )
+            has_floor = any(g.get("type") == "plane" for g in self.root.findall("./worldbody/geom"))
             if world is not None and "FR_calf_joint" in joints and not has_floor:
                 ET.SubElement(
                     world,
@@ -254,9 +227,7 @@ class Source:
                     friction="1 0.02 0.01",
                     rgba="0.73 0.75 0.8 1",
                 )
-        return mj.MjModel.from_xml_string(
-            ET.tostring(self.root, encoding="unicode"), assets=self.vfs
-        )
+        return mj.MjModel.from_xml_string(ET.tostring(self.root, encoding="unicode"), assets=self.vfs)
 
     def pack(self, directory: str | Path) -> Path:
         """Atomically publish only the referenced original bytes under their digest."""
@@ -286,7 +257,5 @@ class Source:
                 or existing.stat().st_size != len(data)
                 or existing.read_bytes() != data
             ):
-                raise ValueError(
-                    f"Existing robot package failed integrity check: {name}"
-                )
+                raise ValueError(f"Existing robot package failed integrity check: {name}")
         return target / self.path.name
