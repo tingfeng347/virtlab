@@ -614,7 +614,10 @@ class Settings(QDialog, AdvancedPages):
             return self.row(label, widget, height=46, column=t(184, 216))
 
         engine = self.combo("engine", [("mujoco", "MuJoCo")], width=233)
-        hint = t("物理参数应用于下一次新运行", "Physics changes apply to the next run")
+        hint = t(
+            "仅对新建的 Panda 抓放运行生效。Go2 等独立机器人沿用模型参数。",
+            "Applies to new Panda pick-and-place runs. Standalone robots such as Go2 use their own model settings.",
+        )
         for caption, control in (
             (t("物理引擎", "Physics engine"), engine),
             (t("仿真步长", "Time step"), self._number("timestep", 0.0001, 0.01, 0.0001, "s")),
@@ -637,6 +640,12 @@ class Settings(QDialog, AdvancedPages):
         interval = add(
             t("保存间隔", "Save every"), self._number("interval", 0.002, 3600, 0.1, "s", nested=False)
         )
+        checkpoint_hint = t(
+            "适用于新建的抓放调试和示范。独立评测与独立机器人运行使用各自的保存间隔。",
+            "For new pick-and-place debug runs and demonstrations. Evaluations and standalone robots use their own intervals.",
+        )
+        enable.setToolTip(checkpoint_hint)
+        interval.setToolTip(checkpoint_hint)
         interval.setEnabled(enable.isChecked())
         enable.toggled.connect(interval.setEnabled)
         add(t("碰撞可视化", "Show collisions"), self.toggle("collisions"))
@@ -827,8 +836,8 @@ class Settings(QDialog, AdvancedPages):
                 self,
                 self.windowTitle(),
                 t(
-                    "新的物理参数将从下一次运行开始使用，已有运行保持不变。是否应用？",
-                    "Use these physics settings for new runs? Existing runs will retain their settings.",
+                    "将物理参数应用于新建的 Panda 抓放运行？已有记录和独立机器人模型保持不变。",
+                    "Apply physics settings to new Panda pick-and-place runs? Existing runs and standalone models keep their settings.",
                 ),
             )
             != QMessageBox.Yes

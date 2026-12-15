@@ -6,7 +6,7 @@ The installed app starts with a private, editable copy of the desktop pick-and-p
 
 1. The tutorial starts in Debug at 4.20 s. Press Space to play or pause. Scrub the lower timeline to inspect contact with the rim of the bin.
 2. Open Agent. The tutorial includes an example exchange in each workspace based on local records. Choose New Debug Branch at 3.80 s. Move the placement target by +4 cm along Y and confirm.
-3. In Experiments, replay the original and the branch in sync. Select a checkpoint to jump back, or export the comparison. Branches preserve the original result and its evaluation rules.
+3. Close the Agent panel by clicking Agent again. In Experiments, replay the original and the branch in sync. Select a checkpoint to jump back, or export the comparison. Branches preserve the original result and its evaluation rules.
 
 To intervene yourself, choose manual control in the branch dialog. Press Space to continue, then Enter to save the debug branch. Use Teleoperate to collect a new training demonstration.
 
@@ -22,12 +22,14 @@ Use File → Import Robot. The file menu offers two variants each of Go2 and Pan
 
 External MJCF and URDF models must use metres and Z-up, with referenced assets in the same folder or its subfolders. For external files, grant the relevant importer access to the selected files under Settings → Plugins. Revoking permission blocks future imports.
 
+In Settings → Simulation, changes to time step, control rate and gravity apply to new Panda pick-and-place runs. Standalone robots such as Go2 use their own model settings. The checkpoint controls apply to new pick-and-place debug runs and demonstrations. Evaluations and standalone robot runs save a checkpoint every second. Branches inherit the original settings.
+
 ## Demonstrations and training
 
 - Choose Sim → Teleoperate. Focus the viewport and press Space to start or pause. The period key advances one control step. Use W/S and A/D for horizontal movement, Q to lower, E to lift, C to close and V to open. Alternatively, left-drag to set the horizontal target and scroll while dragging to adjust height. Press Enter to save. A default episode lasts ten seconds. Change the playback speed in the status bar.
 - When the gamepad plug-in is enabled, a compatible controller can use the left stick for horizontal motion, the right stick for height and A/B to grip and release. Use the keyboard if a controller is unavailable. All actions stay in simulation.
-- Choose Sim → Record Reference Demo for a scripted example. In Datasets, click the outcome or double-click a segment to edit labels, notes and training selection. On EP_006, select Place to jump to 6.50 s.
-- Choose New in Training. BC learns trajectories from selected demonstrations. PPO learns grip and clearance from rewards with a built-in movement prior. A separate worker saves policy, optimiser and random state at completed iterations. Reopen the same project to reconnect to a background job.
+- Choose Sim → Record Reference Demo for a scripted example. In Datasets, click the outcome or double-click a segment to edit labels, notes and training selection. On EP_006, select Place in the right-hand annotation list to jump to 6.50 s.
+- Choose New in Training. BC learns trajectories from selected demonstrations. PPO learns grip and clearance from rewards with a built-in movement prior. A separate worker saves policy, optimiser and random state at completed iterations. Switching projects keeps jobs running. When you quit, the application lists active jobs, including those left running in previous projects. Disable background training in Settings → General to request a pause after the current iteration. Reopen the original project to check progress.
 - Training samples in the log describe learning progress. Use Sim → Evaluate to compare the initial policy, selected checkpoint or compatible jobs. Publish Skill saves a version in this project. Run it on a compatible scene from Skill Library. Only approved observations reach policies. Measurements use simulated noisy marker projections. This example tests small placement changes on a tabletop.
 
 ## Devices
@@ -54,6 +56,6 @@ Datasets can export timed actions, labels and sampled RGB, metric depth and obje
 
 F focuses, G moves, R rotates and S scales. During recording S is a movement key. Use ⌘J to toggle Agent, ⌘S to save, ⌘Z to undo and ⌘⇧Z to redo on macOS. Other systems use Ctrl. Shortcuts are configurable. Escape closes a picker before dismissing Settings. Cancel restores the original appearance.
 
-The offline assistant supports a limited set of workspace commands. Leave the service URL empty for offline use. Check the destination, message and listed workspace data before sending to an external service. Attachments are inserted as text. Drafts and conversations are saved with the local layout. Keep secrets out of messages and labels. The service key stays in memory for this session.
+The offline assistant supports a limited set of workspace commands. Leave the service URL empty for offline use. Check the destination, message and listed workspace data before sending to an external service. Attachments are inserted as text. The local project retains drafts and conversations even when layout restoration is disabled. Keep secrets out of messages and labels. The service key stays in memory for this session.
 
 Turning off tool confirmation allows automatic navigation to a timestamp only when the reference still matches, no draft or dialog is open and playback and recording are idle. Edits, new branches, training and external transfers still need a user action.
