@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -13,12 +14,17 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from .jobs import ACTIVE, folder, jobs, metrics
 from .project import Project
 from .runs import environment
-from .storage import atomic, child, digest, encode, now
+from .storage import atomic, child, digest, encode, now, verify_run
+from .dependencies import MissingModel, asset_path, model_source
 
 FORMAT = "virtlab/1"
 SECRET = re.compile(r"api[_ -]?key|token|password|secret|authorization|credential", re.I)
-JOB_FILE = re.compile(r"jobs/(?:BC|PPO)_\d+/(?:checkpoints/)?[\w.-]+\.json$")
-ASSET_FILE = re.compile(r"assets/[\w./ -]+\.(?:mjcf|xml|urdf|png|stl|obj|msh|skn|bin)$", re.I)
+JOB_FILE = re.compile(r"jobs/(?:BC|PPO)_\d+/(?:checkpoints/step_\d{6}|initial|policy)\.json$")
+SKILL_FILE = re.compile(r"skills/[0-9a-f]{64}/(?:active|[0-9a-f]{64})\.json$")
+ASSET_FILE = re.compile(
+    r"assets/[a-f0-9]{64}/(?:LICENSE(?:\.menagerie)?|[^:\\]+\.(?:mjcf|xml|urdf|png|stl|obj|msh|skn|bin))$",
+    re.I,
+)
 
 
 def _check(data):
@@ -90,8 +96,19 @@ def export(project, path, *, run=None, job=None, include_assets=False):
             content = child(project.root, key).read_bytes()
             _check(json.loads(content))
             files[key] = content
-    for row in revisions:
-        robot = row["state"]["robot"]
+    # Only recognized versions and their active pointers are part of a project.
+    from .learning import SkillLibrary
+
+    for record in SkillLibrary(project.root / "skills").list():
+        for file in [record["version"], "active"]:
+            key = f"skills/{digest(record['name'])}/{file}.json"
+            content = child(project.root, key).read_bytes()
+            _check(json.loads(content))
+            files[key] = content
+    for state in [r["state"] for r in revisions] + [
+        r["definition"]["state"] for r in data["runs"] + data["jobs"]
+    ]:
+        robot = state["robot"]
         if not robot or robot["path"] in {d["path"] for d in data["dependencies"]}:
             continue
         data["dependencies"].append(
@@ -103,13 +120,19 @@ def export(project, path, *, run=None, job=None, include_assets=False):
             }
         )
         if include_assets:
-            base = child(project.root, robot["path"]).relative_to(project.root)
-            if base.parts[0] != "assets" or len(base.parts) < 3:
-                raise ValueError("Invalid asset folder")
-            for p in child(project.root, Path(*base.parts[:2])).rglob("*"):
-                key = p.relative_to(project.root).as_posix()
-                if p.is_file() and ASSET_FILE.fullmatch(key) and not p.is_symlink():
-                    files[key] = child(project.root, key).read_bytes()
+            source = model_source(project, robot)
+            exported = source.files.copy()
+            for name in ("LICENSE", "LICENSE.menagerie"):
+                path = source.path.parent / name
+                if name in robot.get("files", []) and path.is_file() and not path.is_symlink():
+                    exported[name] = path.read_bytes()
+            for relative, content in exported.items():
+                key = (Path(robot["path"]).parent / relative).as_posix()
+                if not ASSET_FILE.fullmatch(key):
+                    raise ValueError(f"Unsupported model dependency: {relative}")
+                if key.lower().endswith((".xml", ".mjcf", ".urdf")):
+                    _check(content.decode("utf-8-sig"))
+                files[key] = content
     data["files"] = {k: hashlib.sha256(b).hexdigest() for k, b in files.items()}
     data["type"] = "experiment" if job or run else "project"
     _check(data)
@@ -138,17 +161,35 @@ def unpack(path, destination):
             raise ValueError("Unsupported bundle")
         if sorted(z.namelist()) != sorted(["manifest.json", *data["files"]]):
             raise ValueError("Unexpected files")
+        _check(data)
         for key, sha in data["files"].items():
-            if not (JOB_FILE.fullmatch(key) or ASSET_FILE.fullmatch(key)):
+            if not (JOB_FILE.fullmatch(key) or ASSET_FILE.fullmatch(key) or SKILL_FILE.fullmatch(key)):
+                raise ValueError("Unexpected file type")
+            if Path(key).as_posix() != key or ".." in Path(key).parts:
                 raise ValueError("Unexpected file type")
             content = z.read(key)
             if hashlib.sha256(content).hexdigest() != sha:
                 raise ValueError(f"Checksum mismatch: {key}")
-            atomic(child(tmp, key), content)
+            if key.endswith(".json"):
+                _check(json.loads(content))
+            target = child(tmp, key)
+            if target.exists():
+                raise ValueError("Duplicate file")
+            atomic(target, content)
         obj = Project(tmp, create=True)
         obj.put("name", data["name"])
         obj.put("format", 1)
         obj.put("dependencies", data["dependencies"])
+        from .learning import SkillLibrary
+
+        SkillLibrary(tmp / "skills").list()
+        for dep in data["dependencies"]:
+            asset_path(tmp, dep)
+            if dep["included"]:
+                model_source(obj, dep)
+        for row in data["runs"] + data["jobs"]:
+            if robot := row["definition"]["state"]["robot"]:
+                asset_path(tmp, robot)
         with obj.connect(write=True) as db:
             for revision, r in enumerate(data["revisions"], 1):
                 state = r["state"]
@@ -156,7 +197,7 @@ def unpack(path, destination):
                 if revision != state.pop("revision") or sha != digest(state):
                     raise ValueError("Invalid revision history")
                 if state["robot"]:
-                    child(tmp, state["robot"]["path"]).relative_to(tmp.resolve() / "assets")
+                    asset_path(tmp, state["robot"])
                 db.execute(
                     "insert into revisions values (?,?,?,?,?,?)",
                     (revision, r["created"], r["author"], encode(r["edit"]), encode(state), sha),
@@ -167,18 +208,11 @@ def unpack(path, destination):
                     (r["id"], r["created"], r["actor"], r["action"], encode(r["data"])),
                 )
             for r in data["runs"]:
-                import zlib
-
-                payload = zlib.compress(
-                    encode({"frames": r["frames"], "checkpoints": r["checkpoints"]}), 3
-                )
-                if (
-                    hashlib.sha256(
-                        encode([r["kind"], r["definition"], r["result"]]) + payload
-                    ).hexdigest()
-                    != r["digest"]
-                ):
-                    raise ValueError("Invalid run")
+                if not re.fullmatch(r"(RUN|EP|BR|ROBOT)_\d+", r["id"]):
+                    raise ValueError("Invalid recording ID")
+                raw = encode({"frames": r["frames"], "checkpoints": r["checkpoints"]})
+                payload = zlib.compress(raw, 3)
+                verify_run(r["kind"], r["definition"], r["result"], raw, payload, r["digest"])
                 db.execute(
                     "insert into runs values (?,?,?,?,?,?,?)",
                     (
@@ -194,6 +228,8 @@ def unpack(path, destination):
                 if r["kind"] == "demo":
                     db.execute("insert into labels values (?,?)", (r["id"], encode(r["labels"])))
             for t in data["jobs"]:
+                if t["status"] not in {"completed", "paused", "interrupted", "stopped", "failed"}:
+                    raise ValueError("Invalid job state in bundle")
                 folder(obj, t["id"])
                 db.execute(
                     "insert into jobs values(?,?,?,?,?,?,NULL,NULL,?)",
@@ -216,26 +252,50 @@ def unpack(path, destination):
 
 
 def capabilities(project):
-    missing = [
-        r for r in project.get("dependencies", []) if not child(project.root, r["path"]).is_file()
-    ]
-    runs = project.runs()
+    """Report dependency failures per recording, not globally across scene revisions."""
+    missing = {}
+    seen = set()
+
+    def available(ref):
+        if not ref:
+            return True
+        path = ref["path"]
+        if path not in seen:
+            seen.add(path)
+            try:
+                model_source(project, ref)
+            except MissingModel as error:
+                missing[path] = {k: ref[k] for k in ("name", "path", "digest")}
+                missing[path]["reason"] = str(error)
+        return path not in missing
+
+    for ref in project.get("dependencies", []):
+        available(ref)
+    active = available(project.state()["robot"])
+    runs = []
+    for row in project.runs():
+        d = row["definition"]
+        playback = available(d["state"]["robot"])
+        checkpoints = project.run(row["id"])["checkpoints"]
+        branch = (
+            playback
+            and d.get("env", {}).get("mujoco") == environment()["mujoco"]
+            and row["kind"] != "robot"
+            and any(cp.get("control") and cp.get("state") for cp in checkpoints.values())
+        )
+        runs.append({"id": row["id"], "playback": playback, "branch": branch})
+    resume = []
+    for task in jobs(project):
+        ready = available(task["definition"]["state"]["robot"])
+        if not ready or task["status"] not in ("paused", "interrupted", "stopped"):
+            continue
+        directory = folder(project, task["id"]) / "checkpoints"
+        if task["progress"] and any(directory.glob("step_??????.json")):
+            resume.append(task["id"])
     return {
-        "missing": missing,
-        "playback": bool(runs),
-        "runs": [
-            {
-                "id": r["id"],
-                "branch": bool(project.run(r["id"])["checkpoints"])
-                and not missing
-                and r["definition"].get("env", {}).get("mujoco") == environment()["mujoco"]
-                and r["kind"] != "robot",
-            }
-            for r in runs
-        ],
-        "resume": [
-            t["id"]
-            for t in jobs(project)
-            if t["progress"] and t["status"] in ("paused", "interrupted", "stopped") and not missing
-        ],
+        "missing": list(missing.values()),
+        "active_model": active,
+        "playback": any(row["playback"] for row in runs),
+        "runs": runs,
+        "resume": resume,
     }

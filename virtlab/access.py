@@ -85,24 +85,32 @@ class Access:
                     return
         raise PermissionError(f"{plugin} · 未授权 {capability}")
 
-    def robot(self, path, *, save=False, **options):
-        from .robots import import_robot, inspect_robot
-
+    def _checks(self, path):
         key = "urdf" if str(path).lower().endswith(".urdf") else "mjcf"
 
         def guard(p):
             self.require(key, "files", p, selected=path)
 
+        def on_format(actual):
+            nonlocal key
+            key = actual
+            guard(path)
+
         guard(path)
+        return {"guard": guard, "on_format": on_format}
+
+    def session(self, path, **options):
+        from .robots import RobotSession
+
+        return RobotSession(path, **self._checks(path), **options)
+
+    def robot(self, path, *, save=False, **options):
+        from .robots import import_robot
+
         if not save:
-            report = inspect_robot(path, guard=guard, **options)
-        else:
-            report = import_robot(path, self.project.root / "assets", guard=guard, **options)
-        actual = report["format"].lower()
-        if actual != key:
-            self.require(actual, "files", path, selected=path)
-        if save:
-            self.project.set_robot(report)
+            return self.session(path, **options).report
+        report = import_robot(path, self.project.root / "assets", **self._checks(path), **options)
+        self.project.set_robot(report)
         return report
 
 

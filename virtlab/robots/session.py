@@ -95,13 +95,14 @@ class RobotSession:
         unit: str = "m",
         up: str = "Z",
         guard: GUARD | None = None,
+        on_format=None,
     ):
         if unit != "m" or up != "Z":
             raise ValueError("Convert robot dynamics and actuators to metres and Z-up before importing")
         if not isinstance(collisions, bool) or not isinstance(limits, bool):
             raise TypeError("collisions and limits must be booleans")
         self.options = {"collisions": collisions, "limits": limits, "unit": unit, "up": up}
-        source = Source.read(path, guard)
+        source = Source.read(path, guard, on_format=on_format)
         self._setup(source)
 
     def _setup(self, source: Source):
@@ -436,7 +437,7 @@ def inspect_robot(path: str | Path, **options) -> dict:
             "actuators": [],
             "mapping": {},
             "trial": {},
-            "options": {k: v for k, v in options.items() if k != "guard"},
+            "options": {k: v for k, v in options.items() if k not in ("guard", "on_format")},
             "files": [],
         }
 
@@ -444,7 +445,7 @@ def inspect_robot(path: str | Path, **options) -> dict:
 def import_robot(path: str | Path, directory: str | Path, **options) -> dict:
     """Validate the actual bytes being copied, reporting their new model path."""
     session = RobotSession(path, **options)
-    source = Source.read(path, options.get("guard"))
+    source = Source.read(path, options.get("guard"), on_format=options.get("on_format"))
     if source.digest != session.digest:
         raise ValueError("Robot package changed between inspection and import")
     report = session.report

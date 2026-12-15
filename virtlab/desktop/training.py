@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLineEdit,
@@ -26,13 +27,14 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from .. import jobs, runs
 from ..learning import SkillLibrary, load_policy
 from ..learning.train import DEFAULTS
 from ..storage import child
-from .charts import CameraView, Item, Plot, Records, bottom, header
+from .charts import CameraView, Item, Plot, Records, bottom, header, sidebar
 from .common import icon, line, panel
 
 
@@ -120,6 +122,34 @@ def _table(host, columns):
     return table
 
 
+class _ProgressHeader(QWidget):
+    """Reserve full button hit areas even with an open Agent on a small screen."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.setObjectName("header")
+        self.setAttribute(Qt.WA_StyledBackground)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(15, 0, 12, 0)
+        layout.setSpacing(10)
+        self.setFixedHeight(43)
+
+    def fit(self):
+        page = self.page
+        app_scale = max(1.0, self.fontMetrics().height() / 20)
+        compact = self.width() < 590 * app_scale
+        for button in (page.primary, page.secondary):
+            button.setText("" if compact else button.accessibleName())
+            button.setMinimumWidth(36 if compact else 75)
+        page.steps.setVisible(self.width() >= app_scale * 440)
+        page.progress.setVisible(self.width() >= app_scale * 290)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+
 class Training:
     def __init__(self, host):
         self.host, self.project, self.ui, self.t = host, host.project, host.ui, host.t
@@ -131,7 +161,7 @@ class Training:
         self._world_job = None
         self.left = self._left()
         self.center = self._center()
-        self.right = self._right()
+        self.right = sidebar(host, self._right())
         self.logs = _table(host, 2)
         self.logs.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
         self.logs.setColumnWidth(0, 160)
@@ -181,8 +211,8 @@ class Training:
     def _center(self):
         host, t, c = self.host, self.t, self.host.colors
         center, body = panel(name="dock")
-        bar, row = panel(horizontal=True, name="header", margins=(15, 0, 12, 0), gap=10)
-        bar.setFixedHeight(43)
+        self.header = bar = _ProgressHeader(self)
+        row = bar.layout()
         self.job_name = line(size=18)
         self.steps = line()
         self.progress = QProgressBar()
@@ -263,6 +293,7 @@ class Training:
         box.addWidget(bar)
         surface, layout = panel(margins=(5, 7, 5, 4))
         self.preview = CameraView(host)
+        self.preview.setMinimumHeight(160)
         self.preview.setAccessibleName(t("训练预览", "Training preview"))
         self.preview_timer = QTimer(self.preview)
         self.preview_timer.setSingleShot(True)
@@ -513,13 +544,17 @@ class Training:
         else:
             action = "play", t("继续", "Resume")
         self.primary.setIcon(icon(action[0], c["text"], 16))
-        self.primary.setText(action[1])
+        self.primary.setAccessibleName(action[1])
+        self.primary.setToolTip(action[1])
         self.primary.setEnabled(status not in ("stopping", "pausing"))
         self.secondary.setVisible(bool(self.task))
         stop = active or status == "paused"
-        self.secondary.setText(t("停止", "Stop") if stop else t("新建", "New"))
+        self.secondary.setAccessibleName(t("停止", "Stop") if stop else t("新建", "New"))
+        self.secondary.setToolTip(self.secondary.accessibleName())
         self.secondary.setIcon(icon("square" if stop else "plus", c["text"], 16))
         self.secondary.setEnabled(status != "stopping")
+        self.header.fit()
+        self.job_name.setToolTip(self.steps.text() + " · " + self.progress.toolTip())
         algorithm = definition.get("algorithm", "ppo")
         options = {**DEFAULTS[algorithm], **definition.get("options", {})}
         for field, value in zip(

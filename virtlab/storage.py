@@ -32,6 +32,19 @@ def digest(obj) -> str:
     return hashlib.sha256(encode(obj)).hexdigest()
 
 
+def run_digest(kind, definition, result, raw):
+    # Hash canonical records independently of the zlib implementation/version.
+    return hashlib.sha256(encode([kind, definition, result]) + raw).hexdigest()
+
+
+def verify_run(kind, definition, result, raw, payload, expected):
+    if expected != run_digest(kind, definition, result, raw) and (
+        # Early local builds hashed the compressed stream.
+        expected != run_digest(kind, definition, result, payload)
+    ):
+        raise ValueError("Run checksum mismatch")
+
+
 def atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
@@ -141,8 +154,9 @@ class Store:
             raise ValueError(kind)
         if not frames or any(b["time"] <= a["time"] for a, b in zip(frames, frames[1:])):
             raise ValueError("Expected a non-empty, strictly increasing simulation clock")
-        payload = zlib.compress(encode(dict(frames=frames, checkpoints=checkpoints)), 3)
-        checksum = hashlib.sha256(encode([kind, definition, result]) + payload).hexdigest()
+        raw = encode(dict(frames=frames, checkpoints=checkpoints))
+        payload = zlib.compress(raw, 3)
+        checksum = run_digest(kind, definition, result, raw)
         with self.connect(write=True) as db:
             prefix = {"demo": "EP", "branch": "BR", "robot": "ROBOT"}.get(kind, "RUN")
             n = (
@@ -181,10 +195,12 @@ class Store:
         item = records[0]
         with self.connect() as db:
             payload = db.execute("select payload from runs where id=?", (rid,)).fetchone()[0]
-        head = encode([item["kind"], item["definition"], item["result"]])
-        if hashlib.sha256(head + payload).hexdigest() != item["digest"]:
-            raise ValueError("Run checksum mismatch")
-        return {**item, **json.loads(zlib.decompress(payload))}
+        try:
+            raw = zlib.decompress(payload)
+        except zlib.error as exc:
+            raise ValueError("Invalid trajectory data") from exc
+        verify_run(item["kind"], item["definition"], item["result"], raw, payload, item["digest"])
+        return {**item, **json.loads(raw)}
 
     def annotate(self, rid, *, outcome=None, selected=None, segments=None, note=None, actor="human"):
         with self.connect(write=True) as db:

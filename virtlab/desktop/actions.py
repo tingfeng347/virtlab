@@ -320,6 +320,14 @@ class Actions:
 
     def preview_edit(self, changes, base):
         plan = self.project.preview(changes, actor="modeler")
+        if base != plan["base"]:
+            self.message(
+                self.t("场景已更新，请重新生成建议。", "Scene changed. Request a fresh proposal.")
+            )
+            return
+        if self.mode != "scene" or self.other_robot:
+            self.message(self.t("请先返回 Panda 实验台。", "Return to the Panda bench first."))
+            return
         if plan["conflicts"] or plan["errors"]:
             self.message("\n".join(plan["conflicts"] + plan["errors"]))
             return
@@ -327,7 +335,21 @@ class Actions:
             self.notice(self.t("场景已是当前设置", "No changes"))
             return
         preview = "\n".join(f"{path}    {old} → {new}" for path, old, new in plan["diff"])
-        if QMessageBox.question(self, self.t("预览修改", "Preview Changes"), preview) == QMessageBox.Yes:
+        if "bin" in changes and "size" in changes["bin"]:
+            preview += self.t(
+                "\n碰撞形状随盒底和四面侧壁同步更新。",
+                "\nCollision geometry follows the base and all four walls.",
+            )
+        trial = self.media.world(plan["state"])
+        original_scene = self.scene
+        try:
+            self.scene = plan["state"]["scene"]
+            self.page.center.display(trial.model, trial.frame())
+            commit = QMessageBox.question(self, self.t("预览修改", "Preview Changes"), preview)
+        finally:
+            self.scene = original_scene
+            self.page.draw()
+        if commit == QMessageBox.Yes:
             self.project.edit(changes, actor="modeler", base=base)
             self.after_edit()
 
@@ -460,8 +482,21 @@ class Actions:
         if folder:
             p = archive.unpack(path, folder)
             info = archive.capabilities(p)
+            if info["missing"]:
+                from ..dependencies import restore_builtin
+                from ..access import Access
+
+                for dep in info["missing"]:
+                    try:
+                        restore_builtin(p, dep, Access(p, self.prefs["plugins"]))
+                    except (OSError, ValueError):
+                        continue
+                info = archive.capabilities(p)
             self.message(
-                self.t("缺少依赖", "Missing dependencies")
+                self.t(
+                    "请重新导入以下模型，相关记录暂时不能回放",
+                    "Reimport these models to replay affected recordings",
+                )
                 + "\n"
                 + "\n".join(d["name"] for d in info["missing"])
                 if info["missing"]

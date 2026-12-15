@@ -128,3 +128,30 @@ def test_robot_import(p, tmp_path, model):
         access.robot(builtin(model))
     lite = archive.unpack(archive.export(p, tmp_path / "demo.vlab"), tmp_path / "clone")
     assert archive.capabilities(lite)["missing"]
+
+
+def test_agent_uses_selected_outcome_and_proposes_real_checkpoint(p):
+    first = Episode(p, interval=0.2, place_offset=(0, -0.094)).finish()
+    draft = propose(p, "debug", "为什么方块碰到了盒沿？", {"run": first, "time": 4.2})
+    assert draft["args"]["time"] == pytest.approx(3.8)
+    assert "cm" in draft["zh"] and "碰沿" in draft["zh"]
+    other = Episode.branch(p, first, 3.8, offset=(0, 0.04)).finish()
+    diff = propose(p, "experiments", "这两次有什么不同？", {"run": other, "original": first})
+    assert "4 cm" in diff["zh"] and diff["args"]["time"] == pytest.approx(3.8)
+    explanation = propose(p, "debug", "为什么碰沿？", {"run": other, "time": 4.2})
+    assert "稳定" in explanation["zh"] and "碰沿" not in explanation["zh"]
+    broken = p.state()["scene"]
+    broken["cube"].update(mass=None, inertia=None)
+    fix = Tools(p, "modeler").call("repair", {"scene": broken})
+    assert fix["estimates"]["cube"]["mass"] > 0 and not fix["errors"]
+
+
+def test_nonintegral_control_period_replay(p):
+    p.configure(simulation={"frequency": 60})
+    first = Episode(p, interval=0.2).finish()
+    recording = p.run(first)
+    assert recording["frames"][60]["time"] == pytest.approx(1)
+    assert len(recording["frames"]) == 601
+    assert recording["frames"] == p.run(Episode.branch(p, first, 3.8).finish())["frames"]
+    with pytest.raises(ValueError):
+        p.configure(simulation={"frequency": 500, "timestep": 0.01})

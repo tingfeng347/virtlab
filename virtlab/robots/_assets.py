@@ -78,7 +78,7 @@ class Source:
     _total: int = 0
 
     @classmethod
-    def read(cls, path: str | Path, guard: GUARD | None = None) -> Source:
+    def read(cls, path: str | Path, guard: GUARD | None = None, *, on_format=None) -> Source:
         selected = Path(path).expanduser()
         if selected.is_symlink():
             raise PermissionError("Select the model directly, not through a symbolic link")
@@ -86,6 +86,10 @@ class Source:
             raise ValueError("Select an MJCF (.xml, .mjcf) or URDF model")
         source = cls(selected.resolve(strict=True), guard)
         source.root = _xml(source._load(PurePosixPath(source.path.name), _MODEL_SUFFIXES))
+        if on_format and source.root.tag in ("mujoco", "robot"):
+            # An .xml file can contain either format. Check the actual reader's
+            # permission before following includes, meshes or material references.
+            on_format("mjcf" if source.root.tag == "mujoco" else "urdf")
         if source.root.tag == "mujoco":
             source.format = "MJCF"
             source._expand(source.root)
