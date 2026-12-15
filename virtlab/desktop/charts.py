@@ -20,6 +20,22 @@ from PySide6.QtWidgets import (
 )
 
 from .common import icon, line, mix, panel, tool
+from .scene import scroll
+
+
+def sidebar(host, inner):
+    area = scroll(inner)
+    key = host.mode + "_right_scroll"
+    bar = area.verticalScrollBar()
+    value = host.ui.get(key, 0)
+
+    def remember(position):
+        if area.isVisible():
+            host.ui[key] = position
+
+    bar.valueChanged.connect(remember)
+    QTimer.singleShot(0, area, lambda: bar.setValue(value))
+    return area
 
 
 def latest_event(project):
@@ -260,6 +276,8 @@ class CameraView(QWidget):
         super().resizeEvent(event)
         if self.reflow:
             self.reflow()
+        elif self.request:
+            self.reload_timer.start(80)
 
     def picture(self, rid, t, channel="viewport", width=720, height=480):
         key = (rid, t, channel, width, height)
@@ -277,7 +295,12 @@ class CameraView(QWidget):
         if self.request is None or not self.isVisible():
             return
         try:
-            frame = self.host.picture(*self.request) if self.request[0] else QPixmap()
+            rid, t, channel, w, h = self.request
+            # Fit the full vertical field of view on wide screens by rendering
+            # additional horizontal coverage. No recorded sensor is modified.
+            if channel.startswith("viewport"):
+                h = min(h, max(64, round(w * self.height() / max(1, self.width()))))
+            frame = self.host.picture(rid, t, channel, w, h) if rid else QPixmap()
             self.display(frame)
         except (OSError, ValueError, RuntimeError, KeyError) as exc:
             self.display(QPixmap(), str(exc))
@@ -354,11 +377,12 @@ class Plot(QWidget):
         self.update()
 
     def bounds(self):
+        compact = self.height() < 125
         return QRectF(
             67 if self.training else 55,
-            41,
+            35 if compact else 41,
             max(1, self.width() - (84 if self.training else 69)),
-            max(5, self.height() - 74),
+            max(5, self.height() - (61 if compact else 74)),
         )
 
     def _at(self, mouse):
@@ -416,7 +440,7 @@ class Plot(QWidget):
                 p.drawLine(x, 18, x + 26, 18)
                 x -= 16
                 p.setPen(QColor(c["text"]))
-        divisions = min(10, max(2, int(rect.height() / 21)))
+        divisions = min(10, max(1, int(rect.height() / 21)))
         if self.percent:
             lo, hi, step = 0, 1, (0.1 if divisions >= 9 else 0.2 if divisions >= 5 else 0.5)
         else:
@@ -498,7 +522,7 @@ class PlaybackBar(QWidget):
         self.setAccessibleName(host.t("时间轴", "Timeline"))
 
     def bounds(self):
-        return min(210, int(self.width() * 0.23)), max(1, self.width() - 50)
+        return min(210, max(114, int(self.width() * 0.23))), max(1, self.width() - 50)
 
     def seek(self, t):
         self.time = max(0, min(t, self.duration))
@@ -522,10 +546,12 @@ class PlaybackBar(QWidget):
 
     def label(self, p, glyph, text, y):
         color = self.host.colors["text"]
-        _glyph(p, glyph, color, 31, y)
+        compact = self.bounds()[0] < 165
+        _glyph(p, glyph, color, 9 if compact else 31, y, size=15 if compact else 18)
         p.setPen(QColor(color))
-        _font(p, 15)
-        _text(p, 65, y - 14, self.bounds()[0] - 72, 28, text, Qt.AlignVCenter | Qt.AlignLeft)
+        _font(p, 13 if compact else 15)
+        x = 32 if compact else 65
+        _text(p, x, y - 14, self.bounds()[0] - x - 5, 28, text, Qt.AlignVCenter | Qt.AlignLeft)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -533,24 +559,29 @@ class PlaybackBar(QWidget):
         c = self.host.colors
         p.fillRect(self.rect(), QColor(c["panel"]))
         x, end = self.bounds()
-        y = min(50, int(self.height() * 0.35))
+        y = min(50, max(33, int(self.height() * 0.35)))
+        compact = y < 42
         length = end - x
         if self.duration <= 0 or length < 20:
             p.end()
             return
         xmap = lambda time: x + length * time / self.duration
         step = nice_step(self.duration / min(10, max(2, int(length / 61))))
-        _font(p, 14)
+        _font(p, 12 if compact else 14)
         p.setPen(QColor(c["line"]))
         p.drawLine(0, y, self.width(), y)
         p.setPen(QColor(c["text"]))
         for i in range(math.floor(self.duration * 10 / step + 0.00001) + 1):
             xx = round(xmap(i * step / 10))
             p.drawLine(xx, y - 2, xx, y - (15 if i % 10 == 0 else 8 if i % 5 == 0 else 5))
-            if i % 10 == 0 and (self.marker is None or abs(xmap(self.marker) - xx) > 30):
-                _text(p, xx - 34, y - 43, 68, 20, f"{i * step / 10:g} s")
-        if self.marker is not None:
-            _text(p, xmap(self.marker) - 38, y - 43, 76, 20, f"{self.marker:.2f} s")
+            if (
+                i % 10 == 0
+                and (self.marker is None or abs(xmap(self.marker) - xx) > 36)
+                and abs(xmap(self.time) - xx) >= 41
+            ):
+                _text(p, xx - 34, max(0, y - 43), 68, 20, f"{i * step / 10:g} s")
+        if self.marker is not None and abs(xmap(self.marker) - xmap(self.time)) >= 50:
+            _text(p, xmap(self.marker) - 38, max(0, y - 43), 76, 20, f"{self.marker:.2f} s")
         self.paint_tracks(p, x, end, y, xmap)
         xx = xmap(self.time)
         p.setPen(QPen(QColor(c["accent"]), 1.8))
@@ -558,9 +589,11 @@ class PlaybackBar(QWidget):
         p.setBrush(QColor(c["accent"]))
         p.drawEllipse(QPointF(xx, y - 6), 3.4, 3.4)
         p.setPen(Qt.NoPen)
-        flag = QRectF(xx - 27, 0, 54, 19)
-        p.drawRoundedRect(flag, 3, 3)
         _font(p, 13, QFont.DemiBold)
+        title = f"{self.time:.2f} s"
+        width = max(54, p.fontMetrics().horizontalAdvance(title) + 10)
+        flag = QRectF(xx - width / 2, 0, width, 19)
+        p.drawRoundedRect(flag, 3, 3)
         p.setPen(QColor(c["onAccent"]))
-        p.drawText(flag, Qt.AlignCenter, f"{self.time:.2f} s")
+        p.drawText(flag, Qt.AlignCenter, title)
         p.end()
