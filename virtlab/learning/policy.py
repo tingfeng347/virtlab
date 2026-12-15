@@ -4,6 +4,7 @@ Only time and the two initial *measured* landmarks enter either controller.
 No policy receives a simulator handle, a terminal score or an object pose.
 """
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -99,7 +100,7 @@ class Policy:
     def as_dict(self) -> dict:
         return {
             "format": SCHEMA,
-            "interface": INTERFACE.copy(),
+            "interface": deepcopy(INTERFACE),
             "algorithm": self.algorithm,
             "weights": self.weights.tolist(),
             "duration": self.duration,
