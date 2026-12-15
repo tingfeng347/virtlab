@@ -35,12 +35,35 @@ def _title(host, rid):
     return rid
 
 
-def _label(host, record):
+def _label(host, record, independent=False):
     if not record:
         return "—"
-    if record["kind"] == "branch":
+    if independent or record["kind"] == "branch":
         return _title(host, record["id"])
     return host.t("原始运行", "Original")
+
+
+def _description(host, record):
+    if not record:
+        return ""
+    d = record["definition"]
+    state = d["state"]
+    src = d.get("source")
+    parts = [
+        record["id"] + " · " + record["result"].get("reason", ""),
+        host.t("随机种子 ", "Seed ") + str(d.get("seed", 0)),
+        host.t("评测规则 ", "Protocol ") + f"v{state['protocol']['version']}",
+    ]
+    if isinstance(src, dict) and src.get("job"):
+        parts.append(
+            src["job"]
+            + host.t(" · 第 ", " · update ")
+            + str(src.get("iteration", 0))
+            + host.t(" 轮", "")
+        )
+    if d.get("policy_sha256"):
+        parts.append(host.t("策略版本 ", "Policy version ") + d["policy_sha256"][:12])
+    return "\n".join(parts)
 
 
 def _result(host, record):
@@ -229,7 +252,13 @@ class _ComparisonBar(PlaybackBar):
             p.drawLine(0, round(cy + row_h / 2), self.width(), round(cy + row_h / 2))
             if not row:
                 continue
-            self.label(p, "git-branch" if i else "play", _label(self.host, row), cy)
+            independent = bool(self.rows[1]) and self.marker is None
+            self.label(
+                p,
+                "git-branch" if row["kind"] == "branch" else "play",
+                _label(self.host, row, independent),
+                cy,
+            )
             p.setPen(QPen(QColor(c["blue"]), 1.6))
             p.drawLine(QPointF(x, cy), QPointF(xmap(row["frames"][-1]["time"]), cy))
             p.setBrush(QColor(c["muted"]))
@@ -374,7 +403,7 @@ class Experiments:
                 ):
                     continue
                 show = bool(query) or rid in opened
-                hint = rid + " · " + row["created"] + " · " + row["result"].get("reason", "")
+                hint = _description(host, row) + "\n" + row["created"]
                 entries.append(
                     Item(
                         "group:" + rid,
@@ -390,7 +419,14 @@ class Experiments:
                     entries.append(Item(rid, t("原始运行", "Original"), "play", 2, "eye", tooltip=hint))
                     for branch in children:
                         entries.append(
-                            Item(branch, _title(host, branch), "git-branch", 2, "eye", tooltip=branch)
+                            Item(
+                                branch,
+                                _title(host, branch),
+                                "git-branch",
+                                2,
+                                "eye",
+                                tooltip=_description(host, self.rows[branch]),
+                            )
                         )
         selected = self.ui.get("experiment_selected")
         if not selected or selected not in (self.ui.get("original"), self.ui.get("branch")):
@@ -531,14 +567,18 @@ class Experiments:
         self.details.setVisible(not self.ui["changes_folded"])
 
     def _update_details(self, marker):
+        independent = bool(self.branch) and marker is None
+        titles = (
+            [self.t("左侧", "Left"), self.t("右侧", "Right")]
+            if independent
+            else [self.t("原始", "Original"), self.t("分支", "Branch")]
+        )
         for i, record in enumerate((self.original, self.branch), 1):
             label, color = _result(self.host, record)
             self.dots[i - 1].setStyleSheet("color:" + color)
-            title = _label(self.host, record)
-            if i == 2 and record and record["kind"] != "branch":
-                title = _title(self.host, record["id"])
-            self.headers[i - 1].setText(title)
-            self.headers[i - 1].setToolTip(record["id"] if record else "")
+            self.cells[0][i].setText(titles[i - 1])
+            self.headers[i - 1].setText(_label(self.host, record, independent))
+            self.headers[i - 1].setToolTip(_description(self.host, record))
             self.cells[1][i].setText(label)
             result = record["result"] if record else {}
             self.cells[1][i].setToolTip(result.get("reason", ""))

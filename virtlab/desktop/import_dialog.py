@@ -3,17 +3,15 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
-    QLabel,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
     QVBoxLayout,
 )
 
@@ -21,6 +19,82 @@ from ..access import Access
 from ..robots import builtin
 from .common import line, panel, tool
 from .scene import button_icon, scroll, title
+from .viewport import Viewport
+
+
+class ImportView(Viewport):
+    """Independent orbit camera over the exact validated pose."""
+
+    def __init__(self, host):
+        super().__init__(host, "import")
+        self.setToolTip(
+            host.t(
+                "拖动旋转视角，滚轮缩放，双击复位。",
+                "Drag to orbit, scroll to zoom, double-click to reset.",
+            )
+        )
+
+    def _labels(self):
+        for button in self.menus:
+            button.hide()
+        self.strip.hide()
+
+    def show_robot(self, robot):
+        self.host.ui.pop("import_robot_view", None)
+        self.display(robot.model, robot.frame())
+        if self.view is not None and robot.kind == "go2":
+            self._change(azimuth=237, elevation=-15, distance=1.44)
+
+    def clear(self):
+        self._draw_timer.stop()
+        if self.renderer:
+            self.renderer.close()
+        self.renderer = self.frame = self.drag = self.view = None
+        self.error = ""
+        self.update()
+
+    def mousePressEvent(self, event):
+        if self.renderer and self.renderer.projection:
+            self.drag = {
+                "kind": "pan" if event.modifiers() & Qt.ShiftModifier else "orbit",
+                "origin": event.position(),
+                "view": dict(self.view),
+            }
+
+    def mouseDoubleClickEvent(self, event):
+        self.drag = None
+        self.reset_view()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.renderer or not self.renderer.projection or not self.host.prefs["grid"]:
+            return
+        # Metric ruler in the camera focal plane. Rescales with distance and zoom.
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QColor("#EAEDF2"))
+        font = p.font()
+        font.setPixelSize(13)
+        p.setFont(font)
+        projection = self.renderer.projection
+        scale = projection.scale / (1 if projection.ortho else self.view["distance"])
+        metres = next(
+            (
+                d
+                for d in (5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001)
+                if d * scale < self.width() * 0.68
+            ),
+            0.001,
+        )
+        right = 20 + scale * metres
+        y = self.height() - 30
+        p.drawLine(QPointF(20, y), QPointF(right, y))
+        for i in range(11):
+            x = 20 + (right - 20) * i / 10
+            p.drawLine(QPointF(x, y), QPointF(x, y - (6 if i % 5 == 0 else 3)))
+        p.drawText(QRectF(8, y, 34, 24), Qt.AlignCenter, "0 m")
+        p.drawText(QRectF(right - 28, y, 56, 24), Qt.AlignCenter, f"{metres:g} m")
+        p.end()
 
 
 class Toggle(QCheckBox):
@@ -78,20 +152,20 @@ class ImportDialog(QDialog):
         r.addWidget(tool("chevron-down", self.builtin_menu))
         b.addWidget(file, 1)
         browse = QPushButton(t("浏览…", "Browse…"))
-        browse.setFixedSize(99, 38)
+        browse.setFixedSize(max(99, browse.sizeHint().width() + 4), 38)
         browse.clicked.connect(self.browse)
         b.addWidget(browse)
         l.addWidget(bar)
         middle, m = panel(horizontal=True, gap=18)
-        preview, v = panel(name="dock")
-        self.image = QLabel()
-        self.image.setScaledContents(True)
-        self.image.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        preview, v = panel()
+        self.image = ImportView(host)
+        self.finished.connect(lambda _: self.image.dispose())
         v.addWidget(self.image, 1)
         caption, cap = panel(horizontal=True, name="header", margins=(14, 0, 12, 0))
         caption.setFixedHeight(35)
-        self.name = line("")
-        self.count = line("")
+        self.name = line("", size=16)
+        self.count = line("", size=15)
+        self.name.setMinimumWidth(0)
         cap.addWidget(self.name, 1)
         cap.addWidget(self.count)
         v.addWidget(caption)
@@ -210,6 +284,7 @@ class ImportDialog(QDialog):
             if not r["visible"]:
                 raise ValueError("\n".join(r["errors"]))
             self.name.setText(r["name"])
+            self.name.setToolTip(r["name"])
             self.count.setText(
                 f"{len(r['joints'])} "
                 + t("个关节", "joints")
@@ -219,8 +294,7 @@ class ImportDialog(QDialog):
             )
             if r["kind"] == "go2" and r["verified"]:
                 robot.step(2.5)
-            pix = self.host.media.render(robot.model, robot.frame(), "viewport", 730, 556)
-            self.image.setPixmap(pix)
+            self.image.show_robot(robot)
             if r["kind"] == "go2":
                 entries = [
                     ("FR", t("右前腿", "Front right")),
@@ -237,13 +311,20 @@ class ImportDialog(QDialog):
                 combo = QComboBox()
                 combo.setFixedWidth(201 if r["kind"] == "go2" else 138)
                 combo.addItem(desc)
-                combo.setToolTip(
-                    "\n".join(
-                        f"{j['name']} → {j['actuator']}"
-                        for j in r["joints"]
-                        if j["name"].startswith(name)
+                details = [
+                    f"{j['name']} → {j['actuator'] or '—'}"
+                    for j in r["joints"]
+                    if (j["name"].startswith(name + "_") if r["kind"] == "go2" else j["name"] == name)
+                ]
+                if details:
+                    combo.insertSeparator(1)
+                    for item in details:
+                        combo.addItem(item)
+                        combo.model().item(combo.count() - 1).setEnabled(False)
+                    combo.view().setMinimumWidth(
+                        max(210, max(combo.fontMetrics().horizontalAdvance(v) for v in details) + 46)
                     )
-                )
+                    combo.setToolTip("\n".join(details))
                 h.addWidget(combo)
                 self.mapping.addWidget(bar)
             self.mapping.addStretch()
@@ -251,6 +332,8 @@ class ImportDialog(QDialog):
             passed = r["verified"]
             msg = t(" 检查通过", " Verified") if passed else t(" 控制器未匹配", " Controller unmatched")
         except (ValueError, OSError, RuntimeError) as exc:
+            self.image.error = str(exc)
+            self.image.update()
             msg = t(" 检查失败", " Check failed")
             self.report = {"errors": [str(exc)]}
             passed = False

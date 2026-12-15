@@ -192,3 +192,30 @@ def test_3d_proposal_can_be_cancelled(host, qtbot, monkeypatch):
     host.chat.action(answer)
     assert host.scene == original["scene"] and host.project.state() == original
     assert host.page.center.renderer.source is host.world.model
+
+
+def test_import_camera_and_mapping(host, qtbot):
+    from PySide6.QtWidgets import QComboBox
+    from PySide6.QtCore import QPoint
+
+    dlg = ImportDialog(host)
+    qtbot.addWidget(dlg)
+    dlg.show()
+    qtbot.wait(140)
+    assert dlg.image.renderer is not None and not dlg.image.error
+    assert dlg.image.strip.isHidden()
+    mapping = dlg.list_view.findChildren(QComboBox)
+    assert len(mapping) == 4 and "FR_hip" in mapping[0].toolTip()
+    old = dlg.image.view["azimuth"]
+    qtbot.mousePress(dlg.image, Qt.LeftButton, pos=QPoint(140, 150))
+    qtbot.mouseMove(dlg.image, QPoint(190, 180))
+    qtbot.mouseRelease(dlg.image, Qt.LeftButton, pos=QPoint(190, 180))
+    assert dlg.image.view["azimuth"] != old
+    from virtlab.robots import builtin
+
+    dlg.choose(builtin("panda"))
+    assert dlg.report["verified"]
+    dlg.limits.setChecked(False)
+    assert not dlg.report["verified"] and dlg.apply_btn.isEnabled()
+    dlg.reject()
+    assert dlg.image.renderer is None
