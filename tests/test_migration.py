@@ -82,3 +82,40 @@ def test_bad_bundle_never_attaches_partial_database(tmp_path):
     with pytest.raises(ValueError, match="checksum"):
         archive.unpack(tmp_path / "changed", tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    "secret", ["Bearer abcdefghij", "sk-this_is_a_fake_demo_token", "api_key=private"]
+)
+def test_dataset_and_archive_keep_existing_files_on_rejection(tmp_path, secret):
+    from virtlab.sensors import export_dataset
+
+    p = Project.create(tmp_path / "lab")
+    rid = Episode(p, kind="demo").finish()
+    p.annotate(rid, note=secret)
+    dest = tmp_path / "output.zip"
+    dest.write_bytes(b"previous")
+    with pytest.raises(ValueError, match="密钥"):
+        export_dataset(p, [rid], dest)
+    with pytest.raises(ValueError, match="密钥"):
+        archive.export(p, dest, run=rid)
+    assert dest.read_bytes() == b"previous"
+
+
+def test_export_never_overwrites_live_project_data(tmp_path):
+    from virtlab.sensors import export_dataset
+
+    p = Project.create(tmp_path / "lab")
+    rid = Episode(p, kind="demo").finish()
+    for dest in (
+        p.db,
+        p.root / "project.virtlab-wal",
+        p.root / "jobs/BC_001/policy.json",
+        p.root / "assets/robot.xml",
+        p.root / "backups/copy.virtlab",
+    ):
+        with pytest.raises(ValueError, match="导出位置"):
+            archive.export(p, dest)
+        with pytest.raises(ValueError, match="导出位置"):
+            export_dataset(p, [rid], dest)
+    assert p.run(rid)["result"]["success"]

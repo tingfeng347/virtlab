@@ -470,7 +470,7 @@ class Actions:
         )
         if path:
             include = False
-            if self.project.state()["robot"]:
+            if any(self.project.state(rev["id"])["robot"] for rev in self.project.history()):
                 include = (
                     QMessageBox.question(
                         self,

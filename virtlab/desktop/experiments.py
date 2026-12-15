@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..access import Access
 from ..runs import nearest
-from ..storage import atomic
+from ..storage import atomic, export_path
 from .charts import Item, PlaybackBar, Plot, Records, bottom, header, latest_event, search, sidebar
 from .common import icon, line, panel, tool
 from .viewport import Viewport
@@ -757,7 +757,9 @@ class Experiments:
         if not self.original or not self.branch:
             return
         try:
-            Access(self.project, self.host.prefs.get("plugins")).require("export")
+            Access(self.project, self.host.prefs.get("plugins")).require(
+                "export", "files", self.project.db
+            )
             path, _ = QFileDialog.getSaveFileName(
                 self.host,
                 self.t("导出对比", "Export comparison"),
@@ -765,7 +767,7 @@ class Experiments:
                 "JSON (*.json);;CSV (*.csv)",
             )
             if path:
-                export_comparison(path, self.original, self.branch)
+                export_comparison(export_path(self.project, path), self.original, self.branch)
                 self.host.message(self.t("已导出", "Exported") + " · " + path)
         except (OSError, ValueError) as exc:
             self.host.message(str(exc))

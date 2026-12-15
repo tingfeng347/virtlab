@@ -65,6 +65,23 @@ def child(base: Path, relative: str) -> Path:
     return path
 
 
+def export_path(project, destination) -> Path:
+    """Prevent generated archives or reports from replacing live project inputs."""
+    path = Path(destination).expanduser()
+    resolved = path.resolve()
+    forbidden = {"assets", "backups", "jobs", "skills"}
+    if (
+        resolved.name.casefold().startswith("project.virtlab")
+        or resolved == project.root
+        or (
+            resolved.is_relative_to(project.root)
+            and resolved.relative_to(project.root).parts[0].casefold() in forbidden
+        )
+    ):
+        raise ValueError("请选择项目数据文件以外的导出位置 · Choose a separate export path")
+    return path
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS revisions (
     id INTEGER PRIMARY KEY, created TEXT NOT NULL, author TEXT NOT NULL, edit BLOB NOT NULL,

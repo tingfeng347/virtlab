@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image
 
 from .runs import make_world
-from .storage import encode
+from .storage import encode, export_path
 
 
 def replay(model, data, frame):
@@ -111,7 +111,9 @@ def colorize(model, samples):
 
 def export_dataset(project, rids, path, *, image_stride=0, width=640, height=360, camera="camera"):
     """Use separate arrays for lossless integer ID pairs and float32 depth, never colour maps."""
-    path = Path(path)
+    from .archive import _check
+
+    path = export_path(project, path)
     path.parent.mkdir(exist_ok=True, parents=True)
     manifest = {
         "format": "virtlab-dataset/1",
@@ -129,6 +131,7 @@ def export_dataset(project, rids, path, *, image_stride=0, width=640, height=360
                 row = project.run(rid)
                 if row["kind"] != "demo":
                     raise PermissionError("只能导出示范轨迹")
+                _check(row)
                 prefix = f"episodes/{i:05d}"
                 frames = row.pop("frames")
                 row.pop("checkpoints")

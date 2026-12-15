@@ -15,7 +15,7 @@ from .dependencies import MissingModel, asset_path, model_source
 from .jobs import ACTIVE, folder, jobs, metrics
 from .project import Project
 from .runs import environment
-from .storage import atomic, child, digest, encode, now, verify_run
+from .storage import atomic, child, digest, encode, export_path, now, verify_run
 
 FORMAT = "virtlab/1"
 SECRET = re.compile(r"api[_ -]?key|token|password|secret|authorization|credential", re.I)
@@ -36,13 +36,17 @@ def _check(data):
     elif isinstance(data, list):
         for item in data:
             _check(item)
-    elif isinstance(data, str) and re.search(r"(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+\S{8,})", data):
+    elif isinstance(data, str) and re.search(
+        r"(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+\S{8,}|\b(?:api[_ -]?key|password|token)\s*[:=]\s*\S{6,})",
+        data,
+        re.I,
+    ):
         raise ValueError("导出内容可能包含密钥")
 
 
 def export(project, path, *, run=None, job=None, include_assets=False):
     """A full bundle includes the chosen run's lineage and exact training inputs."""
-    path = Path(path)
+    path = export_path(project, path)
     revisions = []
     for edit in project.history():
         state = project.state(edit["id"])

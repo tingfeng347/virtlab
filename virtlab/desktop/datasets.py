@@ -595,7 +595,7 @@ class Datasets:
             return
         t, host = self.t, self.host
         try:
-            Access(self.project, host.prefs.get("plugins")).require("export")
+            Access(self.project, host.prefs.get("plugins")).require("export", "files", self.project.db)
         except PermissionError as exc:
             host.message(str(exc))
             return
