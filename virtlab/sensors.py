@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sys
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -27,15 +29,53 @@ def replay(model, data, frame):
 
 
 class Camera:
+    """One offscreen context for calibrated RGB, axial depth and object IDs."""
+
     def __init__(self, model, width=640, height=360):
+        self.gl = self.context = None
+        size = model.vis.global_
+        if not (0 < width <= size.offwidth and 0 < height <= size.offheight):
+            raise ValueError(
+                f"Invalid image size {width}x{height} for {size.offwidth}x{size.offheight} framebuffer"
+            )
         self.model = model
         self.data = mj.MjData(model)
         self.options = mj.MjvOption()
         self.options.geomgroup[3:] = 0
-        self.renderer = mj.Renderer(model, height=height, width=width)
+        self.scene = mj.MjvScene(model, maxgeom=10000)
+        self.rect = mj.MjrRect(0, 0, width, height)
+        gl = getattr(mj, "GLContext", None)
+        if gl is not None:
+            self.gl = gl(width, height)
+        try:
+            with self._current():
+                self.context = mj.MjrContext(model, mj.mjtFontScale.mjFONTSCALE_150)
+                mj.mjr_setBuffer(mj.mjtFramebuffer.mjFB_OFFSCREEN, self.context)
+                # Apple's OpenGL lacks ARB_clip_control. Request the supported
+                # mapping directly. Keep reversed Z on native clip-control drivers.
+                self.context.readDepthMap = (
+                    mj.mjtDepthMap.mjDEPTH_ZERONEAR
+                    if sys.platform == "darwin"
+                    else mj.mjtDepthMap.mjDEPTH_ZEROFAR
+                )
+        except Exception:
+            self.close()
+            raise
+
+    def _current(self):
+        return self.gl.as_current() if self.gl else nullcontext()
 
     def close(self):
-        self.renderer.close()
+        if self.context:
+            with self._current():
+                self.context.free()
+            self.context = None
+        if self.gl:
+            self.gl.free()
+            self.gl = None
+
+    def __del__(self):
+        self.close()
 
     def __enter__(self):
         return self
@@ -43,29 +83,88 @@ class Camera:
     def __exit__(self, *_):
         self.close()
 
+    def _update(self, camera):
+        if isinstance(camera, mj.MjvCamera):
+            view = camera
+        else:
+            if isinstance(camera, str):
+                index = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_CAMERA, camera)
+                if index < 0:
+                    raise ValueError(f"Unknown camera {camera!r}")
+                camera = index
+            view = mj.MjvCamera()
+            if camera == -1:
+                mj.mjv_defaultFreeCamera(self.model, view)
+            elif 0 <= camera < self.model.ncam:
+                view.type = mj.mjtCamera.mjCAMERA_FIXED
+                view.fixedcamid = camera
+            else:
+                raise ValueError(f"Invalid camera id {camera}")
+        mj.mjv_updateScene(
+            self.model, self.data, self.options, None, view, mj.mjtCatBit.mjCAT_ALL, self.scene
+        )
+
+    def _depth(self, raw):
+        """Recover optical-axis metres from the active OpenGL frustum."""
+        cam = self.scene.camera[0]
+        near, far = cam.frustum_near, cam.frustum_far
+        # Normalise to zero at the far plane and invert the projection in
+        # float64. A clear pixel maps directly to far, even at high far/near.
+        z = raw.astype(np.float64)
+        if self.context.readDepthMap == mj.mjtDepthMap.mjDEPTH_ZERONEAR:
+            z = 1.0 - z
+        if cam.orthographic:
+            metric = far - z * (far - near)
+        else:
+            metric = (near * far) / (near + z * (far - near))
+        return metric.astype(np.float32)
+
+    def _labels(self, rgb):
+        # Colour 0 is the background. Other colours encode segid+1 in
+        # little-endian RGB order, not the model's geometry index.
+        code = rgb.astype(np.uint32)
+        ids = code[..., 0] | (code[..., 1] << 8) | (code[..., 2] << 16)
+        pairs = np.full((self.scene.ngeom + 1, 2), -1, dtype=np.int32)
+        for geom in self.scene.geoms[: self.scene.ngeom]:
+            if geom.segid >= 0:
+                pairs[geom.segid + 1] = geom.objid, geom.objtype
+        return pairs[ids]
+
     def capture(self, frame, *, camera="camera", channels=("rgb", "depth", "segmentation")):
+        if self.context is None:
+            raise RuntimeError("Camera is closed")
         replay(self.model, self.data, frame)
-        r = self.renderer
-        r.update_scene(self.data, camera=camera, scene_option=self.options)
+        self._update(camera)
+        shape = self.rect.height, self.rect.width
         values = {}
-        if "rgb" in channels:
-            values["rgb"] = r.render()
-        try:
-            if "depth" in channels:
-                r.enable_depth_rendering()
-                values["depth"] = r.render()
-                r.disable_depth_rendering()
-            if "segmentation" in channels:
-                r.enable_segmentation_rendering()
-                values["segmentation"] = r.render()
-        finally:
-            r.disable_segmentation_rendering()
-            r.disable_depth_rendering()
+        with self._current():
+            # OpenGL rows start at the bottom. All channels use image order.
+            if "rgb" in channels:
+                rgb = np.empty((*shape, 3), np.uint8)
+                mj.mjr_render(self.rect, self.scene, self.context)
+                mj.mjr_readPixels(rgb, None, self.rect, self.context)
+                values["rgb"] = np.ascontiguousarray(rgb[::-1])
+            if "depth" in channels or "segmentation" in channels:
+                # A single unlit pass gives depth and labels from the same samples.
+                raw = np.empty(shape, np.float32) if "depth" in channels else None
+                labels = np.empty((*shape, 3), np.uint8) if "segmentation" in channels else None
+                flags = self.scene.flags.copy()
+                try:
+                    self.scene.flags[mj.mjtRndFlag.mjRND_SEGMENT] = True
+                    self.scene.flags[mj.mjtRndFlag.mjRND_IDCOLOR] = True
+                    mj.mjr_render(self.rect, self.scene, self.context)
+                    mj.mjr_readPixels(labels, raw, self.rect, self.context)
+                finally:
+                    self.scene.flags[:] = flags
+                if raw is not None:
+                    values["depth"] = self._depth(raw[::-1])
+                if labels is not None:
+                    values["segmentation"] = self._labels(labels[::-1])
         return values
 
     def calibration(self, camera):
         cam = self.model.camera(camera)
-        height, width = self.renderer.height, self.renderer.width
+        height, width = self.rect.height, self.rect.width
         f = float(0.5 * height / np.tan(np.deg2rad(cam.fovy[0]) / 2))
         return {
             "name": camera,
