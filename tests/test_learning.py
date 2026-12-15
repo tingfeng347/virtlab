@@ -1,5 +1,6 @@
 """Numerical, provenance and independent held-out physical checks."""
 
+import itertools
 import json
 from copy import deepcopy
 
@@ -156,3 +157,56 @@ def test_learning_on_separate_test_tabletops(tmp_path, algorithm):
 
     with pytest.raises(KeyError, match="cube"):
         Episodes().run(cheating_policy, 23, split="test")
+
+
+@pytest.mark.integration
+def test_gymnasium_repeat_reset_action_timing_and_permissions():
+    import gymnasium as gym
+
+    from virtlab.learning.environment import PickPlaceEnv
+
+    allowed = ["time", "pick", "place"]
+    with pytest.raises(PermissionError, match="cube"):
+        PickPlaceEnv(config={"observations": ["time", "cube"]})
+    env = PickPlaceEnv(config={"observations": allowed})
+    with pytest.raises(gym.error.ResetNeeded):
+        env.step([0, 0, 0, 0])
+    initial, _ = env.reset(seed=111)
+    assert set(initial) == set(allowed)
+    assert env.observation_space.contains(initial)
+    obs, _ = env.reset(seed=111)
+    assert all(np.array_equal(obs[k], initial[k]) for k in obs)
+    with pytest.raises(ValueError, match="gripper"):
+        env.step([0.1, 0.2, 0.3, 0.8])
+    terminated = False
+    while not terminated:
+        action = expert_action(obs)
+        obs, reward, terminated, truncated, info = env.step(action)
+        assert not truncated
+        if not terminated:
+            assert not reward and not info
+    assert info["is_success"] and reward > 0
+    with pytest.raises(gym.error.ResetNeeded):
+        env.step([0, 0, 0, 0])
+    env.close()
+
+
+@pytest.mark.integration
+def test_evaluation_keeps_truth_out_of_the_policy_and_timestamps_actions():
+    allowed = ["time", "pick", "place"]
+
+    def policy(obs):
+        assert set(obs) == set(allowed)
+        action = expert_action(obs)
+        obs["pick"][0] = 123.0
+        return action
+
+    result = evaluate(policy, seeds=[123], config={"observations": allowed})
+    assert result["successes"] == 1
+    assert result["mean_success_time"] <= 10
+    assert result["failures"] == {}
+    frames = result["trials"][0]["frames"]
+    assert all(f["obs"]["pick"][0] != 123.0 for f in frames)
+    assert all(set(f["obs"]) == set(allowed) for f in frames)
+    assert all(a["effective"] == b["time"] for a, b in itertools.pairwise(frames))
+    assert frames[-1]["action"] is None
