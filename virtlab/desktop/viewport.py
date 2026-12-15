@@ -143,7 +143,9 @@ class Viewport(QWidget):
             )
             button.setGeometry(x, 14, width, 27)
             x += width + (5 if compact else 11)
-        self.menus[1].setVisible(self.width() > self.menus[1].geometry().right() + 4)
+        self.menus[1].setVisible(
+            not self.menus[0].isHidden() and self.width() > self.menus[1].geometry().right() + 4
+        )
 
     def _button(self, name, _checked=False):
         if name == "camera":
