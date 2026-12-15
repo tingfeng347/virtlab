@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from importlib import metadata
 from pathlib import Path
 
@@ -73,22 +74,35 @@ def notices():
     return path
 
 
-def prepare():
+def _generate(directory):
     from virtlab import jobs
     from virtlab.example import populate
     from virtlab.project import Project
 
-    directory = BUILD / "example"
-    if directory.exists():
-        shutil.rmtree(directory)
     project = Project.create(directory)
     ids = populate(project)
     assert project.run(ids["original"])["result"]["reason"] == "rim_collision"
     assert project.run(ids["branch"])["result"]["success"]
     for a, n, seed in (("bc", 6, 7), ("ppo", 6, 7), ("ppo", 14, 42)):
         jobs.submit(project, a, iterations=n, seed=seed, detached=False)
+    if any(job["status"] != "completed" for job in jobs.jobs(project)):
+        raise RuntimeError("The bundled training jobs did not complete")
     with project.connect() as db:
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def prepare():
+    """Build in isolation. Never remove an existing development project."""
+    directory = BUILD / "example"
+    BUILD.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=BUILD) as temp:
+        candidate = Path(temp) / "candidate"
+        _generate(candidate)
+        if directory.exists() or directory.is_symlink():
+            previous = BUILD / f"example-{time.time_ns()}"
+            directory.rename(previous)
+            print(f"Previous sample retained at {previous}", flush=True)
+        candidate.rename(directory)
     return directory
 
 
@@ -98,70 +112,15 @@ def main():
     args = parser.parse_args()
     os.chdir(ROOT)
     BUILD.mkdir(exist_ok=True)
-    native = build()
-    sample = BUILD / "example"
-    if not args.reuse_sample or not sample.is_dir():
-        sample = prepare()
-    import mujoco
-
-    dist = Path(mujoco.__file__).parent
-    args = [
-        sys.executable,
-        "-m",
-        "PyInstaller",
-        "--noconfirm",
-        "--onedir",
-        "--windowed",
-        "--name",
-        "VirtLab",
-        "--paths",
-        str(ROOT),
-        "--specpath",
-        str(BUILD),
-        "--icon",
-        str(app_icon()),
-        "--exclude-module",
-        "scipy",
-        "--exclude-module",
-        "matplotlib",
-        "--exclude-module",
-        "torch",
-        "--exclude-module",
-        "mujoco.studio",
-        "--exclude-module",
-        "PySide6.QtWebEngineCore",
-        "--exclude-module",
-        "pytest",
-        "--exclude-module",
-        "tkinter",
-    ]
-    if sys.platform == "darwin":
-        args.extend(["--osx-bundle-identifier", "org.virtlab.workbench"])
-    for src, dst in [
-        (native, "virtlab/physics"),
-        *[
-            (f, "mujoco")
-            for f in dist.glob("*mujoco*")
-            if f.suffix in (".dylib", ".dll") or ".so" in f.name
-        ],
-    ]:
-        args.extend(["--add-binary", f"{src}{os.pathsep}{dst}"])
-    args.extend(["--collect-binaries", "glfw"])
-    desktop = ROOT / "virtlab" / "desktop"
-    for src, dst in [
-        (ROOT / "virtlab" / "models", "virtlab/models"),
-        (desktop / "thumbs", "virtlab/desktop/thumbs"),
-        (notices(), "virtlab/desktop"),
-        (sample, "virtlab/desktop/example"),
-        *[
-            (f, "virtlab/desktop")
-            for f in desktop.iterdir()
-            if f.suffix in (".json", ".md", ".lucide", ".svg")
-        ],
-    ]:
-        args.extend(["--add-data", f"{src}{os.pathsep}{dst}"])
-    args.append(str(ROOT / "scripts" / "app_entry.py"))
-    subprocess.run(args, check=True)
+    build()
+    if not args.reuse_sample or not (BUILD / "example" / "project.virtlab").is_file():
+        prepare()
+    app_icon()
+    notices()
+    subprocess.run(
+        [sys.executable, "-m", "PyInstaller", "--noconfirm", "scripts/VirtLab.spec"],
+        check=True,
+    )
 
 
 if __name__ == "__main__":

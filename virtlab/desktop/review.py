@@ -39,6 +39,7 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
 
+    from . import load_preferences, startup_project
     from .import_dialog import ImportDialog
     from .settings import Settings
     from .window import Workbench
@@ -56,12 +57,21 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
     failures = []
 
     with tempfile.TemporaryDirectory() as tmp:
-        p = Project(shutil.copytree(source, Path(tmp) / "project"))
-        w = Workbench(
-            p,
-            dict(confirm_exit=False, restore_layout=False, lang=lang, scale=scale),
-            Preferences(Path(tmp) / "prefs"),
+        prefs = Preferences(Path(tmp) / "prefs")
+        config = load_preferences(prefs)
+        config.update(
+            confirm_exit=False,
+            restore_layout=False,
+            lang=lang,
+            scale=scale,
+            project_dir=str(Path(tmp) / "projects"),
         )
+        p = (
+            Project(shutil.copytree(source, Path(tmp) / "project"))
+            if project
+            else startup_project(None, config, sample=source)
+        )
+        w = Workbench(p, config, prefs)
         w.resize(*size)
         w.move(app.primaryScreen().availableGeometry().center() - w.rect().center())
         w.show()
@@ -98,6 +108,19 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
                 assert w.chat.input.isVisible() and w.chat.input.width() >= 100
             if w.mode in ("scene", "debug") and w.page.center.error:
                 raise RuntimeError(w.page.center.error)
+            if not project:
+                if w.mode in ("scene", "debug") and w.page.center.image.isNull():
+                    raise RuntimeError("The workbench has no rendered scene")
+                if w.mode == "experiments" and any(
+                    pane.error or pane.image.isNull() for pane in w.page.panes
+                ):
+                    raise RuntimeError("Experiment replay unavailable")
+                if w.mode == "datasets" and any(view.frame.isNull() for view in w.page.views):
+                    raise RuntimeError("Missing sensor image")
+                if w.mode == "training" and not w.page.history:
+                    raise RuntimeError("Training sample unavailable")
+                if w.mode == "training" and w.page.preview.isVisible() and w.page.preview.frame.isNull():
+                    raise RuntimeError("Training preview unavailable")
             assert (w.width(), w.height()) == tuple(size), row
             report.append(row)
             print(key, flush=True)
@@ -176,4 +199,17 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
             atomic(out / "geometry.json", encode(report))
         finally:
             w.close()
+        if not project:
+            config = load_preferences(prefs)
+            config["restore_layout"] = True
+            reopened = startup_project(None, config)
+            assert p.root == reopened.root
+            window = Workbench(reopened, config, prefs)
+            window.show()
+            try:
+                QTest.qWait(200)
+                assert window.mode == w.mode and window.prefs["lang"] == lang
+                assert window.ui["debug"] == "RUN_002" and window.ui["branch"] == "BR_001"
+            finally:
+                window.close()
     return {"screens": len(report), "output": str(out)}
