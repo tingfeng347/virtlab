@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 import mujoco as mj
 
 GUARD = Callable[[Path], bool | None]
-_MODELS = Path(__file__).resolve().parent.parent / "models"
+_MODELS = (Path(__file__).resolve().parent.parent / "models").resolve()
 _BUILTINS = {
     "go2": _MODELS / "go2/go2.xml",
     "go2_menagerie": _MODELS / "go2/menagerie_go2.xml",

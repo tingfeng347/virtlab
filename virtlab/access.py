@@ -73,9 +73,10 @@ class Access:
             from . import __file__ as package
 
             if grant.get("files") in ("project", "selected"):
-                if path.is_relative_to(self.project.root) or path.is_relative_to(
-                    Path(package).parent / "models"
-                ):
+                # Bundled macOS resources are symlinked from Frameworks to Resources.
+                # Resolve both sides before comparing without permitting sibling folders.
+                models = (Path(package).parent / "models").resolve()
+                if path.is_relative_to(self.project.root) or path.is_relative_to(models):
                     return
                 if (
                     selected

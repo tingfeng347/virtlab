@@ -111,6 +111,18 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
             def inspect():
                 try:
                     assert w.active_dialog is dialog and w.overlay.isVisible()
+                    if category == "import":
+                        r = dialog.report
+                        if not (
+                            r.get("verified")
+                            and r.get("kind") == "go2"
+                            and len(r["joints"]) == len(r["actuators"]) == 12
+                            and dialog.apply_btn.isEnabled()
+                            and dialog.mapping.count() >= 4
+                        ):
+                            raise RuntimeError(f"Go2 preview failed: {r.get('errors')}")
+                        if dialog.image.error or not dialog.image.renderer:
+                            raise RuntimeError(dialog.image.error or "Go2 renderer unavailable")
                     if category == "picker":
                         dialog._set_color("#3978E8")
                         QTest.qWait(180)
