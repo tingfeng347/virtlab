@@ -120,7 +120,9 @@ def test_import_and_control(host, qtbot):
     w.seek(3.0)
     assert w.frame["height"] > 0.26
     w.switch("scene")
+    w.ui["hidden"] = ["robot", "FR_hip_joint", "panda", "arm", "base", "gripper", "spare"]
     w.asset("panda")
+    assert w.ui["hidden"] == ["spare"]
     assert w.scene["panda"]["name"] == "Panda" and not w.other_robot
 
 

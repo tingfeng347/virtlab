@@ -278,8 +278,11 @@ class Actions:
     def asset(self, key):
         if key == "go2":
             return self.import_dialog()
-        if key == "panda" and self.project.state()["robot"]:
+        if key == "panda" and (previous := self.project.state()["robot"]):
+            from .import_dialog import reveal_robot
+
             self.project.set_robot()
+            reveal_robot(self.ui, previous, panda=True)
             self.after_edit()
         if not self.other_robot:
             self.select(key)
