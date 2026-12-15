@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from importlib import metadata
-from pathlib import Path
 import os
 import shutil
 import subprocess
 import sys
+from importlib import metadata
+from pathlib import Path
 
 from build_native import build
 
@@ -18,8 +18,8 @@ sys.path.insert(0, str(ROOT))
 
 
 def app_icon():
-    from PySide6.QtGui import QImage, QPainter, QColor
     from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
 
     image = QImage(1024, 1024, QImage.Format_ARGB32)
     image.fill(Qt.transparent)
@@ -28,8 +28,8 @@ def app_icon():
     p.setPen(Qt.NoPen)
     p.setBrush(QColor("#1d1f24"))
     p.drawRoundedRect(QRectF(65, 65, 894, 894), 203, 203)
-    from PySide6.QtGui import QPolygon
     from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QPolygon
 
     for color, points in [
         ("#ad5115", [(154, 291), (326, 291), (533, 608), (440, 744)]),
@@ -74,9 +74,9 @@ def notices():
 
 
 def prepare():
-    from virtlab.project import Project
-    from virtlab.example import populate
     from virtlab import jobs
+    from virtlab.example import populate
+    from virtlab.project import Project
 
     directory = BUILD / "example"
     if directory.exists():

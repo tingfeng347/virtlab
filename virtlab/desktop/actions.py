@@ -483,8 +483,8 @@ class Actions:
             p = archive.unpack(path, folder)
             info = archive.capabilities(p)
             if info["missing"]:
-                from ..dependencies import restore_builtin
                 from ..access import Access
+                from ..dependencies import restore_builtin
 
                 for dep in info["missing"]:
                     try:

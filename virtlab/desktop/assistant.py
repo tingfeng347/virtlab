@@ -37,14 +37,14 @@ class Chat:
         self.chats = sessions[self.mode]
         self.session = self.chats[-1]
         self.t = t = host.t
-        self.widget, l = panel(name="dock")
+        self.widget, column_layout = panel(name="dock")
         header, row = title("Agent", gap=7)
         row.addWidget(tool("history", self.history, tip=t("历史", "History"), size=21))
         row.addWidget(tool("plus", self.new, tip=t("新建会话", "New chat"), size=21))
         row.addWidget(tool("x", host.toggle_agent, tip=t("收起", "Close"), size=21))
-        l.addWidget(header)
+        column_layout.addWidget(header)
         self.content, body = panel(margins=(13, 0, 13, 13))
-        l.addWidget(self.content, 1)
+        column_layout.addWidget(self.content, 1)
         context, row = panel(horizontal=True, gap=9)
         context.setFixedHeight(46)
         context.setStyleSheet(f"border-bottom:1px solid {host.colors['line']}")
@@ -267,9 +267,9 @@ class Chat:
         self.render()
 
     def render(self):
-        l = self.messages[1]
-        while l.count():
-            item = l.takeAt(0)
+        column_layout = self.messages[1]
+        while column_layout.count():
+            item = column_layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
         t = self.t
@@ -295,17 +295,17 @@ class Chat:
                     min(268, max(56, text.fontMetrics().horizontalAdvance(msg["text"]) + 32))
                 )
                 text.setMinimumHeight(text.heightForWidth(text.width()))
-                l.addWidget(text, 0, Qt.AlignRight)
+                column_layout.addWidget(text, 0, Qt.AlignRight)
             else:
-                l.addWidget(line("Agent", bold=True, size=17))
-                l.addWidget(text)
+                column_layout.addWidget(line("Agent", bold=True, size=17))
+                column_layout.addWidget(text)
                 if msg.get("tool") in labels:
                     glyph, desc = labels[msg["tool"]]
                     btn = QPushButton(icon_wrapper(glyph), desc)
                     btn.setFixedHeight(37)
                     btn.clicked.connect(lambda _, m=msg: self.action(m))
-                    l.addWidget(btn, 0, Qt.AlignLeft)
-        l.addStretch()
+                    column_layout.addWidget(btn, 0, Qt.AlignLeft)
+        column_layout.addStretch()
         bar = self.scroller.verticalScrollBar()
         QTimer.singleShot(0, self.scroller, lambda: bar.setValue(bar.maximum()))
 

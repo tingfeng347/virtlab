@@ -56,8 +56,8 @@ def validate(scene):
                 ):
                     raise ValueError("inertia")
             if item["kind"] in ("box", "bin", "table"):
-                import numpy as np
                 import mujoco as mj
+                import numpy as np
 
                 q, matrix = np.empty(4), np.empty(9)
                 mj.mju_euler2Quat(q, np.radians(item["rotation"]), "xyz")

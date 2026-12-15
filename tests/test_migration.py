@@ -13,7 +13,7 @@ from virtlab.learning import Policy, SkillLibrary
 from virtlab.project import Project
 from virtlab.robots import builtin
 from virtlab.runs import Episode, record_robot
-from virtlab.storage import run_digest, encode
+from virtlab.storage import encode, run_digest
 
 
 def test_lineage_model_closure_and_relink(tmp_path):

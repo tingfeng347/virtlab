@@ -34,13 +34,14 @@ DIALOGS = {
 
 def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=None):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QPoint, QTimer, Qt
+    from PySide6.QtCore import QPoint, Qt, QTimer
     from PySide6.QtGui import QImage, QPainter
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
-    from .window import Workbench
-    from .settings import Settings
+
     from .import_dialog import ImportDialog
+    from .settings import Settings
+    from .window import Workbench
 
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)

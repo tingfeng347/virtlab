@@ -11,10 +11,10 @@ import mujoco
 import numpy as np
 
 from . import __version__
+from .dependencies import model_source
 from .physics import expert_action
 from .project import OBSERVATIONS
 from .storage import digest
-from .dependencies import model_source
 
 
 def environment():

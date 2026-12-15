@@ -3,11 +3,12 @@
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
-from virtlab.project import Project
+
 from virtlab.access import Preferences
-from virtlab.runs import Episode
-from virtlab.desktop.window import Workbench
 from virtlab.desktop.import_dialog import ImportDialog
+from virtlab.desktop.window import Workbench
+from virtlab.project import Project
+from virtlab.runs import Episode
 
 
 @pytest.fixture
@@ -150,8 +151,8 @@ def test_compact_docks_resize_and_backup_rotation(host, qtbot):
 
 
 def test_unbundled_geometry_editing_and_relink(host, qtbot, tmp_path):
-    from virtlab.access import Access
     from virtlab import archive
+    from virtlab.access import Access
 
     original = Project.create(tmp_path / "model")
     xml = original.root / "object.xml"
@@ -195,8 +196,8 @@ def test_3d_proposal_can_be_cancelled(host, qtbot, monkeypatch):
 
 
 def test_import_camera_and_mapping(host, qtbot):
-    from PySide6.QtWidgets import QComboBox
     from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QComboBox
 
     dlg = ImportDialog(host)
     qtbot.addWidget(dlg)

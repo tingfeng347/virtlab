@@ -6,11 +6,11 @@ from functools import lru_cache
 import numpy as np
 from PySide6.QtGui import QImage, QPixmap
 
+from ..dependencies import model_source
 from ..robots import RobotSession
 from ..runs import make_world, nearest
 from ..sensors import Camera, colorize
 from ..storage import digest
-from ..dependencies import model_source
 
 
 def pixmap(rgb):

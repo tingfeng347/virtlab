@@ -10,11 +10,9 @@ dependencies = [
     "gymnasium>=1.1",
     "PySide6-Essentials>=6.10,<6.13",
 ]
-[project.scripts]
-virtlab = "virtlab.__main__:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff", "pyinstaller", "pytest-qt", "pybind11"]
+dev = ["pytest>=8", "ruff", "pyinstaller", "pytest-qt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -24,3 +22,6 @@ markers = ["integration: end-to-end physical or process test"]
 [tool.ruff]
 line-length = 105
 target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

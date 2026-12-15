@@ -448,8 +448,13 @@ class Plot(QWidget):
             step = nice_step(max(0.001, (hi - lo) / divisions))
             lo, hi = math.floor(lo / step) * step, math.ceil(hi / step) * step
             hi = max(hi, lo + step)
-        xmap = lambda x: rect.left() + x * rect.width() / self.limit
-        ymap = lambda y: rect.bottom() - (y - lo) * rect.height() / (hi - lo)
+
+        def xmap(x):
+            return rect.left() + x * rect.width() / self.limit
+
+        def ymap(y):
+            return rect.bottom() - (y - lo) * rect.height() / (hi - lo)
+
         _font(p, 14 if self.training else 13)
         grid = QColor(mix(c["line"], c["muted"], 0.17))
         for i in range(round((hi - lo) / step) + 1):
@@ -565,7 +570,10 @@ class PlaybackBar(QWidget):
         if self.duration <= 0 or length < 20:
             p.end()
             return
-        xmap = lambda time: x + length * time / self.duration
+
+        def xmap(time):
+            return x + length * time / self.duration
+
         step = nice_step(self.duration / min(10, max(2, int(length / 61))))
         _font(p, 12 if compact else 14)
         p.setPen(QColor(c["line"]))

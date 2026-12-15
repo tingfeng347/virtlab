@@ -1,8 +1,9 @@
 """Interactive time ruler in simulation seconds, with true end-effector and jaw data."""
 
-from PySide6.QtCore import Qt, QPointF, QRectF
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget, QPlainTextEdit
+from PySide6.QtWidgets import QPlainTextEdit, QWidget
+
 from .common import icon, panel, tool
 
 

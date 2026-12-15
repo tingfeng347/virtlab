@@ -4,11 +4,13 @@ from __future__ import annotations
 
 
 def launch(path=None):
+    import shutil
     import sys
     import traceback
-    import shutil
     from pathlib import Path
+
     from PySide6.QtWidgets import QApplication, QMessageBox
+
     from ..access import Preferences
     from ..project import Project
     from .prefs_defaults import defaults

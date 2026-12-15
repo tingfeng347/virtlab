@@ -87,7 +87,7 @@ class ObjectTree:
     def __init__(self, host):
         self.host = host
         self.rows = {}
-        self.widget, l = panel(name="dock")
+        self.widget, column_layout = panel(name="dock")
         t = host.t
         bar, row = title(t("场景树", "Scene Tree"))
         self.search = QLineEdit()
@@ -97,8 +97,8 @@ class ObjectTree:
         self.search.textChanged.connect(self.show_matching)
         row.addWidget(tool("search", self.open_search, tip=t("搜索", "Find")))
         row.addWidget(tool("plus", host.asset_menu, tip=t("添加", "Add")))
-        l.addWidget(bar)
-        l.addWidget(self.search)
+        column_layout.addWidget(bar)
+        column_layout.addWidget(self.search)
         body, tree = panel(margins=(1, 5, 1, 4))
         self.entries = names(host)
         for key, label in self.entries.items():
@@ -150,7 +150,7 @@ class ObjectTree:
         )
         saved = host.ui.get(host.mode + "_scroll", 0)
         QTimer.singleShot(0, self.scroller, lambda: self.scroller.verticalScrollBar().setValue(saved))
-        l.addWidget(self.scroller, 1)
+        column_layout.addWidget(self.scroller, 1)
         self.show_matching()
         self.update()
         if host.mode in ("scene", "debug"):
@@ -170,8 +170,8 @@ class ObjectTree:
                 items.addWidget(b)
             r.addWidget(self.categories)
             r.addStretch()
-            l.addSpacing(4)
-            l.addWidget(self.resources)
+            column_layout.addSpacing(4)
+            column_layout.addWidget(self.resources)
             self.size_resources(host.height() - 340)
 
     def fold_resources(self):
@@ -241,13 +241,13 @@ class ObjectTree:
 class Inspector:
     def __init__(self, host):
         self.host = host
-        self.widget, l = panel(name="dock")
+        self.widget, column_layout = panel(name="dock")
         t = host.t
         self.fields = {}
         self.key = key = host.selection
         self.camera = None
         bar, _ = title(t("属性", "Properties"))
-        l.addWidget(bar)
+        column_layout.addWidget(bar)
         content, self.layout = panel(margins=(10, 0, 10, 0))
         obj, r = panel(horizontal=True, gap=9, margins=(5, 0, 0, 0))
         obj.setFixedHeight(43)
@@ -268,7 +268,7 @@ class Inspector:
         previous = host.ui.get(tag, 0)
         self.scroller.verticalScrollBar().valueChanged.connect(lambda v: host.ui.update({tag: v}))
         QTimer.singleShot(0, self.scroller, lambda: self.scroller.verticalScrollBar().setValue(previous))
-        l.addWidget(self.scroller, 1)
+        column_layout.addWidget(self.scroller, 1)
         if host.mode == "debug" and not host.other_robot:
             self.camera = QLabel()
             self.camera.setAlignment(Qt.AlignCenter)
@@ -289,8 +289,8 @@ class Inspector:
             self.combo.currentIndexChanged.connect(self.change_camera)
             self.combo.setFixedHeight(35)
             self.combo.setStyleSheet("QComboBox{border-radius:0;padding-left:10px}")
-            l.addWidget(self.combo)
-            l.addWidget(self.camera, 1)
+            column_layout.addWidget(self.combo)
+            column_layout.addWidget(self.camera, 1)
 
     def change_camera(self, *_):
         self.host.ui["channel"] = self.combo.currentData()

@@ -11,11 +11,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from .dependencies import MissingModel, asset_path, model_source
 from .jobs import ACTIVE, folder, jobs, metrics
 from .project import Project
 from .runs import environment
 from .storage import atomic, child, digest, encode, now, verify_run
-from .dependencies import MissingModel, asset_path, model_source
 
 FORMAT = "virtlab/1"
 SECRET = re.compile(r"api[_ -]?key|token|password|secret|authorization|credential", re.I)

@@ -1,7 +1,7 @@
 """Bind archived models by source digest. Never substitute a similarly named robot."""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 from .robots._assets import Source, builtin
 from .storage import child

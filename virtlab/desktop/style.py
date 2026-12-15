@@ -1,4 +1,4 @@
-from PySide6.QtGui import QColor, QFont, QPalette, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
 from .common import icon, theme
