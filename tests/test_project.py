@@ -107,3 +107,47 @@ def test_reserved_names_and_compiled_model_collisions(p, name):
 def test_miniature_worktop_does_not_create_negative_frame_sizes(p):
     # A worktop with insufficient space for the legs can still be edited.
     assert not p.preview({"table": {"size": [0.03, 0.5, 0.02]}})["errors"]
+
+
+def test_scene_undo_redo_follows_active_history_after_reopen_and_transfer(p, tmp_path):
+    from virtlab import archive
+
+    assert p.navigate_scene("undo") is None
+    initial = p.state()["scene"]["bin"]
+    p.edit({"bin": {"position": [0.5, -0.21, 0.05]}})
+    position = p.state()["scene"]["bin"]
+    p.edit({"bin": {"size": [0.28, 0.18, 0.1]}}, actor="modeler")
+    abandoned = p.state()
+    p.configure(protocol={"timeout": 14})
+    p.configure(reward={"lift": 1.2}, actor="researcher")
+    p.configure(simulation={"gravity": -9.8})
+    p.navigate_scene("undo")
+    assert p.state()["scene"]["bin"] == position
+    assert p.state()["protected"] == ["bin.position"]
+    p = Project(p.root)
+    p.navigate_scene("redo")
+    assert p.state()["scene"] == abandoned["scene"]
+    p.navigate_scene("undo")
+    p.edit({"bin": {"size": [0.26, 0.18, 0.1]}}, actor="modeler")
+    assert p.navigate_scene("redo") is None
+    p.navigate_scene("undo")
+    assert p.state()["scene"]["bin"] == position
+    p.navigate_scene("undo")
+    assert p.state()["scene"]["bin"] == initial
+    assert p.navigate_scene("undo") is None
+    assert p.state()["protocol"]["timeout"] == 14
+    assert p.state()["simulation"]["gravity"] == -9.8
+    assert p.state()["reward"] == {"lift": 1.2}
+    assert p.state(abandoned["revision"]) == abandoned
+
+    archive.export(p, tmp_path / "test.vlab")
+    archive.unpack(tmp_path / "test.vlab", tmp_path / "copy")
+    clone = Project(tmp_path / "copy")
+    clone.navigate_scene("redo")
+    clone.navigate_scene("redo")
+    assert clone.state()["scene"]["bin"] == {**position, "size": [0.26, 0.18, 0.1]}
+    assert clone.navigate_scene("redo") is None
+    clone.restore_scene(1)
+    assert clone.state()["scene"]["bin"] == initial
+    clone.navigate_scene("undo")
+    assert clone.state()["scene"]["bin"]["size"][0] == 0.26

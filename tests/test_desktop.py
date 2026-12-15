@@ -288,3 +288,21 @@ def test_scrub_reuses_recorded_tracks_only_at_the_same_size(host, qtbot):
         assert w.page.timeline._track_cache is None
     finally:
         w.stop_record()
+
+
+def test_undo_redo_keys_and_recording_guard(host, qtbot):
+    partner = host.ui["debug"]
+    host.switch("scene")
+    host.edit("cube", {"mass": 0.19})
+    qtbot.keyClick(host.page.center, Qt.Key_Z, Qt.ControlModifier)
+    assert host.scene["cube"]["mass"] == 0.08
+    qtbot.keyClick(host.page.center, Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+    assert host.scene["cube"]["mass"] == 0.19
+    host.start_record()
+    try:
+        host.step()
+        host.branch(partner, 3.8)
+        assert host.create_branch(partner, 3.8, [0, 0.04]) is None
+        assert host.recording and len(host.project.runs()) == 1
+    finally:
+        host.stop_record()

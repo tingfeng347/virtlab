@@ -55,7 +55,6 @@ class Workbench(QMainWindow, Actions, Transport):
         self.page = self.chat = self.active_dialog = self.overlay = None
         self.playing = self.recording = False
         self.mode = "debug"
-        self.redo_stack = []
         self.requests = []
         self.setWindowIcon(icon("brand", "#f78721", 64))
         self.setMinimumSize(820, 570)
@@ -126,7 +125,6 @@ class Workbench(QMainWindow, Actions, Transport):
             for future, *_ in self.requests:
                 future.cancel()
             self.requests.clear()
-        self.redo_stack.clear()
         self.media = media
         self.picture = self.media.picture
         self.project = project
@@ -595,6 +593,9 @@ class Workbench(QMainWindow, Actions, Transport):
             return True
         if code == "Ctrl+Z":
             self.undo()
+            return True
+        if code == "Ctrl+Shift+Z":
+            self.redo()
             return True
         return False
 

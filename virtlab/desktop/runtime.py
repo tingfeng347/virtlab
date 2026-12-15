@@ -385,7 +385,7 @@ class Transport:
         self.notice(self.t("关节预览 · 原记录未修改", "Joint preview · Original preserved"))
 
     def branch(self, rid, at):
-        if not rid:
+        if not rid or not self.can_change_project():
             return
         run = self.media.run(rid)
         if run["kind"] == "robot":
@@ -431,6 +431,8 @@ class Transport:
             self.create_branch(rid, at, [f.value() / 100 for f in fields])
 
     def create_branch(self, rid, at, offset):
+        if not self.can_change_project():
+            return
         obj = Episode.branch(self.project, rid, at, offset=offset)
         new = obj.finish()
         self.ui.update(original=rid, branch=new, experiments_time=obj.definition["at"])

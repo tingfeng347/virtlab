@@ -358,7 +358,6 @@ class Actions:
         self.after_edit()
 
     def after_edit(self):
-        self.redo_stack.clear()
         self.ui.update(debug=None, debug_time=0.0)
         self.switch("scene")
 
@@ -380,25 +379,12 @@ class Actions:
             self.after_edit()
 
     def undo(self):
-        if not self.can_change_project():
-            return
-        history = self.project.history()
-        ptr = history[-1]["changes"].get("restore_scene", history[-1]["id"])
-        if ptr <= 1:
-            return
-        self.redo_stack.append(ptr)
-        self.project.restore_scene(ptr - 1)
-        self.ui.update(debug=None, debug_time=0.0)
-        self.switch("scene")
+        if self.can_change_project() and self.project.navigate_scene("undo") is not None:
+            self.after_edit()
 
     def redo(self):
-        if not self.can_change_project():
-            return
-        if not self.redo_stack:
-            return
-        self.project.restore_scene(self.redo_stack.pop())
-        self.ui.update(debug=None, debug_time=0.0)
-        self.switch("scene")
+        if self.can_change_project() and self.project.navigate_scene("redo") is not None:
+            self.after_edit()
 
     def run_history(self):
         if not self.can_change_project():

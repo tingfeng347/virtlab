@@ -186,7 +186,7 @@ class Project(Store):
             return [
                 dict(**r, changes=json.loads(r["edit"]))
                 for r in db.execute(
-                    "select id,created,author,cast(edit as text) as edit,digest from revisions"
+                    "select id,created,author,cast(edit as text) as edit,digest from revisions order by id"
                 )
             ]
 
@@ -278,10 +278,49 @@ class Project(Store):
         return self._commit(plan["base"], plan["state"], actor, {"patch": changes, "diff": plan["diff"]})
 
     def restore_scene(self, revision):
-        state, old = self.state(), self.state(revision)
-        for k in ("scene", "protected", "sources", "robot"):
+        return self._restore(self.state(), revision)
+
+    def _restore(self, state, revision, action=None):
+        old = self.state(revision)
+        changes = {"restore_scene": revision}
+        if action:
+            changes["navigation"] = action
+        keys = ("scene", "protected", "sources", "robot")
+        if not action and all(state[k] == old[k] for k in keys):
+            return state["revision"]
+        for k in keys:
             state[k] = old[k]
-        return self._commit(state["revision"], state, "human", {"restore_scene": revision})
+        return self._commit(state["revision"], state, "human", changes)
+
+    def navigate_scene(self, action):
+        """Move through scene edits without touching protocol, reward or simulation settings.
+
+        Reconstruct the cursor from immutable revisions so an undo followed by a
+        new edit cannot bring back the abandoned branch on the next undo.
+        """
+        if action not in ("undo", "redo"):
+            raise ValueError("Unknown history action")
+        state = self.state()
+        past, future = [], []
+        for row in self.history():
+            change = row["changes"]
+            nav = change.get("navigation")
+            if nav == "undo" and len(past) > 1:
+                future.append(past.pop())
+            elif nav == "redo" and future:
+                past.append(future.pop())
+            elif change.keys() & {"generator", "patch", "robot", "restore_scene"}:
+                past.append(row["id"])
+                future.clear()
+        if action == "undo":
+            if len(past) < 2:
+                return None
+            target = past[-2]
+        else:
+            if not future:
+                return None
+            target = future[-1]
+        return self._restore(state, target, action)
 
     def set_robot(self, report=None):
         state = self.state()
@@ -290,6 +329,8 @@ class Project(Store):
             path = Path(report["path"]).resolve()
             report["path"] = str(path.relative_to(self.root))
             child(self.root / "assets", str(path.relative_to(self.root / "assets")))
+        if state["robot"] == report:
+            return state["revision"]
         state["robot"] = report
         return self._commit(state["revision"], state, "human", {"robot": report and report["digest"]})
 
