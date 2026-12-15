@@ -2,7 +2,7 @@
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QToolButton
+from PySide6.QtWidgets import QApplication, QLabel, QStyle, QStyleOptionFrame, QToolButton
 
 from virtlab.access import Preferences
 from virtlab.desktop.window import Workbench
@@ -130,4 +130,52 @@ def test_compact_docks_restore_after_hidden_rebuild(desktop, qtbot):
         qtbot.wait(35)
         assert dock.scroller.isVisible()
         assert dock.scroller.verticalScrollBar().value() == value
+    w.close()
+
+
+def test_long_names_leave_xyz_values_and_visibility_toggle_reachable(desktop, qtbot):
+    w = desktop({"lang": "en", "scale": 125, "confirm_exit": False})
+    name = "Imported component " * 3 + "needle" + " 固定位置" * 10
+    w.project.edit({"spare": {"name": name}, "camera": {"name": name}})
+    w.project.put("name", name)
+    w.refresh()
+    qtbot.wait(35)
+    select(w, qtbot, "spare")
+    for scale in (125, 150, 100):
+        w.apply({**w.prefs, "scale": scale})
+        qtbot.wait(40)
+        tree, inspector = w.page.tree, w.page.inspector
+        assert tree.scroller.horizontalScrollBar().maximum() == 0
+        assert inspector.scroller.horizontalScrollBar().maximum() == 0
+        _, label, eye, _ = tree.rows["spare"]
+        assert "…" in label.text() and label.toolTip() == name
+        tree.scroller.ensureWidgetVisible(eye)
+        QApplication.processEvents()
+        assert eye.visibleRegion().boundingRect() == eye.rect()
+        assert any(
+            x.toolTip() == name and "…" in x.text() for x in inspector.widget.findChildren(QLabel)
+        )
+        for (field, index), editor in inspector.fields.items():
+            inspector.scroller.ensureWidgetVisible(editor)
+            QApplication.processEvents()
+            assert editor.visibleRegion().boundingRect() == editor.rect()
+            option = QStyleOptionFrame()
+            editor.initStyleOption(option)
+            contents = editor.style().subElementRect(QStyle.SE_LineEditContents, option, editor)
+            assert editor.fontMetrics().horizontalAdvance(editor.text()) <= contents.width() - 4, (
+                field,
+                index,
+            )
+        assert inspector.fields["position", 1].text().startswith("-")
+        assert inspector.combo.currentText().endswith("RGB")
+        assert inspector.combo.toolTip().startswith(name)
+    inspector.combo.setCurrentIndex(inspector.combo.findData("segmentation"))
+    assert inspector.combo.currentText().endswith("Segmentation")
+    assert inspector.combo.toolTip() == name + "  ·  Segmentation"
+    click(qtbot, eye, tree.scroller)
+    assert "spare" in w.ui["hidden"]
+    tree.open_search()
+    tree.search.setText("needle")
+    assert not tree.rows["spare"][0].isHidden()
+    assert tree.rows["cube"][0].isHidden()
     w.close()
