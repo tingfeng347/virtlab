@@ -163,7 +163,7 @@ def _focus(data):
     if row["kind"] == "demo":
         return {"mode": "datasets", "demo": key}
     parent = row["definition"].get("parent")
-    if row["kind"] == "branch" and parent and records[parent]["kind"] != "demo":
+    if row["kind"] == "branch" and parent:
         return {"mode": "experiments", "original": parent, "branch": key}
     return {"mode": "debug", "debug": key, "debug_time": 0.0}
 

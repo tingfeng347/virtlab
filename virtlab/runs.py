@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import platform
 from copy import deepcopy
-from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -89,6 +87,15 @@ def nearest(frames, at):
     return i
 
 
+def can_branch_at(run, time, *, manual):
+    """A manual takeover can extend an early recording. Replay needs a recorded next action."""
+    d = run["definition"]
+    limit = d["state"]["protocol"]["timeout"]
+    if not manual and d["controller"] == "manual":
+        limit = run["frames"][-1]["time"]
+    return time < limit - 1e-7
+
+
 class Episode:
     def __init__(
         self,
@@ -127,8 +134,14 @@ class Episode:
             scene_sha256=digest(state["scene"]),
         )
         if policy is not None:
-            raw = json.loads(Path(policy).read_bytes()) if not isinstance(policy, dict) else policy
-            self.definition.update(policy=raw, policy_sha256=digest(raw), controller="policy")
+            from .learning import load_policy
+
+            # A checkpoint also contains optimizer and RNG state. Only the
+            # actual inference policy belongs in the run and its version hash.
+            policy = load_policy(policy)
+            self.definition.update(
+                policy=policy.as_dict(), policy_sha256=policy.sha256, controller="policy"
+            )
         if kind == "evaluation" and (action_source == "manual" or any(pick_offset) or any(place_offset)):
             raise PermissionError("正式评测期间不能干预")
         if not np.isfinite(interval) or interval < 0:
@@ -138,7 +151,9 @@ class Episode:
 
             required = ("ee",) if self.definition["controller"] == "idle" else ("time", "pick", "place")
             observations(state["protocol"], required)
-        self.policy = controller(self.definition) if self.definition["controller"] != "manual" else None
+        self.policy = policy
+        if self.policy is None and self.definition["controller"] != "manual":
+            self.policy = controller(self.definition)
         self.next_checkpoint = 0.0
         self.append()
 
@@ -232,6 +247,10 @@ class Episode:
         cp = parent["checkpoints"][str(index)]
         if "state" not in cp or not cp.get("control"):
             raise ValueError("保存点不完整，只能回放或重新开始")
+        if not can_branch_at(parent, cp["time"], manual=manual):
+            raise ValueError(
+                "保存点后没有可执行的动作，请选择更早的保存点 · Select an earlier checkpoint"
+            )
         obj = cls.__new__(cls)
         obj.project = project
         obj.kind = "branch"
