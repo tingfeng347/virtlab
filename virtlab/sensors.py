@@ -138,8 +138,11 @@ def export_dataset(project, rids, path, *, image_stride=0, width=640, height=360
         "image_stride": image_stride,
         "episodes": [],
     }
-    if not rids or image_stride < 0:
+    rids = list(rids)
+    if not rids:
         raise ValueError("请先选择轨迹")
+    if type(image_stride) is not int or image_stride < 0:
+        raise ValueError("图像间隔必须为非负整数")
     with TemporaryDirectory(dir=path.parent) as temp:
         root = Path(temp)
         with ZipFile(root / "data.zip", "w", compression=ZIP_DEFLATED, compresslevel=2) as z:
@@ -160,7 +163,9 @@ def export_dataset(project, rids, path, *, image_stride=0, width=640, height=360
                 world = make_world(project, d["state"], d["seed"])
                 meta["segmentation_labels"] = segmentation_labels(world.model)
                 with Camera(world.model, width, height) as sensor:
-                    for k in range(0, len(frames), image_stride):
+                    # Always include the observed terminal state, even for a
+                    # short manual recording or a stride that misses it.
+                    for k in [*range(0, len(frames) - 1, image_stride), len(frames) - 1]:
                         frame = frames[k]
                         sample = sensor.capture(frame, camera=camera)
                         result = {
@@ -188,8 +193,17 @@ def read_dataset(path):
         manifest = json.loads(z.read("manifest.json"))
         if manifest["format"] != "virtlab-dataset/1":
             raise ValueError("Unknown dataset")
+        files = set(z.namelist())
         for item in manifest["episodes"]:
             item["frames"] = json.loads(z.read(item["path"] + "/frames.json"))
-            if item["count"] != len(item["frames"]):
+            frames = item["frames"]
+            if item["count"] != len(frames) or not frames:
                 raise ValueError("Incomplete episode")
+            for sample in item["samples"]:
+                i = sample["index"]
+                if type(i) is not int or not 0 <= i < len(frames) or sample["time"] != frames[i]["time"]:
+                    raise ValueError("Sample and frame timestamps differ")
+                for channel in ("rgb", "depth", "segmentation"):
+                    if sample.get(channel) not in files:
+                        raise ValueError(f"Missing {channel} sample")
     return manifest
