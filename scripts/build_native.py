@@ -1,10 +1,11 @@
 """Build the relocatable, C ABI VirtLab runtime against this interpreter's MuJoCo."""
+
 import os
-from pathlib import Path
 import platform
 import shlex
 import subprocess
 import tempfile
+from pathlib import Path
 
 import mujoco
 
@@ -20,13 +21,29 @@ def build() -> Path:
     with tempfile.TemporaryDirectory(dir=out.parent) as path:
         target = Path(path) / out.name
         if system == "Windows":
-            command = [os.environ.get("CXX", "cl"), "/nologo", "/LD", "/std:c++20",
-                       "/O2", "/EHsc", f"/I{include}", str(source), f"/Fe:{target}"]
+            command = [
+                os.environ.get("CXX", "cl"),
+                "/nologo",
+                "/LD",
+                "/std:c++20",
+                "/O2",
+                "/EHsc",
+                f"/I{include}",
+                str(source),
+                f"/Fe:{target}",
+            ]
         else:
             command = shlex.split(os.environ.get("CXX", "c++")) + [
-                "-std=c++20", "-O3", "-fPIC", "-fvisibility=hidden",
+                "-std=c++20",
+                "-O3",
+                "-fPIC",
+                "-fvisibility=hidden",
                 "-dynamiclib" if system == "Darwin" else "-shared",
-                "-I", str(include), str(source), "-o", str(target),
+                "-I",
+                str(include),
+                str(source),
+                "-o",
+                str(target),
             ]
             if system == "Darwin":
                 command.append(f"-Wl,-install_name,@rpath/{out.name}")

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import io
 import math
-from pathlib import Path
 import xml.etree.ElementTree as et
+from pathlib import Path
 
 import mujoco as mj
 import numpy as np
@@ -26,6 +26,8 @@ def _color(text):
 
 def _eyes(position, target):
     z = np.subtract(position, target)
+    if np.linalg.norm(z) < 1e-8:
+        raise ValueError("Camera position coincides with its target")
     z /= np.linalg.norm(z)
     x = np.cross([0, 0, 1], z)
     x = x / np.linalg.norm(x) if np.linalg.norm(x) > 1e-6 else np.array([1, 0, 0])
