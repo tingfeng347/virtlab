@@ -18,6 +18,24 @@ FIELDS = {"name", "position", "rotation", "size", "color", "mass", "friction", "
 SOURCES = ("mass", "friction", "inertia")
 
 
+def simulation_defaults(values=None):
+    if values is None:
+        return DEFAULT_SIM.copy()
+    if not isinstance(values, dict) or values.keys() - DEFAULT_SIM.keys():
+        raise ValueError("Invalid simulation defaults")
+    sim = {**DEFAULT_SIM, **values}
+    if not (
+        all(type(x) in (int, float) for x in sim.values())
+        and 0.0001 <= sim["timestep"] <= 0.01
+        and 1 <= sim["frequency"] <= 500
+        and -100 <= sim["gravity"] <= 100
+    ):
+        raise ValueError("Invalid simulation defaults")
+    if sim["frequency"] * sim["timestep"] > 1:
+        raise ValueError("物理步长不能超过控制周期")
+    return sim
+
+
 def validate(scene):
     """Independent geometric / inertial diagnostics, including the affected pair."""
     errors = []
@@ -104,7 +122,8 @@ class Conflict(ValueError):
 
 class Project(Store):
     @classmethod
-    def create(cls, path, name="桌面抓放"):
+    def create(cls, path, name="桌面抓放", *, simulation=None):
+        simulation = simulation_defaults(simulation)
         obj = cls(path, create=True)
         obj.put("format", 1)
         obj.put("name", name)
@@ -118,7 +137,7 @@ class Project(Store):
                 reward={},
                 sources={k: dict.fromkeys(SOURCES, "estimated") for k in scene},
                 robot=None,
-                simulation=DEFAULT_SIM,
+                simulation=simulation,
             ),
             "human",
             {"generator": "tabletop-v1"},
@@ -255,16 +274,9 @@ class Project(Store):
             reward_weights(reward)
             state["reward"] = edit["reward"] = reward
         if simulation:
-            sim = {**state["simulation"], **simulation}
-            if sim.keys() - DEFAULT_SIM.keys() or not (
-                0.0001 <= sim["timestep"] <= 0.01
-                and 1 <= sim["frequency"] <= 500
-                and -100 <= sim["gravity"] <= 100
-            ):
-                raise ValueError("Invalid simulation defaults")
-            if sim["frequency"] * sim["timestep"] > 1:
-                raise ValueError("物理步长不能超过控制周期")
-            state["simulation"] = edit["simulation"] = sim
+            state["simulation"] = edit["simulation"] = simulation_defaults(
+                {**state["simulation"], **simulation}
+            )
         return self._commit(state["revision"], state, actor, edit)
 
     @staticmethod

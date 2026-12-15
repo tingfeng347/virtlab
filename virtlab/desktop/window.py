@@ -39,6 +39,10 @@ MODES = {
 }
 
 
+def speed_text(value):
+    return ("1.0" if value == 1 else f"{value:g}") + "×"
+
+
 class Workbench(QMainWindow, Actions, Transport):
     def __init__(self, project, settings=None, preferences=None):
         super().__init__()
@@ -46,6 +50,7 @@ class Workbench(QMainWindow, Actions, Transport):
 
         self.preferences = preferences or Preferences()
         self.prefs = {**defaults(), **(self.preferences.read() if settings is None else settings)}
+        self.new_simulation = deepcopy(self.prefs["simulation"])
         self.api_key = ""
         self.page = self.chat = self.active_dialog = self.overlay = None
         self.playing = self.recording = False
@@ -60,10 +65,10 @@ class Workbench(QMainWindow, Actions, Transport):
         self.clock.timeout.connect(self.animate)
         self.watcher = QTimer(self)
         self.watcher.timeout.connect(self.tick)
-        self.watcher.start(600)
         self.saver = QTimer(self)
         self.saver.timeout.connect(self.autosave)
         self.set_project(project)
+        self.watcher.start(600)
         QApplication.instance().installEventFilter(self)
         QApplication.styleHints().colorSchemeChanged.connect(self.system_theme)
 
@@ -74,26 +79,20 @@ class Workbench(QMainWindow, Actions, Transport):
     def selection(self):
         return self.ui.get(self.mode + "_selection", "cube")
 
-    def set_project(self, project):
+    def can_change_project(self):
         if self.recording:
+            self.notice(self.t("请先按 Enter 保存示范", "Press Enter to save the demonstration first"))
+            return False
+        return True
+
+    def set_project(self, project):
+        if not self.can_change_project():
             return
-        if hasattr(self, "project"):
-            self.save()
-            self.dispose_page()
-            self.media.close()
-        self.redo_stack.clear()
-        self.media = Media(project)
-        self.picture = self.media.picture
-        self.project = project
-        self.prefs["last_project"] = str(project.root)
-        self.setWindowTitle(f"VirtLab   ·   {project.name}")
-        self.state = project.state()
-        self.prefs["simulation"] = deepcopy(self.state["simulation"])
-        self.scene = self.state["scene"]
-        self.robot = self.state["robot"]
-        self.other_robot = False
-        self.last_backup = time.monotonic()
-        self.ui = {
+        state = project.state()
+        name = project.name
+        if project.get("format") != 1 or not isinstance(name, str):
+            raise ValueError(self.t("无法识别此项目版本", "Unrecognized project version"))
+        ui = {
             "mode": "debug",
             "scene_selection": "bin",
             "debug_selection": "cube",
@@ -105,17 +104,42 @@ class Workbench(QMainWindow, Actions, Transport):
             **project.get("example", {}),
         }
         if self.prefs["restore_layout"]:
-            self.ui.update(project.get("layout", {}))
+            ui.update(project.get("layout", {}))
         ids = {r["id"] for r in project.runs()}
         for k in ("debug", "demo", "original", "branch"):
-            if self.ui.get(k) not in ids:
-                self.ui[k] = None
+            if ui.get(k) not in ids:
+                ui[k] = None
         all_jobs = jobs.jobs(project)
-        if self.ui.get("job") not in [j["id"] for j in all_jobs]:
-            self.ui["job"] = all_jobs[-1]["id"] if all_jobs else None
-        if not self.ui.get("debug"):
-            self.ui["debug_time"] = 0.0
-        self.mode = self.ui.get("mode", "debug")
+        if ui.get("job") not in [j["id"] for j in all_jobs]:
+            ui["job"] = all_jobs[-1]["id"] if all_jobs else None
+        if not ui.get("debug"):
+            ui["debug_time"] = 0.0
+        # Validate the records the workspace needs before releasing the previous project.
+        media = Media(project)
+        for key in ("debug", "demo", "original", "branch"):
+            if ui.get(key):
+                media.run(ui[key])
+        if hasattr(self, "project"):
+            self.save()
+            self.dispose_page()
+            self.media.close()
+            for future, *_ in self.requests:
+                future.cancel()
+            self.requests.clear()
+        self.redo_stack.clear()
+        self.media = media
+        self.picture = self.media.picture
+        self.project = project
+        self.prefs["last_project"] = str(project.root)
+        self.setWindowTitle(f"VirtLab   ·   {name}")
+        self.state = state
+        self.prefs["simulation"] = deepcopy(state["simulation"])
+        self.scene = state["scene"]
+        self.robot = state["robot"]
+        self.other_robot = False
+        self.last_backup = time.monotonic()
+        self.ui = ui
+        self.mode = ui.get("mode", "debug")
         if self.mode not in MODES:
             self.mode = "debug"
         self.playing = False
@@ -316,18 +340,18 @@ class Workbench(QMainWindow, Actions, Transport):
         row.addWidget(self.toast, 1)
         row.addWidget(line("MuJoCo", size=15))
         row.addWidget(line("│", color=self.colors["muted"]))
-        self.speed_button = tool(None, self.speed, text=f"{self.prefs['speed']:.1f}×  ▾", w=74)
+        self.speed_button = tool(None, self.speed, text=speed_text(self.prefs["speed"]) + "  ▾", w=84)
         row.addWidget(self.speed_button)
         v.addWidget(footer)
 
     def speed(self):
         def choose(value):
             self.prefs["speed"] = value
-            self.speed_button.setText(f"{value:g}×  ▾")
+            self.speed_button.setText(speed_text(value) + "  ▾")
             if self.playing:
                 self.set_playing(True)
 
-        popup(self, [(f"{v:g}×", lambda v=v: choose(v)) for v in (0.25, 0.5, 1.0, 1.5, 2.0, 4.0)])
+        popup(self, [(speed_text(v), lambda v=v: choose(v)) for v in (0.25, 0.5, 1.0, 1.5, 2.0, 4.0)])
 
     def status(self):
         if not self.page:
@@ -474,13 +498,14 @@ class Workbench(QMainWindow, Actions, Transport):
         self.rebuild()
 
     def apply(self, prefs):
-        if prefs["simulation"] != self.project.state()["simulation"]:
+        if prefs["simulation"] != self.prefs["simulation"]:
             self.project.configure(simulation=prefs["simulation"])
+            self.new_simulation = deepcopy(prefs["simulation"])
         speed_changed = self.prefs.get("speed") != prefs.get("speed")
         self.preview(prefs)
         if self.playing and speed_changed:
             self.set_playing(True)
-        self.preferences.save(self.prefs)
+        self.preferences.save({**self.prefs, "simulation": self.new_simulation})
 
     def language(self):
         self.apply({**self.prefs, "lang": self.t("en", "zh")})
@@ -491,7 +516,7 @@ class Workbench(QMainWindow, Actions, Transport):
     def save(self, *, backup=False, notify=False):
         self.project.put("layout", self.ui)
         if not self.active_dialog:
-            self.preferences.save(self.prefs)
+            self.preferences.save({**self.prefs, "simulation": self.new_simulation})
         if backup and self.prefs["backups"] > 0:
             root = self.project.root / "backups"
             self.project.backup(root / f"auto-{time.time_ns()}.virtlab")

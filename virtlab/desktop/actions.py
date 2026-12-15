@@ -246,7 +246,7 @@ class Actions:
         self.modal(Settings(self, category))
 
     def import_dialog(self, model="go2"):
-        if self.recording:
+        if not self.can_change_project():
             return
         from .import_dialog import ImportDialog
 
@@ -286,6 +286,8 @@ class Actions:
         popup(self, items)
 
     def add_box(self, options=None):
+        if not self.can_change_project():
+            return
         if self.mode != "scene":
             self.switch("scene")
         if self.other_robot:
@@ -356,6 +358,8 @@ class Actions:
         self.switch("scene")
 
     def history(self):
+        if not self.can_change_project():
+            return
         records = self.project.history()[::-1]
         opts = [f"v{r['id']}   {r['created'][:19]}    {r['author']}" for r in records]
         selected, ok = QInputDialog.getItem(
@@ -371,6 +375,8 @@ class Actions:
             self.after_edit()
 
     def undo(self):
+        if not self.can_change_project():
+            return
         history = self.project.history()
         ptr = history[-1]["changes"].get("restore_scene", history[-1]["id"])
         if ptr <= 1:
@@ -381,6 +387,8 @@ class Actions:
         self.switch("scene")
 
     def redo(self):
+        if not self.can_change_project():
+            return
         if not self.redo_stack:
             return
         self.project.restore_scene(self.redo_stack.pop())
@@ -388,6 +396,8 @@ class Actions:
         self.switch("scene")
 
     def run_history(self):
+        if not self.can_change_project():
+            return
         rows = self.project.runs()[::-1]
         names = [f"{r['id']}   {r['kind']}    {r['result'].get('reason', '')}" for r in rows]
         if not names:
@@ -400,13 +410,28 @@ class Actions:
             self.switch("debug")
 
     def new_project(self):
+        if not self.can_change_project():
+            return
         name, ok = QInputDialog.getText(
             self, self.t("新建项目", "New Project"), self.t("项目名称", "Project name")
         )
-        if ok and name.strip() and Path(name).name == name and name not in (".", ".."):
-            self.set_project(Project.create(Path(self.prefs["project_dir"]).expanduser() / name, name))
+        if not ok:
+            return
+        name = name.strip()
+        if not name or Path(name).name != name or name in (".", ".."):
+            self.message(self.t("项目名称不能为空或包含路径", "Enter a project name without a path."))
+            return
+        root = Path(self.prefs["project_dir"]).expanduser() / name
+        if root.exists() or root.is_symlink():
+            self.message(
+                self.t("同名目录已存在，请另取项目名称。", "Folder already exists. Choose another name.")
+            )
+            return
+        self.set_project(Project.create(root, name, simulation=self.new_simulation))
 
     def open_project(self):
+        if not self.can_change_project():
+            return
         path = QFileDialog.getExistingDirectory(
             self, self.t("打开项目", "Open Project"), str(self.project.root.parent)
         )
@@ -458,6 +483,8 @@ class Actions:
             self.notice(path)
 
     def unpack(self):
+        if not self.can_change_project():
+            return
         path, _ = QFileDialog.getOpenFileName(
             self, self.t("导入项目包", "Import Bundle"), "", "VirtLab (*.vlab *.zip)"
         )
