@@ -40,8 +40,33 @@ GLYPHS = {
 }
 
 
-def scroll(content):
-    box = QScrollArea()
+class _DockScroll(QScrollArea):
+    """Restore only once the dock has a real viewport, including behind Agent."""
+
+    def __init__(self, ui, key):
+        super().__init__()
+        self.ui = ui
+        self.key = key
+        self.restoring = False
+        self.verticalScrollBar().valueChanged.connect(self._remember)
+
+    def showEvent(self, event):
+        self.restoring = True
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self._restore)
+
+    def _restore(self):
+        if self.isVisible():
+            self.verticalScrollBar().setValue(self.ui.get(self.key, 0))
+            self.restoring = False
+
+    def _remember(self, value):
+        if self.isVisible() and not self.restoring:
+            self.ui[self.key] = value
+
+
+def scroll(content, *, ui=None, key=None):
+    box = _DockScroll(ui, key) if ui is not None else QScrollArea()
     box.setWidgetResizable(True)
     box.setFrameShape(QScrollArea.NoFrame)
     box.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -86,6 +111,9 @@ def names(host):
 class ObjectTree:
     def __init__(self, host):
         self.host = host
+        self.mode = host.mode
+        self.ui = host.ui
+        self.robot_key = "robot" if host.other_robot else "panda"
         self.rows = {}
         self.widget, column_layout = panel(name="dock")
         t = host.t
@@ -144,12 +172,7 @@ class ObjectTree:
             tree.addWidget(item)
             self.rows[key] = item, label_button, eye, child
         tree.addStretch()
-        self.scroller = scroll(body)
-        self.scroller.verticalScrollBar().valueChanged.connect(
-            lambda v: host.ui.update({host.mode + "_scroll": v})
-        )
-        saved = host.ui.get(host.mode + "_scroll", 0)
-        QTimer.singleShot(0, self.scroller, lambda: self.scroller.verticalScrollBar().setValue(saved))
+        self.scroller = scroll(body, ui=self.ui, key=self.mode + "_scroll")
         column_layout.addWidget(self.scroller, 1)
         self.show_matching()
         self.update()
@@ -174,18 +197,28 @@ class ObjectTree:
             column_layout.addWidget(self.resources)
             self.size_resources(host.height() - 340)
 
+    def assets_folded(self):
+        state = self.ui.get("assets_fold", {})
+        # Older layouts stored a single preference shared by both workspaces.
+        if isinstance(state, bool):
+            return state
+        return state.get(self.mode, self.host.height() < 760)
+
     def fold_resources(self):
-        self.host.ui["assets_fold"] = not self.host.ui.get("assets_fold", self.host.height() < 760)
+        state = self.ui.setdefault("assets_fold", {})
+        if isinstance(state, bool):
+            state = self.ui["assets_fold"] = dict.fromkeys(("scene", "debug"), state)
+        state[self.mode] = not self.assets_folded()
         self.size_resources(self.widget.height())
 
     def size_resources(self, height):
-        small = self.host.ui.get("assets_fold", self.host.height() < 760)
+        small = self.assets_folded()
         self.categories.setVisible(not small)
         self.resources.setFixedHeight(37 if small else min(176, max(134, height - 505)))
         self.arrow.setIcon(icon("chevron-right" if small else "chevron-down", self.host.colors["text"]))
 
     def collapsed(self):
-        return self.host.ui.setdefault(self.host.mode + "_fold", [])
+        return self.ui.setdefault(self.mode + "_fold", [])
 
     def fold(self, key):
         groups = self.collapsed()
@@ -204,10 +237,10 @@ class ObjectTree:
 
     def show_matching(self, *_):
         text = self.search.text().strip().lower()
+        collapsed = self.collapsed()
         for key, (row, label, eye, child) in self.rows.items():
             show = key == "project" or (
-                "project" not in self.collapsed()
-                and (not child or not ({"panda", "robot"} & set(self.collapsed())))
+                "project" not in collapsed and (not child or self.robot_key not in collapsed)
             )
             row.setVisible(text in label.text().lower() if text else show)
 
@@ -245,6 +278,7 @@ class Inspector:
         t = host.t
         self.fields = {}
         self.key = key = host.selection
+        self.folded = host.ui.setdefault(f"{host.mode}_{key}_fold", [])
         self.camera = None
         bar, _ = title(t("属性", "Properties"))
         column_layout.addWidget(bar)
@@ -263,11 +297,7 @@ class Inspector:
         else:
             self.layout.addWidget(line(f"v{host.state['revision']} · {host.project.name}"))
         self.layout.addStretch()
-        self.scroller = scroll(content)
-        tag = f"{host.mode}_{key}_scroll"
-        previous = host.ui.get(tag, 0)
-        self.scroller.verticalScrollBar().valueChanged.connect(lambda v: host.ui.update({tag: v}))
-        QTimer.singleShot(0, self.scroller, lambda: self.scroller.verticalScrollBar().setValue(previous))
+        self.scroller = scroll(content, ui=host.ui, key=f"{host.mode}_{key}_scroll")
         column_layout.addWidget(self.scroller, 1)
         if host.mode == "debug" and not host.other_robot:
             self.camera = QLabel()
@@ -296,8 +326,15 @@ class Inspector:
         self.host.ui["channel"] = self.combo.currentData()
         self.draw()
 
-    def section(self, text):
-        b = tool("chevron-down", text=" " + text, w=0, h=34, size=15)
+    def section(self, zh, en):
+        folded = en in self.folded
+        b = tool(
+            "chevron-right" if folded else "chevron-down",
+            text=" " + self.host.t(zh, en),
+            w=0,
+            h=34,
+            size=15,
+        )
         b.setStyleSheet(
             f"text-align:left;font-weight:600;border-radius:0;border-bottom:1px solid {self.host.colors['line']};border-top:1px solid {self.host.colors['line']}"
         )
@@ -306,11 +343,13 @@ class Inspector:
 
         def collapse():
             show = container.isHidden()
+            self.folded.remove(en) if show else self.folded.append(en)
             container.setVisible(show)
             b.setIcon(icon("chevron-down" if show else "chevron-right"))
 
         b.clicked.connect(collapse)
         self.layout.addWidget(container)
+        container.setHidden(folded)
         return body
 
     def number(self, field, value, index=None, *, digits=3, unit=""):
@@ -350,7 +389,7 @@ class Inspector:
 
     def transforms(self):
         t = self.host.t
-        body = self.section(t("变换", "Transform"))
+        body = self.section("变换", "Transform")
         grid = QGridLayout()
         grid.setSpacing(6)
         body.addLayout(grid)
@@ -392,7 +431,7 @@ class Inspector:
             return w
 
         if self.host.mode == "debug" or self.key != "bin":
-            body = self.section(t("物理", "Physics"))
+            body = self.section("物理", "Physics")
             for field, name, unit in (
                 ("mass", t("质量", "Mass"), " kg"),
                 ("friction", t("摩擦系数", "Friction"), ""),
@@ -414,7 +453,7 @@ class Inspector:
                 pair(body, name, w)
             pair(body, t("碰撞", "Collision"), collision())
         if self.host.mode == "scene":
-            body = self.section(t("材质", "Material"))
+            body = self.section("材质", "Material")
             btn = QPushButton("   ▾")
             btn.setStyleSheet("text-align:right")
             swatch = QLabel(btn)
@@ -446,9 +485,9 @@ class Inspector:
             h.addWidget(number)
             pair(body, t("粗糙度", "Roughness"), wrap)
             if self.key == "bin":
-                body = self.section(t("碰撞", "Collision"))
+                body = self.section("碰撞", "Collision")
                 pair(body, t("碰撞", "Collision"), collision())
-            body = self.section(t("刚体", "Rigid Body"))
+            body = self.section("刚体", "Rigid Body")
             fixed = QCheckBox(t(" 固定", " Fixed"))
             fixed.setChecked(obj["fixed"])
             fixed.toggled.connect(lambda v: self.host.edit(self.key, {"fixed": v}))
@@ -464,7 +503,7 @@ class Inspector:
             self.key = "panda"
             self.transforms()
             return
-        body = self.section(t("关节", "Joints"))
+        body = self.section("关节", "Joints")
         frame = host.frame
         for j in range(model.njnt):
             joint = model.joint(j)
