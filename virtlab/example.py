@@ -36,6 +36,6 @@ def populate(project: Project, *, training=False):
     if training:
         from .jobs import submit
 
-        for algorithm in ("bc", "ppo"):
-            submit(project, algorithm, detached=False)
+        for algorithm, iterations, seed in (("bc", 6, 7), ("ppo", 6, 7), ("ppo", 14, 42)):
+            submit(project, algorithm, iterations=iterations, seed=seed, detached=False)
     return project.get("example")

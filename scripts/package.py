@@ -80,11 +80,9 @@ def _generate(directory):
     from virtlab.project import Project
 
     project = Project.create(directory)
-    ids = populate(project)
+    ids = populate(project, training=True)
     assert project.run(ids["original"])["result"]["reason"] == "rim_collision"
     assert project.run(ids["branch"])["result"]["success"]
-    for a, n, seed in (("bc", 6, 7), ("ppo", 6, 7), ("ppo", 14, 42)):
-        jobs.submit(project, a, iterations=n, seed=seed, detached=False)
     if any(job["status"] != "completed" for job in jobs.jobs(project)):
         raise RuntimeError("The bundled training jobs did not complete")
     with project.connect() as db:
