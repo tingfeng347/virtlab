@@ -80,7 +80,7 @@ def test_estimated_inertia_roundtrip_preserves_manual_override(p):
     [
         {"cube": {"position": [0.42, 0, 0.99]}},
         {"camera": {"position": [0.40, -0.12, 0.058]}},
-        {"table": {"size": [0.03, 0.5, 0.02]}},
+        {"table": {"size": [0.00001, 0.5, 0.02]}},
         {"spare": {"inertia": [1, 1, 3]}},
         {"spare": {"mass": True}},
         {"bin": {"fixed": None}},
@@ -102,3 +102,8 @@ def test_reserved_names_and_compiled_model_collisions(p, name):
     with pytest.raises(ValueError):
         p.edit(change)
     assert name not in p.state()["scene"]
+
+
+def test_miniature_worktop_does_not_create_negative_frame_sizes(p):
+    # A worktop with insufficient space for the legs can still be edited.
+    assert not p.preview({"table": {"size": [0.03, 0.5, 0.02]}})["errors"]
