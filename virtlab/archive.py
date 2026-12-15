@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .dependencies import MissingModel, asset_path, model_source
-from .jobs import ACTIVE, folder, jobs, metrics
+from .jobs import ACTIVE, folder, jobs, metrics, verified_policy, verify_initial
 from .project import Project
 from .runs import environment
 from .storage import atomic, child, digest, encode, export_path, now, verify_run
@@ -42,6 +42,116 @@ def _check(data):
         re.I,
     ):
         raise ValueError("导出内容可能包含密钥")
+
+
+class _TrainingLinks:
+    """Find only compatible, exact policy versions. Never guess from a job name alone."""
+
+    def __init__(self, project):
+        self.project = project
+        self.tasks = {task["id"]: task for task in jobs(project)}
+        self.histories = {}
+        self.links = {}
+
+    def history(self, job):
+        if job not in self.histories:
+            self.histories[job] = metrics(self.project, job)
+        return self.histories[job]
+
+    def _matches(self, task, policy, definition, formal):
+        from .learning import randomized_scene
+
+        job, args = task["id"], task["definition"]
+        if args["algorithm"] != policy.algorithm or not task["progress"]:
+            return False
+        try:
+            state, recorded = args["state"], definition["state"]
+            if any(state[k] != recorded[k] for k in ("simulation", "protocol", "robot")):
+                return False
+            if formal or recorded["scene"] != state["scene"]:
+                sample = randomized_scene(state["scene"], definition["seed"], split="test")
+                if recorded["scene"] != sample:
+                    return False
+            if policy.iteration == 0:
+                if expected := task["progress"].get("initial_sha256"):
+                    return expected == policy.sha256
+                # Older projects only retained the learner ID in the files.
+                initial = verified_policy(self.project, job)
+                target = verified_policy(self.project, job, task["progress"])
+                verify_initial(initial, target, None)
+                return initial.sha256 == policy.sha256
+            # An older checkpoint file may have been removed. The committed
+            # digest still identifies the exact weights embedded in the run.
+            metric = next((m for m in self.history(job) if m["iteration"] == policy.iteration), None)
+            return bool(metric and metric["policy_sha256"] == policy.sha256)
+        except (OSError, TypeError, ValueError, KeyError):
+            # Missing trainer files need not prevent playback of a recorded run.
+            return False
+
+    def resolve(self, row):
+        from .learning import load_policy
+
+        rid = row["id"]
+        if rid in self.links:
+            return self.links[rid]
+        d = row["definition"]
+        raw = d.get("policy")
+        if not isinstance(raw, dict) or d.get("policy_sha256") != digest(raw):
+            return None
+        try:
+            policy = load_policy(raw)
+        except (ValueError, TypeError, AttributeError):
+            return None
+        source = d.get("source")
+        source = source if isinstance(source, dict) else {}
+        sha = policy.sha256
+        if (
+            source.get("policy_sha256", sha) != sha
+            or source.get("iteration", policy.iteration) != policy.iteration
+        ):
+            return None
+        declared = source.get("job") or self.links.get(d.get("parent"))
+        matches = [
+            key
+            for key, task in self.tasks.items()
+            if (not declared or key == declared)
+            and self._matches(task, policy, d, row["kind"] == "evaluation")
+        ]
+        self.links[rid] = matches[0] if len(matches) == 1 else None
+        return self.links[rid]
+
+
+def _check_lineage(data):
+    records = {r["id"]: r for r in data["runs"]}
+    for row in records.values():
+        definition = row["definition"]
+        if parent := definition.get("parent"):
+            if parent not in records or definition.get("parent_sha256") != records[parent]["digest"]:
+                raise ValueError(f"Missing or mismatched parent run: {parent}")
+    for task in data["jobs"]:
+        for source in task["definition"]["demos"]:
+            row = records.get(source["id"])
+            if not row or row["kind"] != "demo" or row["digest"] != source["digest"]:
+                raise ValueError(f"Missing or mismatched training demonstration: {source['id']}")
+
+
+def _focus(data):
+    """Derive the landing view from a known recording, never from a stored desktop layout."""
+    key = data.get("focus")
+    if not isinstance(key, str):
+        return None
+    if any(task["id"] == key for task in data["jobs"]):
+        return {"mode": "training", "job": key}
+    records = {r["id"]: r for r in data["runs"]}
+    if key not in records:
+        return None
+    row = records[key]
+    if row["kind"] == "demo":
+        return {"mode": "datasets", "demo": key}
+    parent = row["definition"].get("parent")
+    if row["kind"] == "branch" and parent and records[parent]["kind"] != "demo":
+        return {"mode": "experiments", "original": parent, "branch": key}
+    return {"mode": "debug", "debug": key, "debug_time": 0.0}
 
 
 def export(project, path, *, run=None, job=None, include_assets=False):
@@ -81,25 +191,51 @@ def export(project, path, *, run=None, job=None, include_assets=False):
             collect(parent)
         data["runs"].append(row)
 
-    if run:
-        collect(run)
-        source = project.runs(run)[0]["definition"].get("source")
-        if not job and isinstance(source, dict):
-            job = source.get("job")
-    if job:
-        task = next((t for t in jobs(project) if t["id"] == job), None)
+    requested = set()
+    if run or job:
+        data["focus"] = run or job
+        links = _TrainingLinks(project)
+        if run:
+            collect(run)
+            # A branch may omit the source retained by its parent. A single-run
+            # export never pulls in the rest of the evaluation batch.
+            for record in data["runs"]:
+                if linked := links.resolve(record):
+                    requested.add(linked)
+        if job:
+            requested.add(job)
+            for record in project.runs():
+                source = record["definition"].get("source")
+                if (
+                    record["kind"] == "evaluation"
+                    and isinstance(source, dict)
+                    and source.get("job") == job
+                    and links.resolve(record) == job
+                ):
+                    collect(record["id"])
+
+    for job_id in sorted(requested):
+        task = links.tasks.get(job_id)
         if not task or task["status"] in ACTIVE:
             raise ValueError("请先暂停训练并等待写入检查点")
         for d in task["definition"]["demos"]:
             collect(d["id"])
-        data["jobs"].append({**task, "pid": None, "error": None, "metrics": metrics(project, job)})
-        for p in folder(project, job).rglob("*.json"):
+        data["jobs"].append({**task, "pid": None, "error": None, "metrics": links.history(job_id)})
+        for p in folder(project, job_id).rglob("*.json"):
             key = p.relative_to(project.root).as_posix()
             if not JOB_FILE.fullmatch(key) or p.is_symlink():
                 continue
             content = child(project.root, key).read_bytes()
             _check(json.loads(content))
             files[key] = content
+    _check_lineage(data)
+    # Do not leak unrelated episode labels or worker messages into a scoped bundle.
+    data["events"] = [
+        e
+        for e in data["events"]
+        if (e["action"] not in ("run", "annotate") or e["data"]["id"] in required)
+        and ("job" not in e["data"] or e["data"]["job"] in requested)
+    ]
     # Only recognized versions and their active pointers are part of a project.
     from .learning import SkillLibrary
 
@@ -168,6 +304,7 @@ def unpack(path, destination):
         if sorted(z.namelist()) != sorted(["manifest.json", *data["files"]]):
             raise ValueError("Unexpected files")
         _check(data)
+        _check_lineage(data)
         for key, sha in data["files"].items():
             if not (JOB_FILE.fullmatch(key) or ASSET_FILE.fullmatch(key) or SKILL_FILE.fullmatch(key)):
                 raise ValueError("Unexpected file type")
@@ -244,17 +381,54 @@ def unpack(path, destination):
                         t["created"],
                         encode(t["definition"]),
                         t["status"],
-                        "pause",
+                        t.get("request", "pause"),
                         encode(t["progress"]),
-                        now(),
+                        t.get("updated") or now(),
                     ),
                 )
                 for m in t["metrics"]:
                     db.execute(
                         "insert into metrics values (?,?,?)", (t["id"], m["iteration"], encode(m))
                     )
+        if layout := _focus(data):
+            obj.put("layout", layout)
         os.replace(tmp, destination)
     return Project(destination)
+
+
+def _resumable(project, task):
+    from .learning.algorithms import encode_demos
+    from .learning.train import _load_latest, _options, _training_id
+    from .runs import world_config
+
+    job, args = task["id"], task["definition"]
+    root = folder(project, job)
+    paths = sorted((root / "checkpoints").glob("step_??????.json"))
+    if not paths:
+        return False
+    try:
+        # Check the same trainer identity as a real resume. Identical file
+        # contents alone say nothing about the installed engine and model.
+        state, algorithm = args["state"], args["algorithm"]
+        config = world_config(project, state)
+        config["observations"] = state["protocol"]["observations"]
+        targets, duration = None, float(config["timeout"])
+        if algorithm == "bc":
+            demos = (project.run(d["id"])["frames"] for d in args["demos"])
+            targets, duration = encode_demos(demos, duration)
+        options = _options(algorithm, args["options"])
+        identity = _training_id(
+            algorithm, state["scene"], config, options, args["seed"], targets, duration
+        )
+        path = child(root, paths[-1].relative_to(root))
+        checkpoint, latest = _load_latest([path], identity)
+        if task["progress"]:
+            current = verified_policy(project, job, task["progress"])
+            if current.training_id != identity or latest.iteration < current.iteration:
+                return False
+        return {"optimizer", "rng", "metrics"} <= checkpoint.keys()
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        return False
 
 
 def capabilities(project):
@@ -278,6 +452,7 @@ def capabilities(project):
     for ref in project.get("dependencies", []):
         available(ref)
     active = available(project.state()["robot"])
+    links = _TrainingLinks(project)
     runs = []
     for row in project.runs():
         d = row["definition"]
@@ -289,14 +464,17 @@ def capabilities(project):
             and row["kind"] != "robot"
             and any(cp.get("control") and cp.get("state") for cp in checkpoints.values())
         )
-        runs.append({"id": row["id"], "playback": playback, "branch": branch})
+        report = {"id": row["id"], "playback": playback, "branch": branch}
+        if d.get("policy"):
+            linked = links.resolve(row)
+            report.update(training_job=linked, training_available=bool(linked))
+        runs.append(report)
     resume = []
-    for task in jobs(project):
+    for task in links.tasks.values():
         ready = available(task["definition"]["state"]["robot"])
         if not ready or task["status"] not in ("paused", "interrupted", "stopped"):
             continue
-        directory = folder(project, task["id"]) / "checkpoints"
-        if task["progress"] and any(directory.glob("step_??????.json")):
+        if _resumable(project, task):
             resume.append(task["id"])
     return {
         "missing": list(missing.values()),
