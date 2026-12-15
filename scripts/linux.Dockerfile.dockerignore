@@ -1,0 +1,14 @@
+**
+!pyproject.toml
+!uv.lock
+!native/
+!scripts/
+!virtlab/
+!tests/
+!docs/原型图/GUI/
+**/__pycache__
+**/*.pyc
+**/*.so
+**/*.dll
+**/*.dylib
+**/.DS_Store
