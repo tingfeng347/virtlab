@@ -15,13 +15,12 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QPushButton,
-    QScrollArea,
 )
 
 from ..access import Access
 from ..runs import nearest
 from ..storage import atomic
-from .charts import Item, PlaybackBar, Plot, Records, bottom, header, latest_event, search
+from .charts import Item, PlaybackBar, Plot, Records, bottom, header, latest_event, search, sidebar
 from .common import icon, line, panel, tool
 from .viewport import Viewport
 
@@ -129,9 +128,11 @@ class _Replay(Viewport):
         self.setMinimumSize(80, 75)
         self._trim()
 
-    def _trim(self):
+    def _labels(self):
         for menu in self.menus:
             menu.hide()
+
+    def _trim(self):
         self.strip.setVisible(self.first and self.height() > 220 and bool(self.record))
 
     def resizeEvent(self, event):
@@ -142,11 +143,6 @@ class _Replay(Viewport):
         super()._change(**params)
         if self.peer and self.peer.view is self.view:
             self.peer._request_draw()
-
-    def mousePressEvent(self, event):
-        super().mousePressEvent(event)
-        if self.active == "move" and self.drag and not self.editable:
-            self.drag["kind"] = "pan"
 
     def mouseReleaseEvent(self, event):
         if self.drag and not self.drag.get("moved") and self.drag.get("key"):
@@ -275,7 +271,7 @@ class Experiments:
                 "target": [0.32, -0.07, 0.21],
                 "distance": 1.78,
                 "azimuth": 103.0,
-                "elevation": -33.0,
+                "elevation": -48.0,
                 "ortho": False,
                 "style": "solid",
             },
@@ -457,8 +453,6 @@ class Experiments:
         host, t, c = self.host, self.t, self.host.colors
         right, column = panel(name="dock")
         column.addWidget(header(host, t("分支对比", "Comparison")))
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
         body, layout = panel(margins=(13, 17, 13, 14))
         grid = QGridLayout()
         grid.setSpacing(0)
@@ -529,8 +523,7 @@ class Experiments:
         self.export_button.clicked.connect(self.export)
         layout.addWidget(self.export_button, 0, Qt.AlignHCenter)
         layout.addStretch()
-        scroll.setWidget(body)
-        column.addWidget(scroll, 1)
+        column.addWidget(sidebar(host, body), 1)
         return right
 
     def _toggle_changes(self):

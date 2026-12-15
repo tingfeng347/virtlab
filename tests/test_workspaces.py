@@ -255,3 +255,31 @@ def test_training_worker_controls_checkpoints_and_skill(host, qtbot, monkeypatch
     assert len(records) == 2, host.notices
     assert [r["definition"]["source"]["iteration"] for r in records] == [1, 4]
     assert len({r["definition"]["scene_sha256"] for r in records}) == 1
+
+
+def test_compact_docks_keep_form_fields_reachable(host, qtbot):
+    host.resize(820, 570)
+    host.prefs.update(scale=125, lang="en")
+    for mode in ("training", "datasets"):
+        host.switch(mode)
+        if not host.page.right.isVisible():
+            host.toggle_dock("right")
+        qtbot.wait(40)
+        page = host.page
+        sidebar = page.right
+        assert sidebar.isVisible()
+        assert all(
+            a.geometry().bottom() < b.geometry().top() for a, b in zip(page.fields, page.fields[1:])
+        )
+        scrollbar = sidebar.verticalScrollBar()
+        assert scrollbar.maximum() > 0
+        scrollbar.setValue(scrollbar.maximum())
+        if mode == "training":
+            assert page.primary.isVisible() and page.primary.accessibleName() == "New"
+            assert page.preview.visibleRegion().boundingRect().height() >= 140
+        else:
+            assert not page.export_button.visibleRegion().isEmpty()
+        host.toggle_agent()
+        assert not sidebar.isVisible()
+        host.toggle_agent()
+        assert sidebar.isVisible() and scrollbar.value() == scrollbar.maximum()
