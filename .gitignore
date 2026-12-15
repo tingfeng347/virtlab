@@ -22,3 +22,43 @@ __pycache__/
 .DS_Store
 MUJOCO_LOG.TXT
 /.core/
+
+# Local settings and Python tooling
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+*.log
+# Curated validation records referenced from the documentation
+!docs/验收/archive-replay.log
+!docs/验收/cuda-linux-packages.log
+!docs/验收/pytorch-example-reload.log
+!docs/验收/release-clean-tests.log
+!docs/验收/release-tests.log
+!docs/验收/torch-linux-resolution.log
+!docs/验收/torch-windows-resolution.log
+!docs/验收/trials.log
+
+# Local packages and binaries
+*.dll
+*.exe
+*.dmg
+*.whl
+*.zip
+*.tar.gz
+*.AppImage
+
+# Training checkpoints and user projects
+*.pt
+*.pth
+*.ckpt
+*.vlab
+*.virtlab
+*.virtlab-wal
+*.virtlab-shm
+*.virtlab-journal
