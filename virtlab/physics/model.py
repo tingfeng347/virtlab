@@ -1,7 +1,6 @@
 """Compose a Panda MJCF and the editable, metric task scene."""
 from __future__ import annotations
 
-import hashlib
 import io
 import math
 from pathlib import Path
@@ -164,26 +163,15 @@ def _objects(root, scene):
 
 
 def compile_model(scene, model_path=PANDA):
-    path = Path(model_path).resolve()
-    xml = path.read_bytes()
-    root = et.fromstring(xml)
-    if root.find("include") is not None or root.find("extension") is not None:
-        raise ValueError("Use the standalone Panda MJCF with local assets")
+    # Resolve local includes once, through the same closed VFS as the importer.
+    # Delay this import: robot sessions also make use of physics.native.Runtime.
+    from ..robots._assets import Source
+
+    source = Source.read(model_path)
+    root = source.root
     compiler = root.find("compiler")
-    if compiler is None or compiler.get("angle") != "radian":
+    if source.format != "MJCF" or compiler is None or compiler.get("angle") != "radian":
         raise ValueError("Expected Panda MJCF in radians")
-    meshdir = (path.parent / compiler.get("meshdir", "")).resolve()
-    if not meshdir.is_relative_to(path.parent):
-        raise ValueError("Invalid mesh path")
-    compiler.set("meshdir", str(meshdir))
-    digest = hashlib.sha256(xml)
-    for geom in root.iter():
-        if "file" not in geom.attrib:
-            continue
-        resource = (meshdir / geom.get("file")).resolve()
-        if geom.tag != "mesh" or not resource.is_relative_to(meshdir):
-            raise ValueError("Expected local Panda mesh assets")
-        digest.update(resource.read_bytes())
     keyframe = root.find("keyframe")
     if keyframe is not None:
         root.remove(keyframe)
@@ -206,5 +194,5 @@ def compile_model(scene, model_path=PANDA):
     _studio(root, scene)
     _objects(root, scene)
     model = mj.MjModel.from_xml_string(et.tostring(root, encoding="unicode"),
-                                       assets={"vl_holes.png": _bench_tile()})
-    return model, digest.hexdigest()
+                                       assets={**source.vfs, "vl_holes.png": _bench_tile()})
+    return model, source.digest
