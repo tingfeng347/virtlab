@@ -81,7 +81,8 @@ class Viewport(QWidget):
             button = QToolButton(self)
             button.setObjectName(("projection", "displayStyle")[i])
             button.setStyleSheet(
-                f"QToolButton{{background:{backdrop};color:{c['text']};border-radius:4px;padding:0 10px}}"
+                f"QToolButton{{background:{backdrop};color:{c['text']};border-radius:4px;padding:0 4px}}"
+                "QToolButton[compact=true]{font-size:13px;padding:0 1px}"
                 f"QToolButton:hover{{background:{c['hover']}}}"
             )
             button.clicked.connect(show)
@@ -122,12 +123,27 @@ class Viewport(QWidget):
             "collision": t("碰撞", "Collisions"),
             "joint": t("关节", "Joints"),
         }[view.get("style", "solid")]
-        x = 12
+        compact = self.width() < max(850, self.height() * 1.35)
+        x = 8 if compact else 12
         for button, text in zip(self.menus, [label, style], strict=True):
-            button.setText(text + "   ▾")
-            width = max(79, button.fontMetrics().horizontalAdvance(button.text()) + 22)
+            if button.property("compact") != compact:
+                button.setProperty("compact", compact)
+                button.style().unpolish(button)
+                button.style().polish(button)
+            button.setToolTip(text)
+            button.setAccessibleName(text)
+            if compact:
+                short = {"Perspective": "Persp", "Wireframe": "Wire", "Collisions": "Coll."}
+                button.setText(short.get(text, text) + " ▾")
+            else:
+                button.setText(text + "   ▾")
+            width = max(
+                54 if compact else 79,
+                button.fontMetrics().horizontalAdvance(button.text()) + (8 if compact else 22),
+            )
             button.setGeometry(x, 14, width, 27)
-            x += width + 11
+            x += width + (5 if compact else 11)
+        self.menus[1].setVisible(self.width() > self.menus[1].geometry().right() + 4)
 
     def _button(self, name, _checked=False):
         if name == "camera":
@@ -214,7 +230,13 @@ class Viewport(QWidget):
         self._menu(self.buttons["camera"], entries)
 
     def _prefs(self):
-        return {**self.host.prefs, **(self.view or {}).get("overrides", {})}
+        # Local display toggles persist through a language/theme rebuild. A
+        # global setting taking the same value releases the local override.
+        overrides = (self.view or {}).get("overrides", {})
+        for key in tuple(overrides):
+            if overrides[key] == self.host.prefs.get(key, key != "ao"):
+                del overrides[key]
+        return {**self.host.prefs, **overrides}
 
     def _toggle(self, key, value):
         self.view.setdefault("overrides", {})[key] = value
@@ -302,18 +324,22 @@ class Viewport(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.strip.setVisible(self.height() > 260)
-        self.menus[1].setVisible(self.width() > self.menus[1].geometry().right() + 12)
+        self._labels()
         self._request_draw()
 
     def _pivot(self, key):
         if self.preview and key == self.preview[0] and "position" in self.preview[2]:
             return np.asarray(self.preview[2]["position"])
         r = self.renderer
-        if key == "panda" or key == "project" or key == "robot":
+        if key in ("project", "robot"):
             return r.model.stat.center.copy()
         if key == "camera" and r.panda:
             return r.data.camera("camera").xpos.copy()
-        name = {"base": "link0", "arm": "link4", "gripper": "hand"}.get(key, key)
+        name = (
+            {"panda": "link0", "base": "link0", "arm": "link4", "gripper": "hand"}.get(key, key)
+            if r.panda
+            else key
+        )
         if not name:
             return None
         body = mj.mj_name2id(r.model, mj.mjtObj.mjOBJ_BODY, name)
@@ -326,6 +352,8 @@ class Viewport(QWidget):
         if name == "focus":
             if self.renderer:
                 pivot = self._pivot(self.selected)
+                if self.selected == "panda" and self.renderer.panda:
+                    pivot += [0, 0, 0.34]
                 if pivot is not None:
                     dims = self.host.scene.get(self.selected, {}).get("size", [0.4])
                     self._change(target=pivot.tolist(), distance=max(0.22, 2.5 * max(dims)))
@@ -390,8 +418,9 @@ class Viewport(QWidget):
         q.setFont(font)
         q.setPen(QColor("#E1E5EB"))
         for x, y in ((-0.35, 0), (-0.35, 0.5), (1.1, 0.5), (1.1, 1.0)):
-            point = self.renderer.projection.point([x, y, 0])
-            if point is None:
+            world = np.array([x, y, 0.0])
+            point = self.renderer.projection.point(world)
+            if point is None or self.renderer.occluded(point, world):
                 continue
             box = QRectF(point.x() - 21, point.y() - 9, 42, 18)
             if self.rect().contains(box.toRect()):
@@ -429,7 +458,7 @@ class Viewport(QWidget):
         if "cube" in hidden or "bin" in hidden:
             return
         frame = self.frame
-        if not frame.get("cube") or not frame.get("ee"):
+        if frame.get("cube") is None or frame.get("ee") is None:
             return
         cube = np.asarray(frame["cube"])
         if cube[2] < 0.058 or np.linalg.norm(np.subtract(frame["ee"], cube)) > 0.046:
@@ -494,18 +523,27 @@ class Viewport(QWidget):
             self.drag["kind"] = "pan"
         elif event.button() == Qt.RightButton or mods & Qt.AltModifier:
             self.drag["kind"] = "orbit"
-        elif self.mode == "debug" and self.host.recording and self.renderer.panda:
+        elif (
+            self.mode == "debug"
+            and self.host.recording
+            and self.renderer.panda
+            and self.active != "measure"
+            and "ee" in self.frame
+        ):
             self.drag.update(kind="teleop", z=self.frame["ee"][2])
             self._teleop(pos)
+        elif not self.editable and self.active in ("move", "rotate", "scale"):
+            self.drag["kind"] = {"move": "pan", "rotate": "orbit", "scale": "zoom"}[self.active]
         else:
             axis = self._handle(pos)
             key, hit = self.renderer.pick(pos)
-            if self.active == "measure" and hit is not None:
-                if len(self.measurements) >= 2:
-                    self.measurements.clear()
-                self.measurements.append(hit)
+            if self.active == "measure":
+                if hit is not None:
+                    if len(self.measurements) >= 2:
+                        self.measurements.clear()
+                    self.measurements.append(hit)
+                    self.update()
                 self.drag = None
-                self.update()
                 return
             if axis is not None:
                 key = self.selected
@@ -553,6 +591,9 @@ class Viewport(QWidget):
             shift = (delta.y() * p.up - delta.x() * p.right) / p.scale
             target = old["target"] + shift * (1 if p.ortho else old["distance"])
             self._change(target=target.tolist())
+        elif drag["kind"] == "zoom":
+            factor = math.exp(float(np.clip(delta.y() * 0.007, -5, 5)))
+            self._change(distance=max(0.05, min(20.0, old["distance"] * factor)))
         elif drag["kind"] == "teleop":
             self._teleop(pos)
         elif drag["kind"] == "transform":
