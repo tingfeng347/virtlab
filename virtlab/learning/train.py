@@ -75,20 +75,25 @@ def _batch_ppo(episodes, policy, rng, options, optimizer):
     # across restarts and taper only by completed updates, not by planned length.
     std = max(0.42, 0.96**policy.iteration)
     samples = explore(policy.weights, std, options["batch_size"], rng)
-    scores, steps = [], 0
+    rollouts = []
     trial_seeds = rng.integers(0, 2**31, size=(len(samples) + 1) // 2)
     for i, latent in enumerate(samples):
         # Pair antithetic samples on the same geometry and detector seed.
         trial = episodes.run(
             Policy("ppo", latent), int(trial_seeds[i % len(trial_seeds)]), split="train"
         )
-        scores.append(trial["score"])
-        steps += trial["steps"]
-    returns = np.array([training_reward(score, options["reward"]) for score in scores])
+        rollouts.append(
+            {
+                "steps": trial["steps"],
+                "reward": training_reward(trial["score"], options["reward"]),
+                "success": trial["success"],
+            }
+        )
+    returns = np.array([row["reward"] for row in rollouts])
     weights, loss = ppo_update(
         policy.weights, std, samples, returns, optimizer, options["learning_rate"]
     )
-    return weights, loss, steps, scores
+    return weights, loss, rollouts
 
 
 def train(
@@ -156,12 +161,17 @@ def train(
             )
             steps += size * KNOTS
         else:
-            weights, loss, rollout_steps, scores = _batch_ppo(episodes, policy, rng, options, optimizer)
-            steps += rollout_steps
+            weights, loss, rollouts = _batch_ppo(episodes, policy, rng, options, optimizer)
+            steps += sum(row["steps"] for row in rollouts)
         policy = Policy(algorithm, weights, duration, iteration, training_id)
         if algorithm == "bc":
             trial = episodes.run(policy, int(rng.integers(2**31)), split="train")
-            scores = [trial["score"]]
+            rollouts = [
+                {
+                    "reward": training_reward(trial["score"], reward_weights()),
+                    "success": trial["success"],
+                }
+            ]
 
         relative = f"checkpoints/step_{iteration:06d}.json"
         metrics = {
@@ -170,15 +180,15 @@ def train(
             "iterations": iterations,
             "steps": steps,
             "step_unit": "samples" if algorithm == "bc" else "controls",
-            "reward": float(
-                np.mean([training_reward(s, options.get("reward") or reward_weights()) for s in scores])
-            ),
-            "success_rate": float(np.mean([s["success"] for s in scores])),
-            "episodes": len(scores),
+            "reward": float(np.mean([row["reward"] for row in rollouts])),
+            "success_rate": float(np.mean([row["success"] for row in rollouts])),
+            "episodes": len(rollouts),
             "loss": loss,
             "checkpoint": relative,
             "policy_sha256": policy.sha256,
         }
+        if algorithm == "ppo":
+            metrics["rollouts"] = rollouts
         state = {
             "format": CHECKPOINT,
             "policy": policy.as_dict(),
