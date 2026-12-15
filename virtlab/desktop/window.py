@@ -265,6 +265,11 @@ class Workbench(QMainWindow, Actions, Transport):
                     x.addWidget(b)
                 self.project_label = line(self.project.name, size=17)
                 self.project_label.setMaximumWidth(300)
+                self.project_label.setToolTip(self.project.name)
+                self.project_label.setAccessibleName(self.project.name)
+                self.project_label.setText(
+                    self.project_label.fontMetrics().elidedText(self.project.name, Qt.ElideMiddle, 298)
+                )
                 z.addWidget(self.project_label)
                 y.addWidget(
                     tool(
