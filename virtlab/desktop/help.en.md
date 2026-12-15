@@ -34,7 +34,9 @@ External MJCF and URDF models must use metres and Z-up, with referenced assets i
 
 In Settings → Rendering, hover over the automatic device to inspect the OpenGL driver. For smoother playback on integrated graphics or a software renderer, try 75% resolution and reduce shadows or anti-aliasing. These settings only affect the observer viewport.
 
-New training jobs default to CPU. After detection, you can choose a verified accelerator or Auto. Auto uses the CPU if no accelerator passes the checks. Only the optimizer runs on the accelerator. Simulation and evaluation stay on CPU. Small training batches may take longer with acceleration. Resuming requires the original backend, device index and runtime versions. Saved policies remain usable for CPU evaluation.
+CPU is available immediately. If you have not already made a choice, verified NVIDIA CUDA devices take priority in new jobs. PyTorch builds also offer PyTorch CPU. Auto checks CUDA, ROCm, XPU, MPS and Ascend NPU in that order, then falls back to CPU. Only the optimizer runs on the accelerator. Simulation and evaluation stay on CPU. Small training batches may take longer with acceleration. Resuming requires the original backend, device index and runtime versions. Saved policies remain usable for CPU evaluation.
+
+In PyTorch builds, right-click a training checkpoint, choose Export PyTorch weights and save to a new .pt file. Use Sim → Load Policy to debug it. Only load trusted VirtLab weights. Resuming training requires the original checkpoints or a complete experiment bundle.
 
 ## Evaluation and comparison
 

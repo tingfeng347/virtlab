@@ -13,7 +13,7 @@ python -m virtlab.learning.verify artifacts/acceptance --replay
 
 ## 训练设备
 
-默认训练和上述整套复现使用 NumPy 与 CPU。显式选择加速设备时，只有 BC 和 PPO 更新在该设备上用 PyTorch float32 计算。抽样、物理、策略重放与正式评分保持在 CPU。用 `python -m virtlab hardware` 检查本机，按[设备适配说明](../../docs/硬件适配.md)运行可选的独立续训实验。
+命令行未指定设备时和上述整套复现使用 NumPy 与 CPU。桌面新建任务优先选择经过计算验证的 NVIDIA CUDA。使用 PyTorch 设备时，只有 BC 和 PPO 更新在该设备上用 PyTorch float32 计算。抽样、物理、策略重放与正式评分保持在 CPU。用 `python -m virtlab hardware` 检查本机，按[设备适配说明](../../docs/硬件适配.md)运行可选的独立续训实验。
 
 ## 算法和边界
 
