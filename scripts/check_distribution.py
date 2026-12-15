@@ -90,12 +90,15 @@ class Check:
         require(len(results) == 11, "Unexpected number of sample runs")
         require(scores["RUN_002"]["reason"] == "rim_collision", "Missing original failure")
         require(scores["BR_001"]["success"], "Bundled branch did not succeed")
+        state = self.database("select state from revisions order by id desc limit 1", self.example)
+        protocol = json.loads(state[0][0])["protocol"]
+        require(protocol.get("release_in_bin") is True, "Obsolete tutorial scoring rule")
         jobs = self.database("select id,status from jobs order by rowid", self.example)
         require([key for key, _ in jobs] == ["BC_001", "PPO_002", "PPO_003"], "Missing sample jobs")
         require(all(s == "completed" for _, s in jobs), "Bundled jobs unfinished")
         for job, _ in jobs:
             require((self.example / "jobs" / job / "policy.json").is_file(), "Sample policy missing")
-        self.report["tutorial"] = {"runs": len(results), "jobs": dict(jobs)}
+        self.report["tutorial"] = {"runs": len(results), "jobs": dict(jobs), "protocol": protocol}
         print("Tutorial, results and weights verified", flush=True)
 
     def check_robots(self):
@@ -166,17 +169,27 @@ class Check:
         self.cli("pack", pack, "--run", runs[0]["id"])
         cap = self.cli("unpack", pack, project=clone)
         require(cap["playback"] and not cap["missing"], "Experiment import failed")
+        linked = [r["id"] for r in cap["runs"] if r.get("training_job") == job]
+        require(linked == [runs[0]["id"]], "Run export scope or provenance mismatch")
         replay = self.cli("evaluate", job, "--seeds", "20001", project=clone)
         require({**replay[0], "id": runs[0]["id"]} == runs[0], "Scores changed after transfer")
         self.report["migration"] = "matching evaluation"
+        entire = self.tmp / "训练任务.vlab"
+        self.cli("pack", entire, "--job", job)
+        bundle = self.cli("unpack", entire, project=self.tmp / "训练迁移")
+        linked = [r["id"] for r in bundle["runs"] if r.get("training_job") == job]
+        require(linked == [r["id"] for r in runs], "Job export omitted an evaluation")
+        self.report["migrated_job_evaluations"] = linked
         dataset = self.tmp / "示范.zip"
-        self.cli("dataset", dataset, "EP_006", "--stride", "250")
+        self.cli("dataset", dataset, "EP_006", "--stride", "213")
         with ZipFile(dataset) as z:
             samples = json.loads(z.read("manifest.json"))["episodes"][0]["samples"]
-            require(len(samples) == 3 and z.testzip() is None, "Incomplete dataset")
+            indices = [s["index"] for s in samples]
+            require(indices == [0, 213, 426, 500] and z.testzip() is None, "Incomplete dataset")
             for k in ("rgb", "depth", "segmentation"):
                 require(all(sample[k] in z.namelist() for sample in samples), k)
         self.report["dataset_samples"] = len(samples)
+        self.report["sample_indices"] = indices
         print(
             "Agent preview, branch, background worker, evaluation, migration and sensors verified",
             flush=True,
@@ -243,6 +256,9 @@ def main():
         check.check_experiment()
         check.check_robots()
         check.check_views(args.compact)
+        output = (out / "commands.log").read_text()
+        check.report["depth_warnings"] = output.count("ARB_clip_control unavailable")
+        require(not check.report["depth_warnings"], "Unexpected GL depth mapping")
         verify_signatures(restored)
         check.report["codesign"] = "ad hoc, verified before and after extraction and tests"
         # Publish only a successfully checked ZIP. A failed run leaves previous releases alone.
