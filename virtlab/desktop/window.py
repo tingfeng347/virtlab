@@ -132,6 +132,7 @@ class Workbench(QMainWindow, Actions, Transport):
             return
         self.ui[self.mode + "_selection"] = key
         self.page.selected()
+        self.layout_docks()
         if self.chat:
             self.chat.refresh()
 
@@ -366,8 +367,14 @@ class Workbench(QMainWindow, Actions, Transport):
             return
         w, h = self.width(), self.height()
         scale = self.prefs.get("scale", 100) / 100
-        left_visible = not self.ui.get("left_hidden") and w >= 1120
-        right_visible = not self.ui.get("right_hidden") and w >= 940
+        left_visible = not self.ui.get("left_hidden", w < 1120)
+        right_visible = not self.ui.get("right_hidden", w < 940)
+        # At compact widths the most recently requested dock takes priority.
+        if w < 1020 and left_visible and (right_visible or self.ui["agent"]):
+            if self.ui["agent"] or self.ui.get("active_dock") != "left":
+                left_visible = False
+            else:
+                right_visible = False
         self.page.left.setFixedWidth(round((260 if w >= 1400 else 228) * min(1.1, scale)))
         self.page.left.setVisible(left_visible)
         rw = round((340 if w >= 1420 else 318) * min(1.12, max(0.96, scale)))
@@ -376,15 +383,21 @@ class Workbench(QMainWindow, Actions, Transport):
         if self.chat:
             self.chat.widget.setFixedWidth(rw)
             self.chat.widget.setVisible(self.ui["agent"])
-        height = 211 if self.mode == "scene" else 181
-        self.page.bottom.setFixedHeight(min(height, max(120, round(h * height / 992))))
+        height = {"scene": 211, "datasets": 224}.get(self.mode, 181)
+        bottom = min(height, max(120, round(h * height / 992)))
+        self.page.bottom.setFixedHeight(bottom)
+        if self.mode in ("scene", "debug"):
+            available = h - bottom - 128
+            if self.page.inspector.camera is not None:
+                self.page.inspector.camera.setMaximumHeight(min(252, max(85, round(available * 0.37))))
+            self.page.tree.size_resources(available)
         self.project_label.setVisible(w >= 1120)
         for i, b in enumerate(self.tabs):
             en = self.prefs["lang"] == "en"
             b.setFixedWidth(
                 ([77, 80, 86, 89, 118] if en else [72, 72, 72, 87, 72])[i]
                 if w >= 1120
-                else ([58, 61, 70, 75, 97] if en else [50, 50, 50, 66, 50])[i]
+                else ([63, 65, 77, 81, 114] if en else [50, 50, 50, 66, 50])[i]
             )
         for b in self.menus_ui:
             b.setFixedWidth(70 if w >= 1200 else 51)
@@ -463,10 +476,14 @@ class Workbench(QMainWindow, Actions, Transport):
             self.preferences.save(self.prefs)
         if backup and self.prefs["backups"] > 0:
             root = self.project.root / "backups"
-            self.project.backup(root / f"{time.time_ns()}.virtlab")
-            for p in sorted(root.glob("[0-9]*.virtlab"))[: -self.prefs["backups"]]:
-                if p.stem.isdigit():
-                    p.unlink()
+            self.project.backup(root / f"auto-{time.time_ns()}.virtlab")
+            backups = sorted(
+                p
+                for p in root.glob("auto-*.virtlab")
+                if p.stem[5:].isdigit() and len(p.stem[5:]) == 19 and not p.is_symlink()
+            )
+            for p in backups[: -self.prefs["backups"]]:
+                p.unlink()
             self.last_backup = time.monotonic()
         if notify:
             self.notice(self.t("已保存", "Saved"))

@@ -139,6 +139,15 @@ def test_learning_on_separate_test_tabletops(tmp_path, algorithm):
     train(algorithm, tmp_path, seed=42, demos=demos, callback=metrics.append)
     assert len(metrics) == (6 if algorithm == "bc" else 8)
     assert all(m["step_unit"] == ("samples" if algorithm == "bc" else "controls") for m in metrics)
+    if algorithm == "ppo":
+        steps = 0
+        for m in metrics:
+            rollouts = m["rollouts"]
+            steps += sum(row["steps"] for row in rollouts)
+            assert m["steps"] == steps
+            assert len(rollouts) == m["episodes"]
+            assert np.mean([row["reward"] for row in rollouts]) == m["reward"]
+            assert np.mean([row["success"] for row in rollouts]) == m["success_rate"]
     summary = benchmark(tmp_path, seeds=[23, 29], record=True)
     before, after = summary["before"], summary["after"]
     assert before["successes"] == 0
