@@ -152,6 +152,8 @@ def test_external_import_and_revoke_on_fresh_project(
     assert not w.project.state()["robot"]
     grant(w, kind, "selected", qtbot)
 
+    qtbot.mouseClick(w.page.tree.rows["cube"][2], Qt.LeftButton)
+
     def approve(dialog):
         browse(dialog)
         report = dialog.report
@@ -168,13 +170,23 @@ def test_external_import_and_revoke_on_fresh_project(
         assert box.isVisible() and box.visibleRegion().boundingRect() == box.rect()
         assert JOINT in box.toolTip()
         assert box.currentData() == (MOTOR if kind == "mjcf" else "—")
-        w.ui["hidden"] = ["robot", "cube"]
         qtbot.mouseClick(dialog.apply_btn, Qt.LeftButton)
 
     invoke(w, w.import_dialog, approve)
     qtbot.wait(70)
     assert w.mode == "scene" and w.other_robot and not w.page.center.error
     assert w.ui["hidden"] == ["cube"]
+    original_digest = w.robot["digest"]
+
+    def toggle_parts(window):
+        for key in ("robot", JOINT):
+            qtbot.mouseClick(window.page.tree.rows[key][2], Qt.LeftButton)
+
+    toggle_parts(w)
+    invoke(w, w.import_dialog, approve)
+    assert w.robot["digest"] == original_digest
+    assert w.ui["hidden"] == ["cube", "robot", JOINT]
+    toggle_parts(w)
     state = w.project.state()
     ref = state["robot"]
     assert Path(ref["path"]).parts[:2] == ("assets", ref["digest"])
@@ -200,6 +212,10 @@ def test_external_import_and_revoke_on_fresh_project(
     assert reopened.prefs["plugins"][kind]["files"] == "project"
     assert reopened.world.model.joint(JOINT).name == JOINT
     assert not reopened.page.center.error and not reopened.page.center.image.isNull()
+    toggle_parts(reopened)
+    invoke(reopened, reopened.import_dialog, lambda d: qtbot.mouseClick(d.apply_btn, Qt.LeftButton))
+    assert reopened.robot["digest"] != ref["digest"]
+    assert reopened.ui["hidden"] == ["cube"]
     reopened.asset("panda")
     assert not reopened.other_robot and reopened.project.state()["robot"] is None
     reopened.close()
