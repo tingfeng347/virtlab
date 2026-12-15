@@ -1,0 +1,315 @@
+"""Connect the master transport to replay and to the headless control clock."""
+
+from __future__ import annotations
+
+import time
+
+import mujoco as mj
+import numpy as np
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel
+
+from .. import jobs
+from ..runs import Episode, nearest, record_robot
+from ..sensors import replay
+
+
+def stick(value):
+    return np.sign(value) * max(0.0, abs(value) - 0.13) / 0.87
+
+
+class Teleop:
+    def __init__(self, project, interval, gamepad=False):
+        self.episode = Episode(project, kind="demo", action_source="manual", interval=interval)
+        self.command = np.array(self.episode.world.action)
+        self.held = set()
+        self.pad = None
+        if gamepad:
+            import glfw
+
+            if glfw.init():
+                self.pad = next(
+                    (
+                        j
+                        for j in range(glfw.JOYSTICK_1, glfw.JOYSTICK_LAST + 1)
+                        if glfw.joystick_is_gamepad(j)
+                    ),
+                    None,
+                )
+
+    def step(self):
+        e = self.episode
+        keys = self.held
+        delta = np.array([int(a in keys) - int(b in keys) for a, b in ("DA", "WS", "EQ")], float)
+        if self.pad is not None:
+            import glfw
+
+            value = glfw.get_gamepad_state(self.pad)
+            if value:
+                delta += [stick(value.axes[0]), -stick(value.axes[1]), -stick(value.axes[3])]
+                if value.buttons[0]:
+                    self.command[3] = 0.0
+                if value.buttons[1]:
+                    self.command[3] = 0.075
+        dt = 1.0 / e.world.frequency
+        self.command[:3] = np.clip(
+            self.command[:3] + delta * dt * 0.18, [-0.4, -0.7, 0.008], [0.8, 0.7, 0.9]
+        )
+        e.step(self.command)
+
+
+class Transport:
+    def prepare(self):
+        if self.mode not in ("scene", "debug"):
+            return
+        rid = self.ui.get("debug") if self.mode == "debug" else None
+        if self.recording:
+            e = self.teleop.episode
+            self.world = e.world
+            self.frames = e.frames
+            self.frame = self.frames[-1]
+            self.state = e.definition["state"]
+        elif rid:
+            r = self.media.run(rid)
+            d = r["definition"]
+            self.state = d["state"]
+            self.world = self.media.world(self.state, d.get("seed", 0))
+            self.frames = r["frames"]
+            self.frame = self.frames[nearest(self.frames, self.current_time())]
+        else:
+            self.state = self.project.state()
+            self.world = self.media.world(self.state)
+            self.frames = [self.world.frame()]
+            self.frame = self.frames[0]
+        self.scene = self.state["scene"]
+        self.robot = self.state["robot"]
+        self.other_robot = self.robot and (self.robot["kind"] != "panda" or not self.robot["verified"])
+        k = self.mode + "_selection"
+        if self.other_robot:
+            if self.ui.get(k) not in ["robot", *[j["name"] for j in self.robot["joints"]]]:
+                self.ui[k] = "robot"
+        elif self.ui.get(k) not in [*self.scene, "arm", "base", "gripper", "project"]:
+            self.ui[k] = "bin" if self.mode == "scene" else "cube"
+
+    def current_time(self):
+        return float(self.ui.get(self.mode + "_time", 0.0))
+
+    def duration(self):
+        if self.mode == "debug":
+            return self.teleop.episode.duration if self.recording else self.frames[-1]["time"]
+        if self.mode in ("datasets", "experiments"):
+            ids = (
+                [self.ui.get("demo")]
+                if self.mode == "datasets"
+                else [self.ui.get(k) for k in ("original", "branch")]
+            )
+            return max([self.media.run(rid)["frames"][-1]["time"] for rid in ids if rid] or [10.0])
+        return 10.0
+
+    def seek(self, t):
+        if self.mode in ("training", "scene") or self.recording:
+            return
+        t = float(np.clip(t, 0, self.duration()))
+        if self.mode == "debug":
+            self.frame = self.frames[nearest(self.frames, t)]
+            self.ui["debug_time"] = self.frame["time"]
+            self.page.draw()
+        else:
+            self.ui[self.mode + "_time"] = t
+            self.page.seek(t)
+        if self.chat:
+            self.chat.refresh()
+
+    def play(self):
+        if self.mode == "scene" or (
+            self.mode == "debug" and not self.ui.get("debug") and not self.recording
+        ):
+            return self.run_debug(play=True)
+        if self.mode == "training":
+            j = self.ui.get("job")
+            if not j:
+                return self.page.new_job()
+            status = jobs.get_job(self.project, j)["status"]
+            if status == "completed":
+                return self.page.evaluate()
+            jobs.request(self.project, j, "pause" if status in jobs.ACTIVE else "resume")
+            self.page.refresh()
+            return
+        if not self.playing and self.current_time() >= self.duration() - 0.0001:
+            self.seek(0)
+        self.set_playing(not self.playing)
+
+    def set_playing(self, value):
+        self.playing = value
+        if value:
+            self.started = time.perf_counter()
+            self.started_at = self.current_time()
+        self.status()
+
+    def step(self, direction=1):
+        if self.mode == "training":
+            return
+        if self.mode == "scene":
+            self.run_debug()
+        self.set_playing(False)
+        if self.recording:
+            if direction > 0:
+                self.advance()
+        else:
+            self.seek(self.current_time() + direction / self.project.state()["simulation"]["frequency"])
+
+    def reset(self):
+        if self.recording:
+            self.stop_record()
+        elif self.mode == "training":
+            self.page.refresh()
+        else:
+            self.set_playing(False)
+            self.seek(0.0)
+
+    def animate(self):
+        if not self.playing or not self.isVisible():
+            return
+        t = (time.perf_counter() - self.started) * self.prefs["speed"] + self.started_at
+        if self.recording:
+            while self.teleop.episode.world.time < t and not self.teleop.episode.done:
+                self.teleop.step()
+            self.advance(redraw_only=True)
+            if self.teleop.episode.done:
+                self.stop_record()
+        else:
+            self.seek(t)
+            if t >= self.duration():
+                self.set_playing(False)
+
+    def interval(self):
+        return self.prefs["interval"] if self.prefs["checkpoints"] else 0.0
+
+    def run_debug(self, *, play=False, policy=None, kind="debug"):
+        if self.recording:
+            return
+        self.set_playing(False)
+        state = self.project.state()
+        robot = state["robot"]
+        if robot and (robot["kind"] != "panda" or not robot["verified"]):
+            if not robot["verified"]:
+                self.message(
+                    self.t(
+                        "尚未匹配控制器。可在属性中逐关节检查。",
+                        "No matching controller. Inspect individual joints in Properties.",
+                    )
+                )
+                return
+            rid = record_robot(self.project)
+        else:
+            e = Episode(self.project, kind=kind, interval=self.interval(), policy=policy)
+            rid = e.finish()
+        self.ui.update(debug=rid, debug_time=0.0)
+        if kind == "demo":
+            self.ui.update(demo=rid, datasets_time=0.0)
+            self.switch("datasets")
+        else:
+            self.switch("debug")
+        if play:
+            self.set_playing(True)
+
+    def start_record(self):
+        if self.recording:
+            return self.stop_record()
+        self.teleop = Teleop(
+            self.project, self.interval(), bool(self.prefs["plugins"]["gamepad"]["enabled"])
+        )
+        self.recording = True
+        self.ui.update(debug_time=0.0)
+        self.switch("debug")
+        self.set_playing(False)
+        self.page.center.setFocus()
+        self.notice(
+            self.t(
+                "空格开始或暂停 · WASD 平移 · Q/E 升降 · C/V 夹紧或松开 · Enter 保存",
+                "Space to run/pause · WASD move · Q/E height · C/V grip/release · Enter saves",
+            ),
+            10000,
+        )
+
+    def advance(self, redraw_only=False):
+        if not redraw_only and not self.teleop.episode.done:
+            self.teleop.step()
+        self.frame = self.frames[-1]
+        self.ui["debug_time"] = self.frame["time"]
+        self.page.draw()
+
+    def stop_record(self):
+        if not self.recording:
+            return
+        self.playing = False
+        self.recording = False
+        e = self.teleop.episode
+        if len(e.frames) > 1:
+            rid = e.save()
+            self.ui.update(demo=rid, debug=rid, datasets_time=e.world.time, debug_time=e.world.time)
+            self.notice(self.t("已保存示范 ", "Recorded ") + rid)
+        self.teleop = None
+        self.switch("debug")
+
+    def teleop_target(self, x, y, z):
+        if self.recording:
+            self.teleop.command[:3] = [x, y, z]
+
+    def pose(self, name, value):
+        self.set_playing(False)
+        if self.recording:
+            return
+        world = self.world
+        if self.other_robot:
+            self.frame = world.pose({name: value})
+        else:
+            model = world.model
+            data = mj.MjData(model)
+            replay(model, data, self.frame)
+            data.joint(name).qpos[0] = value
+            if name.startswith("finger"):
+                for key in ("finger_joint1", "finger_joint2"):
+                    data.joint(key).qpos[0] = value
+            mj.mj_forward(model, data)
+            self.frame = {**self.frame, "qpos": data.qpos.tolist(), "ee": data.site("tcp").xpos.tolist()}
+        self.page.draw()
+        self.notice(self.t("关节预览 · 原记录未修改", "Joint preview · Original preserved"))
+
+    def branch(self, rid, at):
+        if not rid:
+            return
+        run = self.media.run(rid)
+        times = [v["time"] for v in run["checkpoints"].values() if v["time"] <= at + 1e-6]
+        if not times:
+            self.message(self.t("该时间之前没有保存点。", "No checkpoint before this time."))
+            return
+        self.set_playing(False)
+        t = self.t
+        dialog = QDialog(self)
+        dialog.setWindowTitle(t("新建调试分支", "New Debug Branch"))
+        form = QFormLayout(dialog)
+        form.addRow(QLabel(f"{rid}    ·    {max(times):.2f} s"))
+        fields = []
+        for axis in "XY":
+            field = QDoubleSpinBox()
+            field.setRange(-40, 40)
+            field.setDecimals(2)
+            field.setSuffix(" cm")
+            if axis == "Y" and run["result"].get("reason") == "rim_collision":
+                field.setValue(-4)
+            fields.append(field)
+            form.addRow(t("放置偏移 ", "Placement offset ") + axis, field)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self.create_branch(rid, at, [f.value() / 100 for f in fields])
+
+    def create_branch(self, rid, at, offset):
+        obj = Episode.branch(self.project, rid, at, offset=offset)
+        new = obj.finish()
+        self.ui.update(original=rid, branch=new, experiments_time=obj.definition["at"])
+        self.switch("experiments")
+        return new

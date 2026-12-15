@@ -1,0 +1,179 @@
+"""Interactive time ruler in simulation seconds, with true end-effector and jaw data."""
+
+from PySide6.QtCore import Qt, QPointF, QRectF
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtWidgets import QWidget, QPlainTextEdit
+from .common import icon, panel, tool
+
+
+class Timeline(QWidget):
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+        self.setMinimumHeight(76)
+        self.setMouseTracking(True)
+        self.setObjectName("timeline")
+
+    def bounds(self):
+        return min(210, int(self.width() * 0.23)), self.width() - 50
+
+    def mousePressEvent(self, event):
+        self.move_head(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.LeftButton:
+            self.move_head(event)
+        else:
+            x, end = self.bounds()
+            t = (event.position().x() - x) / (end - x) * self.host.duration()
+            self.setToolTip(f"{t:.2f} s" if t >= 0 else "")
+
+    def move_head(self, event):
+        x, end = self.bounds()
+        if event.position().x() >= x - 8 and not self.host.recording:
+            self.host.seek((event.position().x() - x) / (end - x) * self.host.duration())
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        host = self.host
+        c = host.colors
+        x, end = self.bounds()
+        length = end - x
+        duration = max(0.02, host.duration())
+        height = self.height()
+        tick = min(50, int(height * 0.37))
+        row = min(36, int((height - tick - 4) / 2))
+        data = host.frames
+        active = c["accent"]
+        p.setPen(QColor(c["line"]))
+        for y in (tick, tick + row, tick + row * 2):
+            p.drawLine(0, y, self.width(), y)
+        p.drawLine(x, tick - 18, x, tick + row * 2)
+        p.setPen(QColor(c["text"]))
+        font = p.font()
+        font.setPixelSize(14)
+        p.setFont(font)
+        major = 1 if length / duration > 62 else (2 if length / duration > 32 else 5)
+        for n in range(int(10 * duration / major) + 1):
+            xx = round(x + n * major * 0.1 / duration * length)
+            p.drawLine(xx, tick - 1, xx, tick - (13 if n % 10 == 0 else 7 if n % 5 == 0 else 5))
+            if n % 10 == 0:
+                p.drawText(
+                    QRectF(xx - 33, max(0, tick - 40), 66, 20), Qt.AlignCenter, f"{n // 10 * major} s"
+                )
+        robot = host.other_robot
+        tracks = [
+            ("trending-up", host.t("末端轨迹", "Tool height"), "ee", c["blue"]),
+            ("gripper", host.t("夹爪开合", "Grip width"), "grip", c["muted"]),
+        ]
+        if robot:
+            tracks = [
+                ("activity", host.t("机身高度", "Body height"), "height", c["blue"]),
+                ("waves", host.t("关节位置", "Joint angle"), "axis", c["muted"]),
+            ]
+        for i, (glyph, title, key, color) in enumerate(tracks):
+            y = tick + i * row
+            icon(glyph, c["text"], 18).paint(p, 30, round(y + row / 2 - 9), 18, 18)
+            p.setPen(QColor(c["text"]))
+            font.setPixelSize(15)
+            p.setFont(font)
+            p.drawText(QRectF(64, y, x - 70, row), Qt.AlignVCenter | Qt.AlignLeft, title)
+            if not data:
+                continue
+            if key == "ee":
+                values = [f.get("ee", [0, 0, 0])[2] for f in data]
+            elif key == "axis":
+                values = [f["qpos"][7 if len(f["qpos"]) > 7 else 0] if f["qpos"] else 0 for f in data]
+            else:
+                values = [f.get(key, 0) for f in data]
+            low, high = min(values), max(values)
+            curve = QPainterPath()
+            marks = []
+            for j, (v, f) in enumerate(zip(values, data)):
+                xx = x + length * f["time"] / duration
+                yy = y + row * 0.78 - (v - low) / max(1e-9, high - low) * row * 0.56
+                if not j:
+                    curve.moveTo(xx, yy)
+                else:
+                    curve.lineTo(xx, yy)
+                if (
+                    j > 0
+                    and int(f["time"] + 0.001) % 2 == 1
+                    and int(f["time"] + 0.001) != int(data[j - 1]["time"] + 0.001)
+                ):
+                    marks.append((xx, yy))
+            p.setPen(QPen(QColor(color), 1.55))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(curve)
+            p.setBrush(QColor(c["text"]))
+            for xx, yy in marks:
+                p.drawPolygon(
+                    QPolygonF(
+                        [
+                            QPointF(xx - 4, yy),
+                            QPointF(xx, yy - 4),
+                            QPointF(xx + 4, yy),
+                            QPointF(xx, yy + 4),
+                        ]
+                    )
+                )
+        t = host.current_time()
+        px = x + length * min(t / duration, 1)
+        p.setPen(QPen(QColor(active), 1.8))
+        p.drawLine(QPointF(px, 18), QPointF(px, tick + 2 * row))
+        p.setBrush(QColor(active))
+        p.drawEllipse(QPointF(px, tick - 6), 3.5, 3.5)
+        p.setPen(Qt.NoPen)
+        rect = QRectF(px - 27, 1, 54, 19)
+        p.drawRoundedRect(rect, 4, 4)
+        font.setPixelSize(13)
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor(c["onAccent"]))
+        p.drawText(rect, Qt.AlignCenter, f"{t:.2f} s")
+        p.end()
+
+
+def bottom(host):
+    widget, layout = panel(name="dock")
+    header, row = panel(horizontal=True, name="header", margins=(10, 0, 14, 0), gap=12)
+    header.setFixedHeight(36)
+    timeline = Timeline(host)
+    log = QPlainTextEdit()
+    log.setReadOnly(True)
+    log.setPlainText(
+        "\n".join(
+            f"{e['created'][:19]}    {e['actor']}    {e['action']}    {e['data'].get('id', '')}"
+            for e in host.project.events(100)
+        )
+    )
+
+    def switch(show):
+        timeline.setVisible(not show)
+        log.setVisible(show)
+        for b, selected in ((a, not show), (b_log, show)):
+            b.setStyleSheet(
+                "border-radius:0; border-bottom:3px solid "
+                + (host.colors["active"] if selected else "transparent")
+            )
+
+    a = tool(None, lambda: switch(False), text=host.t("时间轴", "Timeline"), w=82, h=36)
+    b_log = tool(None, lambda: switch(True), text=host.t("日志", "Logs"), w=65, h=36)
+    row.addWidget(a)
+    row.addWidget(b_log)
+    row.addStretch()
+    button = tool(
+        "git-branch",
+        lambda: host.branch(host.ui.get("debug"), host.current_time()),
+        text=host.t(" 新建分支", " Branch"),
+        w=116,
+        h=34,
+    )
+    button.setEnabled(not host.other_robot and bool(host.ui.get("debug")) and not host.recording)
+    row.addWidget(button)
+    layout.addWidget(header)
+    layout.addWidget(timeline, 1)
+    layout.addWidget(log, 1)
+    switch(False)
+    return widget, timeline
