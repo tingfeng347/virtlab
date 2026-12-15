@@ -31,6 +31,8 @@ def world_config(project, state):
     robot = state["robot"]
     config = dict(state["simulation"])
     config.update({k: state["protocol"][k] for k in ("timeout", "stable_time")})
+    # A project written before this criterion existed keeps its original scorer.
+    config["release_in_bin"] = state["protocol"].get("release_in_bin", False)
     if robot:
         if robot["kind"] != "panda" or not robot["verified"]:
             raise ValueError("请切换到已匹配的 Panda")

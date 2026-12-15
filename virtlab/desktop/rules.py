@@ -33,8 +33,13 @@ class Rules(QDialog):
         )
         summary = line(
             t(
-                "双指夹起至少 5 cm，松手后方块在盒底保持稳定，全程没有禁止的碰沿接触。",
-                "Lift at least 5 cm with both fingers, release and settle inside the bin. No rim contact.",
+                "双指夹起至少 5 cm，方块完全入盒后松夹，在盒底保持稳定，全程不碰盒沿。",
+                "Lift at least 5 cm with both fingers. Release only when fully inside the bin, then settle without rim contact.",
+            )
+            if protocol.get("release_in_bin")
+            else t(
+                "旧规则 · 双指夹起至少 5 cm，松手后在盒底保持稳定，全程不碰盒沿。",
+                "Legacy rule · Lift at least 5 cm with both fingers, release and settle in the bin without rim contact.",
             )
         )
         summary.setWordWrap(True)

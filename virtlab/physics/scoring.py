@@ -31,6 +31,7 @@ class Evaluation:
     peak_height: float = 0.0
     lifted: bool = False
     released: bool = False
+    release_valid: bool = False
     inside: bool = False
     stable: float = 0.0
     collision: bool = False
@@ -39,19 +40,39 @@ class Evaluation:
     energy: float = 0.0
     completion_time: float | None = None
 
-    def update(self, *, height, events, gap, inside, speed, error, work, dt, time, stable_time):
+    def update(
+        self,
+        *,
+        height,
+        events,
+        gap,
+        inside,
+        speed,
+        error,
+        work,
+        dt,
+        time,
+        stable_time,
+        release_in_bin=True,
+    ):
         self.energy += work
         self.collision |= bool(events & COLLISION)
         self.touch |= bool(events & BOTH)
         self.peak_height = max(self.peak_height, height - self.initial_z)
-        self.lifted |= bool((events & BOTH) and height - self.initial_z >= 0.05)
-        if self.lifted and gap > 0.047 and not events & (LEFT | RIGHT):
+        if events & BOTH and height - self.initial_z >= 0.05:
+            self.lifted = True
+            if release_in_bin:
+                self.released = self.release_valid = False
+        # Freeze the first release after a qualifying lift. An open gripper
+        # above a falling cube must not turn into a second release at landing.
+        if self.lifted and not self.released and gap > 0.047 and not events & (LEFT | RIGHT):
             self.released = True
+            self.release_valid = bool(inside or not release_in_bin)
         self.inside = bool(inside)
         self.position_error = float(error)
         if (
             self.lifted
-            and self.released
+            and self.release_valid
             and self.inside
             and events & FLOOR
             and not events & (LEFT | RIGHT)
@@ -76,13 +97,19 @@ class Evaluation:
             reason = "not_released"
         elif not self.inside:
             reason = "outside_bin"
+        elif not self.release_valid:
+            reason = "early_release"
         elif self.completion_time is None:
             reason = "unstable"
         elif self.completion_time > timeout + 1e-9:
             reason = "timeout"
         else:
             reason = "success"
-        return dict(**self.__dict__, success=reason == "success", reason=reason)
+        # release_valid is checkpoint memory. Keep the public score schema
+        # compatible with existing runs and report a distinct failure reason.
+        result = dict(vars(self), success=reason == "success", reason=reason)
+        del result["release_valid"]
+        return result
 
 
 def location(data, half_cube, half_bin):

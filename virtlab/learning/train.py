@@ -39,6 +39,10 @@ def _options(algorithm, options):
 
 def _training_id(algorithm, scene, config, options, seed, targets, duration):
     settings = dict(config)
+    # Preserve the trainer identity of legacy jobs, whose saved settings did
+    # not distinguish release above the bin from release inside the bin.
+    if settings.get("release_in_bin") is False:
+        del settings["release_in_bin"]
     path = settings.pop("model_path", None)
     path = Path(path) if path else Path(__file__).parents[1] / "models/panda/panda.xml"
     return digest(

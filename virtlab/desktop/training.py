@@ -128,8 +128,13 @@ def _preview_definition(host, form, state):
     form.addRow(t("评测规则", "Protocol"), rules)
     note = line(
         t(
-            "双指夹起至少 5 cm，入盒、松夹、保持稳定，全程不碰盒沿。",
-            "Lift at least 5 cm with both fingers, release in the bin and settle without any rim collision.",
+            "双指夹起至少 5 cm，方块完全入盒后松夹，保持稳定，全程不碰盒沿。",
+            "Lift at least 5 cm with both fingers, release fully inside the bin and settle without rim contact.",
+        )
+        if protocol.get("release_in_bin")
+        else t(
+            "旧规则 · 双指夹起至少 5 cm，松手后在盒底保持稳定，全程不碰盒沿。",
+            "Legacy rule · Lift at least 5 cm with both fingers, release and settle in the bin without rim contact.",
         )
     )
     note.setWordWrap(True)

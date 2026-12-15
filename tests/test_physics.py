@@ -220,3 +220,45 @@ def test_visual_details_leave_task_dynamics_and_calibration_unchanged(monkeypatc
             assert polished.frame() == plain.frame()
             assert polished.snapshot() == plain.snapshot()
     assert polished.score()["success"]
+
+
+def test_release_checkpoint_preserves_the_scoring_rule_and_attempt():
+    from copy import deepcopy
+
+    world = PandaWorld()
+
+    def toss():
+        action = world.expert()
+        if world.time >= 6:
+            action[2:] = [0.21, 0.08]
+        world.step(action)
+
+    for _ in range(304):
+        toss()
+    saved = world.snapshot()
+    assert saved["evaluation"]["released"] and not saved["evaluation"]["release_valid"]
+    for _ in range(196):
+        toss()
+    expected = world.score()
+    assert expected["inside"] and expected["reason"] == "early_release"
+    world.restore(saved)
+    for _ in range(196):
+        toss()
+    assert world.score() == expected
+    for section, key in (("config", "release_in_bin"), ("evaluation", "release_valid")):
+        broken = deepcopy(saved)
+        del broken[section][key]
+        with pytest.raises(ValueError, match="Incompatible"):
+            world.restore(broken)
+        assert world.score() == expected
+
+    # A branch from an older recorded run must retain its own rules.
+    legacy = deepcopy(saved)
+    legacy["version"] = 1
+    del legacy["config"]["release_in_bin"]
+    del legacy["evaluation"]["release_valid"]
+    world.restore(legacy)
+    for _ in range(196):
+        toss()
+    assert world.score()["success"] and world.config["release_in_bin"] is False
+    assert "release_valid" not in legacy["evaluation"]

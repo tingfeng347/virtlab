@@ -179,6 +179,10 @@ def propose(project, workspace, message, context=None):
                 "no_grasp": ("双指没有同时夹到方块", "the fingers did not grasp the block"),
                 "not_lifted": ("未夹起到要求的高度", "the lift was too low"),
                 "not_released": ("夹爪没有松开", "the gripper did not release"),
+                "early_release": (
+                    "方块尚未完全入盒就已松夹",
+                    "the gripper opened before the block was fully inside the bin",
+                ),
                 "outside_bin": ("方块未完全进入盒内", "the block was outside the bin"),
                 "unstable": ("方块没有稳定落下", "the block did not settle"),
                 "timeout": ("超过限定时间", "the time limit was exceeded"),

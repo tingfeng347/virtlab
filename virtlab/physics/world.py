@@ -20,6 +20,7 @@ DEFAULT_CONFIG = dict(
     frequency=50,
     gravity=-9.81,
     stable_time=0.5,
+    release_in_bin=True,
     timeout=10.0,
     pick_offset=[0, 0],
     place_offset=[0, 0],
@@ -63,6 +64,7 @@ def _parameters(config):
         or not 1e-5 <= timestep * hz <= 1
         or result["timeout"] <= 0
         or result["stable_time"] < 0
+        or type(result["release_in_bin"]) is not bool
     ):
         raise ValueError("Invalid physics, control or evaluation parameters")
     for key in ("pick_offset", "place_offset"):
@@ -162,6 +164,7 @@ class PandaWorld:
             dt=ticks * self.model.opt.timestep,
             time=self.time,
             stable_time=self.config["stable_time"],
+            release_in_bin=self.config["release_in_bin"],
         )
         return self.observe()
 
@@ -189,7 +192,7 @@ class PandaWorld:
     def snapshot(self):
         return deepcopy(
             dict(
-                version=1,
+                version=2,
                 engine=mj.mj_versionString(),
                 model=self.model_digest,
                 scene=self.scene,
@@ -215,7 +218,7 @@ class PandaWorld:
 
     def _restore(self, snap):
         if (
-            snap["version"] != 1
+            snap["version"] not in (1, 2)
             or snap["engine"] != mj.mj_versionString()
             or snap["model"] != self.model_digest
         ):
@@ -228,9 +231,23 @@ class PandaWorld:
                 raise ValueError(f"invalid {key}")
         rng = np.random.default_rng(snap["seed"])
         rng.bit_generator.state = snap["rng"]
+        if snap["version"] == 1:
+            # Original snapshots tracked any release after a lift.
+            if "release_in_bin" in snap["config"] or "release_valid" in snap["evaluation"]:
+                raise ValueError("inconsistent release rule")
+            snap["config"]["release_in_bin"] = False
+            snap["evaluation"]["release_valid"] = snap["evaluation"]["released"]
+        elif "release_in_bin" not in snap["config"]:
+            raise ValueError("missing release rule")
         if snap["evaluation"].keys() != vars(self.evaluation).keys():
             raise ValueError("missing task state")
         evaluation = Evaluation(**snap["evaluation"])
+        if (
+            type(evaluation.release_valid) is not bool
+            or evaluation.release_valid
+            and not evaluation.released
+        ):
+            raise ValueError("invalid release state")
         for key, value in vars(evaluation).items():
             if key == "completion_time" and value is None:
                 continue
