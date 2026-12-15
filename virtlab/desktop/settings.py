@@ -129,12 +129,15 @@ class Settings(QDialog, AdvancedPages):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setModal(True)
         self.setFixedSize(min(host.width() - 28, 906), min(host.height() - 28, 640))
+        # The appearance sheet uses 503 logical pixels at the reference size.
+        # On short screens save space around controls, never crop their contents.
+        self._short = self.height() < 622
         outside = QVBoxLayout(self)
         outside.setContentsMargins(0, 0, 0, 0)
         self.shell, inner = panel(margins=(1, 1, 1, 1), name="prefsShell")
         outside.addWidget(self.shell)
         header, h = panel(horizontal=True, margins=(23, 0, 9, 0), name="prefsHeader")
-        header.setFixedHeight(48)
+        header.setFixedHeight(42 if self._short else 48)
         self.title = line()
         self.title.setObjectName("prefsHeading")
         h.addWidget(self.title, 1)
@@ -163,7 +166,7 @@ class Settings(QDialog, AdvancedPages):
         b.addWidget(self.scroll, 1)
         inner.addWidget(body, 1)
         footer, h = panel(horizontal=True, gap=15, margins=(25, 0, 20, 1), name="prefsFooter")
-        footer.setFixedHeight(69)
+        footer.setFixedHeight(49 if self._short else 69)
         self.restore_button = self.button("", self.reset_page, 120, 35, "restoreDefaults")
         self.cancel_button = self.button("", self.cancel, 104, 35, "cancelSettings")
         self.apply_button = self.button("", self.accept, 104, 35, "applySettings")
@@ -263,6 +266,13 @@ class Settings(QDialog, AdvancedPages):
         self.form.setAlignment(Qt.AlignTop)
         self.form.setSizeConstraint(QVBoxLayout.SetMinimumSize)
         getattr(self, "_" + category)()
+        if self._short:
+            left, top, right, bottom = self.form.getContentsMargins()
+            self.form.setContentsMargins(left, min(top, 10), right, bottom)
+            for i in range(self.form.count()):
+                spacer = self.form.itemAt(i).spacerItem()
+                if spacer:
+                    spacer.changeSize(0, min(8, spacer.sizeHint().height()))
         self.form.addStretch(1)
         self.scroll.setWidget(page)
         self.scroll.verticalScrollBar().setValue(self._scrolls.get(category, 0))
@@ -286,6 +296,8 @@ class Settings(QDialog, AdvancedPages):
 
     def row(self, label, control, *, height=51, column=166, rule=True):
         wrapper, h = panel(horizontal=True)
+        if self._short:
+            height -= 5
         wrapper.setFixedHeight(height - int(rule))
         caption = line(label)
         caption.setFixedWidth(column)
@@ -427,7 +439,7 @@ class Settings(QDialog, AdvancedPages):
     def _appearance(self):
         t = self.t
         title = line(t("主题", "Theme"))
-        title.setFixedHeight(49)
+        title.setFixedHeight(46 if self._short else 49)
         self.form.addWidget(title)
         tiles, h = panel(horizontal=True, gap=24, margins=(4, 0, 0, 0))
         if self._thumb is None:
@@ -438,7 +450,7 @@ class Settings(QDialog, AdvancedPages):
             ("light", t("亮色", "Light")),
             ("dark", t("暗色", "Dark")),
         ):
-            card = ThemeTile(mode, text, self._thumb, self.colors)
+            card = ThemeTile(mode, text, self._thumb, self.colors, compact=self._short)
             card.setChecked(mode == self.draft["theme"])
             card.setAutoExclusive(True)
             card.clicked.connect(lambda checked=False, m=mode: self._choose("theme", m))
@@ -491,7 +503,7 @@ class Settings(QDialog, AdvancedPages):
             t("界面缩放", "Interface scale"),
             self.combo("scale", [(v, f"{v}%") for v in (80, 90, 100, 110, 120, 125, 150)]),
         )
-        self.row(
+        self.density_group = self.row(
             t("布局密度", "Layout density"),
             self.segments(
                 "density",
@@ -521,15 +533,17 @@ class Settings(QDialog, AdvancedPages):
             if self._picker.isVisible():
                 return
             self._picker.deleteLater()
-        picker = self._picker = ColorPicker(self, self.draft["accent"])
+        picker = self._picker = ColorPicker(self, self.draft["accent"], compact=self._short)
         picker.preview.connect(self._set_color)
         origin = self.hex.mapToGlobal(
             QPoint(self.hex.width() - picker.width() + 52, self.hex.height() + 9)
         )
         # The popup belongs to the workbench, even when the desktop spans multiple screens.
-        bounds = QRect(self.host.mapToGlobal(QPoint()), self.host.size())
+        bounds = QRect(self.host.mapToGlobal(QPoint()), self.host.size()).adjusted(6, 0, -6, 0)
+        density_end = self.density_group.mapToGlobal(self.density_group.rect().topRight()).x()
+        origin.setX(max(origin.x(), density_end + 7))
         bottom = min(bounds.bottom() + 1, self.apply_button.mapToGlobal(QPoint()).y() - 10)
-        if origin.y() + picker.height() > bottom:
+        if origin.y() + picker.height() > bottom or origin.x() + picker.width() > bounds.right() + 1:
             above = self.hex.mapToGlobal(QPoint()).y() - picker.height() - 5
             origin.setY(max(bounds.top(), above))
         origin.setX(min(bounds.right() + 1 - picker.width(), max(bounds.left(), origin.x())))

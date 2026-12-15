@@ -120,7 +120,7 @@ class Swatch(QAbstractButton):
 class ThemeTile(QAbstractButton):
     """Tiny workbench diagram drawn in both themes around a live project preview."""
 
-    def __init__(self, mode, text, image, colors):
+    def __init__(self, mode, text, image, colors, *, compact=False):
         super().__init__()
         self.mode = mode
         self.colors = colors
@@ -128,14 +128,14 @@ class ThemeTile(QAbstractButton):
         self.setText(text)
         self.setAccessibleName(text)
         self.setObjectName("theme_" + mode)
-        self.setFixedHeight(168)
+        self.setFixedHeight(148 if compact else 168)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCheckable(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.PointingHandCursor)
 
     def sizeHint(self):
-        return QSize(188, 168)
+        return QSize(188, self.height())
 
     def _workbench(self, p, mode):
         c = theme({"theme": mode})
@@ -165,7 +165,7 @@ class ThemeTile(QAbstractButton):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        r = QRectF(3, 3, self.width() - 6, 123)
+        r = QRectF(3, 3, self.width() - 6, self.height() - 45)
         clip = QPainterPath()
         clip.addRoundedRect(r, 4, 4)
         p.save()
@@ -187,7 +187,7 @@ class ThemeTile(QAbstractButton):
             _circle(p, r.right() - 17, 20, 12, self.colors["accent"])
             icon("check", "#FFFFFF", 18).paint(p, int(r.right() - 26), 11, 18, 18)
         p.setPen(QColor(self.colors["active" if self.hasFocus() else "text"]))
-        p.drawText(0, 128, self.width(), 29, Qt.AlignCenter, self.text())
+        p.drawText(0, self.height() - 40, self.width(), 29, Qt.AlignCenter, self.text())
 
 
 def _diagonal():
@@ -294,11 +294,12 @@ class ColorPicker(QDialog):
 
     preview = Signal(str)
 
-    def __init__(self, parent, initial):
+    def __init__(self, parent, initial, *, compact=False):
         super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
         self.setObjectName("colorPicker")
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(248, 220)
+        self._plane_height = 118 if compact else 130
+        self.setFixedSize(248, self._plane_height + 90)
         self.initial = self.value = initial
         self._accepted = False
         c = parent.colors
@@ -363,7 +364,7 @@ class ColorPicker(QDialog):
             self.confirm.setEnabled(False)
             self.field.setStyleSheet("border:1px solid #D45B49")
             self.error.show()
-            self.plane.setFixedHeight(109)
+            self.plane.setFixedHeight(self._plane_height - 21)
 
     def _refresh(self, write):
         self.slider.h = self.plane.h
@@ -373,7 +374,7 @@ class ColorPicker(QDialog):
         self.confirm.setEnabled(True)
         self.field.setStyleSheet("")
         self.error.hide()
-        self.plane.setFixedHeight(130)
+        self.plane.setFixedHeight(self._plane_height)
         if write:
             self.field.setText(self.value)
         c = theme({"theme": self.parent().draft["theme"], "accent": self.value})
