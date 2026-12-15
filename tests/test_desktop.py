@@ -219,3 +219,20 @@ def test_import_camera_and_mapping(host, qtbot):
     assert not dlg.report["verified"] and dlg.apply_btn.isEnabled()
     dlg.reject()
     assert dlg.image.renderer is None
+
+
+def test_checkpoint_takeover_never_changes_the_parent(host, qtbot):
+    before = host.project.run(host.ui["debug"])
+    host.start_record(episode=Episode.branch(host.project, before["id"], 3.8, manual=True))
+    assert host.recording and host.current_time() == pytest.approx(3.8)
+    qtbot.keyPress(host.page.center, Qt.Key_D)
+    for _ in range(4):
+        host.step()
+    qtbot.keyRelease(host.page.center, Qt.Key_D)
+    qtbot.keyClick(host.page.center, Qt.Key_Return)
+    assert host.mode == "experiments" and not host.recording
+    child = host.project.run(host.ui["branch"])
+    assert child["definition"]["modification"]["manual"]
+    assert child["frames"][-1]["time"] == pytest.approx(3.88)
+    assert host.project.run(before["id"]) == before
+    assert not host.ui.get("demo")

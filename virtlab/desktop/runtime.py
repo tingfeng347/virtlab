@@ -6,7 +6,7 @@ import time
 
 import mujoco as mj
 import numpy as np
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel
+from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel
 
 from .. import jobs
 from ..dependencies import MissingModel, restore_builtin
@@ -20,8 +20,11 @@ def stick(value):
 
 
 class Teleop:
-    def __init__(self, project, interval, gamepad=False):
-        self.episode = Episode(project, kind="demo", action_source="manual", interval=interval)
+    def __init__(self, project, interval, gamepad=False, *, episode=None):
+        self.episode = episode or Episode(
+            project, kind="demo", action_source="manual", interval=interval
+        )
+        self.initial_length = len(self.episode.frames)
         self.command = np.array(self.episode.world.action)
         self.held = set()
         self.pad = None
@@ -45,6 +48,7 @@ class Teleop:
         if self.pad is not None:
             import glfw
 
+            glfw.poll_events()
             value = glfw.get_gamepad_state(self.pad)
             if value:
                 delta += [stick(value.axes[0]), -stick(value.axes[1]), -stick(value.axes[3])]
@@ -125,7 +129,7 @@ class Transport:
             return max([self.media.run(rid)["frames"][-1]["time"] for rid in ids if rid] or [10.0])
         return 10.0
 
-    def seek(self, t):
+    def seek(self, t, *, playback=False):
         if self.mode in ("training", "scene") or self.recording:
             return
         t = float(np.clip(t, 0, self.duration()))
@@ -136,6 +140,8 @@ class Transport:
         else:
             self.ui[self.mode + "_time"] = t
             self.page.seek(t)
+        if self.playing and not playback:
+            self.set_playing(True)
         if self.chat:
             self.chat.refresh()
 
@@ -175,7 +181,20 @@ class Transport:
             if direction > 0:
                 self.advance()
         else:
-            self.seek(self.current_time() + direction / self.project.state()["simulation"]["frequency"])
+            if self.mode == "debug":
+                frames = self.frames
+            elif self.mode == "datasets":
+                frames = self.media.run(self.ui["demo"])["frames"] if self.ui.get("demo") else []
+            else:
+                records = [
+                    self.media.run(self.ui[k])["frames"]
+                    for k in ("original", "branch")
+                    if self.ui.get(k)
+                ]
+                frames = max(records, key=lambda xs: xs[-1]["time"], default=[])
+            if frames:
+                idx = nearest(frames, self.current_time())
+                self.seek(frames[max(0, min(idx + direction, len(frames) - 1))]["time"])
 
     def reset(self):
         if self.recording:
@@ -197,7 +216,7 @@ class Transport:
             if self.teleop.episode.done:
                 self.stop_record()
         else:
-            self.seek(t)
+            self.seek(t, playback=True)
             if t >= self.duration():
                 self.set_playing(False)
 
@@ -221,6 +240,14 @@ class Transport:
         state = self.project.state()
         robot = state["robot"]
         if robot and (robot["kind"] != "panda" or not robot["verified"]):
+            if kind == "demo" or policy is not None:
+                self.message(
+                    self.t(
+                        "抓放示范和抓放策略需要匹配的 Panda。",
+                        "Pick-and-place demonstrations and policies require a matched Panda.",
+                    )
+                )
+                return
             if not robot["verified"]:
                 self.message(
                     self.t(
@@ -242,14 +269,24 @@ class Transport:
         if play:
             self.set_playing(True)
 
-    def start_record(self):
+    def start_record(self, *, episode=None):
         if self.recording:
             return self.stop_record()
+        robot = self.project.state()["robot"]
+        if episode is None and robot and (robot["kind"] != "panda" or not robot["verified"]):
+            self.message(
+                self.t("遥操作示范需要已匹配的 Panda。", "Teleoperation requires a matched Panda.")
+            )
+            return
         self.teleop = Teleop(
-            self.project, self.interval(), bool(self.prefs["plugins"]["gamepad"]["enabled"])
+            self.project,
+            self.interval(),
+            bool(self.prefs["plugins"]["gamepad"]["enabled"]),
+            episode=episode,
         )
+        self._before_recording = self.ui.get("debug"), self.ui.get("debug_time", 0.0)
         self.recording = True
-        self.ui.update(debug_time=0.0)
+        self.ui.update(debug=None, debug_time=self.teleop.episode.world.time)
         self.switch("debug")
         self.set_playing(False)
         self.page.center.setFocus()
@@ -274,12 +311,26 @@ class Transport:
         self.playing = False
         self.recording = False
         e = self.teleop.episode
-        if len(e.frames) > 1:
+        target = "debug"
+        note = ""
+        if len(e.frames) > self.teleop.initial_length:
             rid = e.save()
-            self.ui.update(demo=rid, debug=rid, datasets_time=e.world.time, debug_time=e.world.time)
-            self.notice(self.t("已保存示范 ", "Recorded ") + rid)
+            self.ui.update(debug=rid, debug_time=e.world.time)
+            if e.kind == "branch":
+                self.ui.update(
+                    original=e.definition["parent"], branch=rid, experiments_time=e.definition["at"]
+                )
+                target = "experiments"
+                note = self.t("已保存调试分支 ", "Branch saved ") + rid
+            else:
+                self.ui.update(demo=rid, datasets_time=e.world.time)
+                note = self.t("已保存示范 ", "Recorded ") + rid
+        else:
+            self.ui["debug"], self.ui["debug_time"] = self._before_recording
         self.teleop = None
-        self.switch("debug")
+        self.switch(target)
+        if note:
+            self.notice(note)
 
     def teleop_target(self, x, y, z):
         if self.recording:
@@ -329,13 +380,19 @@ class Transport:
                 field.setValue(4 if run["definition"].get("place_offset", [0, 0])[1] < 0 else -4)
             fields.append(field)
             form.addRow(t("放置偏移 ", "Placement offset ") + axis, field)
+        manual = QCheckBox(t("从保存点手动接管", "Take manual control from this checkpoint"))
+        manual.toggled.connect(lambda checked: [field.setDisabled(checked) for field in fields])
+        form.addRow(manual)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
         if dialog.exec() != QDialog.Accepted:
             return
-        self.create_branch(rid, at, [f.value() / 100 for f in fields])
+        if manual.isChecked():
+            self.start_record(episode=Episode.branch(self.project, rid, at, manual=True))
+        else:
+            self.create_branch(rid, at, [f.value() / 100 for f in fields])
 
     def create_branch(self, rid, at, offset):
         obj = Episode.branch(self.project, rid, at, offset=offset)

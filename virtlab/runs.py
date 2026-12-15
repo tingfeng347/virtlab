@@ -129,13 +129,20 @@ class Episode:
             self.definition.update(policy=raw, policy_sha256=digest(raw), controller="policy")
         if kind == "evaluation" and (action_source == "manual" or any(pick_offset) or any(place_offset)):
             raise PermissionError("正式评测期间不能干预")
+        if not np.isfinite(interval) or interval < 0:
+            raise ValueError("Invalid checkpoint interval")
+        if self.definition["controller"] != "manual":
+            from .learning.episodes import observations
+
+            required = ("ee",) if self.definition["controller"] == "idle" else ("time", "pick", "place")
+            observations(state["protocol"], required)
         self.policy = controller(self.definition) if self.definition["controller"] != "manual" else None
         self.next_checkpoint = 0.0
         self.append()
 
     @property
     def duration(self):
-        return self.definition["state"]["protocol"]["timeout"]
+        return self.definition.get("recorded_until", self.definition["state"]["protocol"]["timeout"])
 
     @property
     def done(self):
@@ -206,6 +213,10 @@ class Episode:
 
     @classmethod
     def branch(cls, project, rid, at, *, offset=(0.0, 0.0), manual=False):
+        if len(offset) != 2 or not np.isfinite([at, *offset]).all():
+            raise ValueError("Expected a finite time and XY offset")
+        if manual and any(offset):
+            raise ValueError("Manual branches take live commands instead of a preset offset")
         parent = project.run(rid)
         if parent["kind"] == "robot":
             raise ValueError("请选择机械臂抓放实验")
@@ -232,33 +243,46 @@ class Episode:
             actor="human",
             modification={"offset": list(offset), "manual": manual},
         )
-        obj.frames = parent["frames"][: index + 1]
+        # The boundary frame is writable in the child. Keep the parent's
+        # outgoing action available to the manual replay controller.
+        obj.frames = parent["frames"][:index] + [deepcopy(parent["frames"][index])]
         obj.frames[-1].pop("action", None)
         obj.frames[-1].pop("effective", None)
         obj.checkpoints = {i: c for i, c in parent["checkpoints"].items() if int(i) <= index}
         obj.next_checkpoint = cp["time"] + obj.definition["interval"]
         if manual:
-            obj.definition["controller"] = "manual"
+            obj.definition.update(controller="manual")
+            obj.definition.pop("recorded_until", None)
+            obj.definition.pop("post_offset", None)
+            obj.definition.pop("offset_history", None)
             obj.policy = None
         else:
             if obj.definition["controller"] == "manual":
-                # Human control has no hidden internal state. Replay the recorded commands.
+                # A demonstration can end before the task timeout. Its actions
+                # already contain all previous human and branch interventions.
+                obj.definition["recorded_until"] = parent["frames"][-1]["time"]
                 obj.policy = lambda obs: parent["frames"][len(obj.frames) - 1]["action"]
+                history = []
             else:
                 obj.policy = controller(obj.definition)
+                history = list(definition.get("offset_history", []))
+                if not history and any(definition.get("post_offset", [])):
+                    history.append([definition.get("at", 0.0), definition["post_offset"]])
             if any(offset):
-                obj.definition["post_offset"] = [
-                    v + d for v, d in zip(definition.get("post_offset", [0.0, 0.0]), offset)
-                ]
-            if any(obj.definition.get("post_offset", [])):
+                history.append([cp["time"], list(offset)])
+            obj.definition.pop("post_offset", None)
+            if history:
+                obj.definition["offset_history"] = history
                 base = obj.policy
 
                 def shifted(obs):
-                    t = max(0.0, min(1.0, (obs["time"] - 4.1) / 1.8))
+                    t = max(0.0, min(1.0, (obj.world.time - 4.1) / 1.8))
                     delta = t * t * (3 - 2 * t)
                     action = list(base(obs))
-                    for j in range(2):
-                        action[j] += obj.definition["post_offset"][j] * delta
+                    for start, change in history:
+                        if obj.world.time + 1e-9 >= start:
+                            for j in range(2):
+                                action[j] += change[j] * delta
                     return action
 
                 obj.policy = shifted
