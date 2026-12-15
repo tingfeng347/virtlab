@@ -30,12 +30,20 @@ External MJCF and URDF models must use metres and Z-up, with referenced assets i
 - Choose New in Training. BC learns trajectories from selected demonstrations. PPO learns grip and clearance from rewards with a built-in movement prior. A separate worker saves policy, optimiser and random state at completed iterations. Reopen the same project to reconnect to a background job.
 - Use Sim → Evaluate to compare the initial policy, selected checkpoint or compatible jobs. Publish Skill saves a version in this project. Run it on a compatible scene from Skill Library. Only approved observations reach policies. Measurements use simulated noisy marker projections. This example tests small placement changes on a tabletop.
 
+## Evaluation and comparison
+
+Open Sim → Evaluation Rules to inspect the time limit, stability window and observations shared with the policy. Select a researcher proposal if one is available. Only Confirm new version saves a change. Historical scores and training jobs keep their original rules. The reference, BC and PPO policies require time and both measured targets.
+
+To compare two Go2 variants, import and run each, then select the two recordings in Experiments. Inspect body height and four-foot support in the final half second. Standalone robot records support playback and comparison. Checkpoint branches are available for pick-and-place runs.
+
 ## Files, controls and privacy
 
 Each project keeps scene revisions and recordings in project.virtlab. Save Project also stores layout and can make a database backup. Use project bundles for transfers. Lightweight bundles include scene history and skills. Experiment bundles include the chosen record, its inputs and available checkpoints. Only include models you may share. To recover missing assets, import the identical source model.
 
-Datasets can export timed actions, labels and sampled RGB, metric depth and object ID/type arrays. Viewer shading, accent and display resolution do not affect observations.
+Datasets can export timed actions, labels and sampled RGB, metric depth and object ID/type arrays. Use each episode’s segmentation_labels to associate geometry IDs with bodies. Viewer shading, accent and display resolution do not affect observations.
 
 F focuses, G moves, R rotates and S scales. During recording S is a movement key. Use ⌘J to toggle Agent, ⌘S to save and ⌘Z to undo on macOS. Other systems use Ctrl. Shortcuts are configurable. Escape closes a picker before dismissing Settings. Cancel restores the original appearance.
 
-The offline assistant supports a limited set of workspace commands. Leave the service URL empty for offline use. If you configure a chat service, check its address and the message before sending. Attachments are inserted as text. Keep secrets out of conversations and labels. The service key stays in memory for this session.
+The offline assistant supports a limited set of workspace commands. Leave the service URL empty for offline use. Check the destination, message and listed workspace data before sending to an external service. Attachments are inserted as text. Drafts and conversations are saved with the local layout. Keep secrets out of messages and labels. The service key stays in memory for this session.
+
+Turning off tool confirmation allows automatic navigation to a timestamp only when the reference still matches, no draft or dialog is open and playback and recording are idle. Edits, new branches, training and external transfers still need a user action.
