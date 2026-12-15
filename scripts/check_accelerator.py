@@ -149,7 +149,7 @@ def verify(root, device):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", required=True, help="mps, cuda:0, rocm:0, xpu:0 or npu:0")
+    parser.add_argument("--device", required=True, help="torch:cpu, mps, cuda:0, rocm:0, xpu:0 or npu:0")
     parser.add_argument("--out", required=True, type=Path, help="New or empty output directory")
     args = parser.parse_args()
     try:

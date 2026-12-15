@@ -5,7 +5,7 @@ Build and verify a local Windows x64 VirtLab folder in a clean environment.
 .DESCRIPTION
 Run in an x64 Developer PowerShell with MSVC C++20, uv and x64 Python 3.12.
 The default build contains the CPU optimizer and probes the active OpenGL driver.
-For accelerator updates, pass an explicit device and the corresponding PyTorch
+For PyTorch updates, pass an explicit device and the corresponding PyTorch
 wheel or HTTPS wheel index. No system packages or existing venv are modified.
 .EXAMPLE
 .\scripts\windows.ps1
@@ -16,7 +16,7 @@ wheel or HTTPS wheel index. No system packages or existing venv are modified.
 #>
 [CmdletBinding()]
 param(
-    [ValidatePattern('^(cpu|(cuda|rocm|xpu):(0|[1-9][0-9]{0,2}))$')]
+    [ValidatePattern('^(cpu|torch:cpu|(cuda|rocm|xpu):(0|[1-9][0-9]{0,2}))$')]
     [string] $Device = 'cpu',
     [string] $TorchIndex,
     [string] $TorchWheel,
@@ -41,9 +41,9 @@ if ($env:VSCMD_ARG_TGT_ARCH -and $env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
     throw 'Select the x64 MSVC target before running this script.'
 }
 $Device = $Device.ToLowerInvariant()
-$gpu = $Device -ne 'cpu'
-if (($gpu -ne [bool]($TorchIndex -or $TorchWheel)) -or ($TorchIndex -and $TorchWheel)) {
-    throw 'For a GPU build supply -Device and exactly one of -TorchWheel or -TorchIndex.'
+$includeTorch = $Device -ne 'cpu'
+if (($includeTorch -ne [bool]($TorchIndex -or $TorchWheel)) -or ($TorchIndex -and $TorchWheel)) {
+    throw 'For a PyTorch build supply -Device and exactly one of -TorchWheel or -TorchIndex.'
 }
 if ($TorchIndex -and $TorchIndex -notmatch '^https://\S+$') {
     throw 'Use an HTTPS PyTorch wheel index.'
@@ -105,12 +105,17 @@ try {
         # Reject newline conversions in the checked-in assets before packaging.
         Invoke-VirtLabTool $python @('-m', 'pytest', '-q', 'tests\test_windows_portability.py')
         $package = @('scripts\package.py')
-        if ($gpu) {
+        if ($includeTorch) {
             $install = @('pip', 'install', '--python', $python, '--only-binary', ':all:')
             if ($TorchWheel) {
                 $install += $TorchWheel
             } else {
-                $install += @('--index', $TorchIndex, 'torch')
+                $spec = if ($TorchIndex.TrimEnd('/') -eq 'https://download.pytorch.org/whl/cu132') {
+                    'torch==2.15.0+cu132'
+                } else {
+                    'torch'
+                }
+                $install += @('--index', $TorchIndex, $spec)
             }
             Invoke-VirtLabTool $uv $install
             Invoke-VirtLabTool $uv @('pip', 'check', '--python', $python)
@@ -133,9 +138,17 @@ try {
         }
         Write-Output "Verifying $Device build. Logs will be written to $out"
         Invoke-VirtLabTool $python $verify
-        if ($gpu) {
+        if ($includeTorch) {
+            $check = if ($Device.StartsWith('cuda:')) {
+                'scripts\check_cuda.py'
+            } else {
+                'scripts\check_accelerator.py'
+            }
             Invoke-VirtLabTool $python @(
-                'scripts\check_accelerator.py', '--device', $Device, '--out', (Join-Path $out 'accelerator')
+                $check, '--device', $Device, '--out', (Join-Path $out 'accelerator')
+            )
+            Invoke-VirtLabTool $python @(
+                'scripts\check_pytorch.py', '--device', $Device, '--out', (Join-Path $out 'autograd')
             )
         }
         # Publish only a verified directory, including both executables and _internal.
