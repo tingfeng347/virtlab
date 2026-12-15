@@ -618,3 +618,32 @@ def test_tensor_job_from_the_training_dialog(host, qtbot):
     assert page.task["definition"]["compute"]["device"] == target["device"]
     assert page.task["progress"]["device"] == target["device"]
     assert target["name"] in page.fields[4].toolTip()
+
+
+@pytest.mark.integration
+def test_pytorch_export_selected_version_and_load_in_debug(host, monkeypatch, tmp_path):
+    pytest.importorskip("torch")
+    from virtlab.pytorch import load_weights
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    host.project.configure(protocol={"timeout": 1})
+    job = jobs.submit(host.project, "ppo", iterations=2, options={"batch_size": 2}, detached=False)
+    host.switch("training")
+    first = jobs.metrics(host.project, job)[0]
+    host.page.select_checkpoint(first["checkpoint"])
+    out = tmp_path / "权重 1.pt"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(out), ""))
+    host.page.export_weights()
+    assert out.exists(), host.notices
+    assert load_weights(out).sha256 == first["policy_sha256"]
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **kw: (str(out), ""))
+    host.load_policy()
+    host.set_playing(False)
+    assert host.mode == "debug", host.notices
+    record = host.project.run(host.ui["debug"])
+    assert record["kind"] == "debug"
+    assert record["definition"]["policy"] == load_weights(out).as_dict()
+    out.write_bytes(b"broken policy")
+    host.load_policy()
+    assert "PyTorch" in host.notices[-1]
+    assert host.ui["debug"] == record["id"]

@@ -461,6 +461,7 @@ class Training:
             (self.t("对比检查点", "Compare checkpoints"), self.compare),
             (self.t("独立评测", "Evaluate policy"), self.evaluate),
             (self.t("发布为技能", "Publish skill"), self.publish),
+            (self.t("导出 PyTorch 权重…", "Export PyTorch weights…"), self.export_weights),
         ]:
             menu.addAction(title, slot).setEnabled(bool(self.history))
         menu.exec(view.viewport().mapToGlobal(position))
@@ -1079,6 +1080,12 @@ class Training:
             self._log()
         if summaries:
             self.host.message("\n\n".join(summaries))
+
+    def export_weights(self):
+        from .weights import export_weights
+
+        if self._need_policy():
+            export_weights(self.host, self.task["id"], self._metric()["iteration"])
 
     def publish(self):
         if not self._need_policy():

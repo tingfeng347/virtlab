@@ -152,10 +152,22 @@ class Actions:
 
     def load_policy(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, self.t("加载策略", "Load Policy"), str(self.project.root), "JSON (*.json)"
+            self, self.t("加载策略", "Load Policy"), str(self.project.root), "VirtLab (*.json *.pt)"
         )
-        if path:
-            self.run_debug(policy=path, play=True)
+        if not path:
+            return
+        try:
+            if Path(path).suffix.lower() == ".pt":
+                from .weights import open_weights
+
+                policy = open_weights(self, path)
+                if policy is None:
+                    return
+            else:
+                policy = path
+            self.run_debug(policy=policy, play=True)
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+            self.message(str(exc))
 
     def rules(self):
         from .rules import Rules
