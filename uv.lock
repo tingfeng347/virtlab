@@ -70,6 +70,15 @@ wheels = [
 ]
 
 [[package]]
+name = "importlib-resources"
+version = "7.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/06/b56dfa750b44e86157093bc8fca0ab81dccbf5260510de4eaf1cb69b5b99/importlib_resources-7.1.0.tar.gz", hash = "sha256:0722d4c6212489c530f2a145a34c0a7a3b4721bc96a15fada5930e2a0b760708", size = 44985, upload-time = "2026-04-12T16:36:09.232Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8a/db/55a262f3606bebcae07cc14095338471ad7c0bbcaa37707e6f0ee49725b7/importlib_resources-7.1.0-py3-none-any.whl", hash = "sha256:1bd7b48b4088eddb2cd16382150bb515af0bd2c70128194392725f82ad2c96a1", size = 37232, upload-time = "2026-04-12T16:36:08.219Z" },
+]
+
+[[package]]
 name = "iniconfig"
 version = "2.3.1"
 source = { registry = "https://pypi.org/simple" }
@@ -146,6 +155,17 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f3/a5/244c4fe1414a556e388f5f5cb61fa12c95a715fa225a17290a31e37c6517/mujoco_studio_wasm-4.1.0.tar.gz", hash = "sha256:7bf9601dc4561ecd76b5f4eca3d1b3d4f9e86aacdc7821a2c4326cd36c16c668", size = 2584839, upload-time = "2026-12-01T16:32:08.285Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f3/f0/e784efd985867c745395410d89985d705de93ca4dac85fb41cb7ab8bf65c/mujoco_studio_wasm-4.1.0-py3-none-any.whl", hash = "sha256:588562726c1ace9d78e3778a17f944b23b904376fa5ea26fa52840c5267e8f7f", size = 2545870, upload-time = "2026-12-01T16:32:05.977Z" },
+]
+
+[[package]]
+name = "nlohmann-json"
+version = "3.12.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "importlib-resources" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/51/69/a42fddc89a6de959b65b27a15d69de85e88d2f99884e00b1b02c12dce301/nlohmann_json-3.12.0-py3-none-any.whl", hash = "sha256:5f6132720fb25d0d70bf0742f8397b49a540dcc193e7312a914f6aa49f054810", size = 174696, upload-time = "2025-04-16T06:56:16.148Z" },
 ]
 
 [[package]]
@@ -397,6 +417,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "nlohmann-json" },
     { name = "pyinstaller" },
     { name = "pytest" },
     { name = "pytest-qt" },
@@ -414,6 +435,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "nlohmann-json", specifier = "==3.12.0" },
     { name = "pyinstaller" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-qt" },

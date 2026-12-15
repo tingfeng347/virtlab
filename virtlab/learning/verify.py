@@ -78,7 +78,15 @@ def verify(root: Path, cases=32, training_seeds=(7, 42, 113)):
             "files_sha256": hashes,
             "build_sha256": {
                 name: hashlib.sha256((packages.parent / name).read_bytes()).hexdigest()
-                for name in ("native/runtime.cpp", "scripts/build_native.py", "uv.lock")
+                for name in (
+                    "scripts/build_native.py",
+                    "uv.lock",
+                    *(
+                        "native/" + path.name
+                        for path in sorted((packages.parent / "native").iterdir())
+                        if path.suffix in (".cpp", ".h", ".hpp")
+                    ),
+                )
             },
             "runtime": {
                 "python": platform.python_version(),

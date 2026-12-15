@@ -62,9 +62,11 @@ def vc_runtime(where, redist):
     raise RuntimeError("Microsoft x64 runtime payload missing")
 
 
-def notices(where, sources):
+def notices(where, sources, source):
     parts = [
         "VirtLab | Windows x64 | Embedded CPython 3.12.10",
+        "JSON for Modern C++ 3.12.0 · https://github.com/nlohmann/json",
+        (source / "native/JSON-LICENSE.txt").read_text(encoding="utf-8"),
         sources["python"],
         (where / "LICENSE.txt").read_text("utf-8", errors="replace"),
         "Microsoft Visual C++ Redistributable (x64, app-local CRT)",
@@ -164,4 +166,4 @@ def assemble(source, stage, release, python, vc, sources):
     vc_runtime(where, vc)
     copy_release_inputs(source, where)
     shutil.copyfile(stage / "virtlab_runtime.dll", where / "virtlab/physics/virtlab_runtime.dll")
-    notices(where, sources)
+    notices(where, sources, source)

@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 import mujoco
+import nlohmann_json
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,6 +32,7 @@ def build() -> Path:
                 "/utf-8",
                 "/EHsc",
                 f"/I{include}",
+                f"/I{nlohmann_json.get_include()}",
                 *map(str, sources),
                 f"/Fe:{target}",
             ]
@@ -44,6 +46,8 @@ def build() -> Path:
                 "-dynamiclib" if system == "Darwin" else "-shared",
                 "-I",
                 str(include),
+                "-I",
+                str(nlohmann_json.get_include()),
                 *map(str, sources),
                 "-o",
                 str(target),

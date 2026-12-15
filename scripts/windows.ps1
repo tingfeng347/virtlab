@@ -102,6 +102,7 @@ try {
         Invoke-VirtLabTool $python @(
             '-c', "import sysconfig; assert sysconfig.get_platform() == 'win-amd64', 'Expected x64 Python'"
         )
+        Invoke-VirtLabTool $python @('scripts\build_native.py')
         # Reject newline conversions in the checked-in assets before packaging.
         Invoke-VirtLabTool $python @('-m', 'pytest', '-q', 'tests\test_windows_portability.py')
         $package = @('scripts\package.py')

@@ -12,7 +12,13 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff", "pyinstaller", "pytest-qt"]
+dev = [
+    "pytest>=8",
+    "ruff",
+    "pyinstaller",
+    "pytest-qt",
+    "nlohmann-json==3.12.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
