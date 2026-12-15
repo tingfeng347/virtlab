@@ -1,10 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 """Package data explicitly. Keep private projects, preferences and tests out of the app."""
 
+import os
 import platform
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata
 
 import mujoco
 
@@ -33,15 +34,19 @@ data = [
         if p.suffix in (".json", ".md", ".lucide", ".svg")
     ),
 ]
+include_torch = os.environ.get("VIRTLAB_BUNDLE_TORCH") == "1"
+if include_torch:
+    data += copy_metadata("torch")
 a = Analysis(
     [str(root / "scripts/app_entry.py")],
     pathex=[str(root)],
     binaries=binaries,
     datas=data,
+    hiddenimports=["torch"] if include_torch else [],
     excludes=[
         "scipy",
         "matplotlib",
-        "torch",
+        *([] if include_torch else ["torch"]),
         "mujoco.studio",
         "PySide6.QtWebEngineCore",
         "pytest",
@@ -49,17 +54,24 @@ a = Analysis(
     ],
 )
 pyz = PYZ(a.pure)
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
-    name="VirtLab",
-    console=False,
-    icon=[icon],
-    upx=False,
-)
-coll = COLLECT(exe, a.binaries, a.datas, upx=False, name="VirtLab")
+def executable(name, *, console):
+    return EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name=name,
+        console=console,
+        icon=[icon],
+        upx=False,
+    )
+
+exe = executable("VirtLab", console=False)
+programs = [exe]
+if platform.system() == "Windows":
+    # Keep standard handles for JSON, worker logs and isolated driver probes.
+    programs.append(executable("VirtLab-CLI", console=True))
+coll = COLLECT(*programs, a.binaries, a.datas, upx=False, name="VirtLab")
 if platform.system() == "Darwin":
     from virtlab import __version__
 

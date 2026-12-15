@@ -44,7 +44,7 @@ def app_icon():
     return f
 
 
-def notices():
+def notices(include_torch=False):
     path = BUILD / "NOTICE.txt"
     rows = ["VirtLab · third-party components in the local build"]
     for package in (
@@ -59,6 +59,11 @@ def notices():
         "cloudpickle",
         "PyOpenGL",
         "pyinstaller",
+        *(
+            ("torch", "mpmath", "sympy", "networkx", "fsspec", "filelock", "Jinja2", "MarkupSafe")
+            if include_torch
+            else ()
+        ),
     ):
         dist = metadata.distribution(package)
         rows.append(
@@ -107,6 +112,7 @@ def prepare():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--reuse-sample", action="store_true")
+    parser.add_argument("--torch", action="store_true", help="Bundle the installed PyTorch runtime")
     args = parser.parse_args()
     os.chdir(ROOT)
     BUILD.mkdir(exist_ok=True)
@@ -114,10 +120,11 @@ def main():
     if not args.reuse_sample or not (BUILD / "example" / "project.virtlab").is_file():
         prepare()
     app_icon()
-    notices()
+    notices(args.torch)
     subprocess.run(
         [sys.executable, "-m", "PyInstaller", "--noconfirm", "scripts/VirtLab.spec"],
         check=True,
+        env={**os.environ, "VIRTLAB_BUNDLE_TORCH": "1" if args.torch else "0"},
     )
 
 

@@ -195,6 +195,34 @@ class Check:
             flush=True,
         )
 
+    def check_hardware(self, required):
+        info = json.loads(self.run("hardware"))
+        require(info["graphics"]["available"], f"OpenGL probe failed: {info['graphics']}")
+        devices = [item["device"] for item in info["training"]["devices"]]
+        require("cpu" in devices, "Missing CPU runtime")
+        self.report["hardware"] = info
+        if not required:
+            return
+        require(required in devices, f"Missing {required}: {info['training']}")
+        self.report["accelerator"] = {}
+        for algorithm in ("bc", "ppo"):
+            job = self.cli("train", algorithm, "--device", required, "--wait")
+            history = self.cli("metrics", job)
+            require(history and all(m["device"] == required for m in history), "Unexpected fallback")
+            initial = self.cli("evaluate", job, "--initial", "--seeds", "20001", "20002")
+            final = self.cli("evaluate", job, "--seeds", "20001", "20002")
+            require(not any(r["success"] for r in initial), f"Invalid {algorithm} baseline")
+            require(
+                len(final) == 2 and all(r["success"] for r in final), f"{algorithm} evaluation failed"
+            )
+            self.report["accelerator"][job] = {
+                "device": required,
+                "updates": len(history),
+                "initial": initial,
+                "final": final,
+            }
+        print(f"{required} tensor updates and independent BC/PPO evaluation verified", flush=True)
+
     def check_views(self, compact):
         sizes = [("ui", 1586, 992, "zh", 100)]
         if compact:
@@ -220,6 +248,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=ROOT / "artifacts/distribution")
     parser.add_argument("--compact", action="store_true", help="Also test laptop and compact layouts")
+    parser.add_argument("--require-device", help="Also train BC and PPO with this accelerator")
     args = parser.parse_args()
     if sys.platform != "darwin":
         raise SystemExit("The distribution check runs on the Mac that builds the .app")
@@ -254,6 +283,7 @@ def main():
         )
         check.check_sample()
         check.check_experiment()
+        check.check_hardware(args.require_device)
         check.check_robots()
         check.check_views(args.compact)
         output = (out / "commands.log").read_text()
