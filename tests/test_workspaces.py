@@ -13,13 +13,16 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QInputDialog,
+    QLabel,
+    QLineEdit,
     QMessageBox,
     QSpinBox,
     QTableWidget,
 )
 
-from virtlab import jobs
+from virtlab import archive, jobs
 from virtlab.access import Preferences
+from virtlab.desktop import actions
 from virtlab.desktop.window import Workbench
 from virtlab.learning import SkillLibrary
 from virtlab.project import Project
@@ -227,9 +230,13 @@ def test_training_worker_controls_checkpoints_and_skill(host, qtbot, monkeypatch
         qtbot.waitUntil(ready, timeout=30000)
 
     wait_state("paused")
+    frozen = page.task["definition"]
+    host.project.configure(simulation={"frequency": 25}, protocol={"stable_time": 0.75})
     initial = page.history[0]["policy_sha256"]
     qtbot.mouseClick(page.primary, Qt.LeftButton)
     wait_state("completed")
+    assert page.task["definition"] == frozen
+    assert page.task["definition"]["state"]["digest"] != host.project.state()["digest"]
     assert page.history[0]["policy_sha256"] == initial
     assert len(page.history) == 4 and len(page.reward.series[0][2]) == 8
     assert page.success.series[0][2][-1][0] == page.history[-1]["steps"]
@@ -283,3 +290,116 @@ def test_compact_docks_keep_form_fields_reachable(host, qtbot):
         assert not sidebar.isVisible()
         host.toggle_agent()
         assert sidebar.isVisible() and scrollbar.value() == scrollbar.maximum()
+
+
+def test_training_form_reviews_revision_and_detects_concurrent_changes(host):
+    host.switch("training")
+    project = host.project
+
+    def change_scene(dialog):
+        rules = dialog.findChild(QLabel, "experiment-protocol").text()
+        permitted = dialog.findChild(QLabel, "experiment-observations").text()
+        assert rules.startswith("v1") and "0.5 s" in rules
+        assert "pick" in permitted and "cube" not in permitted
+        project.configure(protocol={"stable_time": 0.7})
+
+    _respond(change_scene)
+    host.page.new_job()
+    assert "变更" in host.notices[-1]
+    assert not jobs.jobs(project)
+
+
+@pytest.mark.integration
+def test_frozen_jobs_independent_evaluations_and_transferred_skill(host, qtbot, tmp_path, monkeypatch):
+    p = host.project
+    demo = Episode(p, kind="demo").finish()
+    p.annotate(demo, selected=True)
+    bc = jobs.submit(p, "bc", detached=False)
+    ppo = jobs.submit(p, "ppo", iterations=2, options={"batch_size": 2}, detached=False)
+    host.switch("training")
+    page = host.page
+    assert page.task["id"] == ppo
+    initial = page.task["definition"]["state"]
+    assert all(f.isReadOnly() if isinstance(f, QLineEdit) else not f.isEnabled() for f in page.fields)
+    p.configure(protocol={"stable_time": 0.75})
+    p.edit({"bin": {"position": [0.505, -0.18, 0.05], "size": [0.28, 0.18, 0.1]}})
+    p.annotate(demo, selected=False, note="later")
+    page.refresh()
+    assert initial["digest"] != p.state()["digest"]
+    assert jobs.get_job(p, bc)["definition"]["demos"][0]["labels"]["selected"]
+    qtbot.waitUntil(lambda: page._preview_key is not None, timeout=5000)
+    assert page._preview_key[:2] == (ppo, page.history[-1]["policy_sha256"])
+    assert page._preview_world.time == pytest.approx(4.2)
+    assert page._preview_world.scene["bin"]["position"] == initial["scene"]["bin"]["position"]
+
+    def choose_other(dialog):
+        assert dialog.findChild(QLabel, "experiment-protocol").text().startswith("v1")
+        candidates = dialog.findChild(QComboBox, "evaluation-policy")
+        assert bc in candidates.itemText(2)
+        candidates.setCurrentIndex(2)
+        dialog.findChildren(QSpinBox)[0].setValue(1)
+
+    _respond(choose_other)
+    page.evaluate()
+    runs = [r for r in p.runs() if r["kind"] == "evaluation"]
+    assert len(runs) == 2, host.notices
+    assert [r["definition"]["source"]["job"] for r in runs] == [ppo, bc]
+    assert runs[0]["definition"]["scene_sha256"] == runs[1]["definition"]["scene_sha256"]
+    assert runs[1]["result"]["success"] and "平均成功用时" in host.notices[-1]
+    assert all(r["definition"]["state"]["protocol"] == initial["protocol"] for r in runs)
+    version = runs[1]["definition"]["policy_sha256"]
+    _select(qtbot, page.job_list, bc)
+    assert page._metric()["policy_sha256"] == version
+
+    def select_another_checkpoint(*args, **kwargs):
+        # Simulate the checkpoint shown in the background changing while the
+        # user enters a name. Publishing must preserve the version they saw.
+        page.select_checkpoint(page.history[0]["checkpoint"])
+        return "抓放", True
+
+    monkeypatch.setattr(QInputDialog, "getText", select_another_checkpoint)
+    page.publish()
+    lib = SkillLibrary(p.root / "skills")
+    assert lib.resolve("抓放").sha256 == version
+    host.switch("experiments")
+    host.page.select(runs[0]["id"], side=0)
+    host.page.select(runs[1]["id"], side=1)
+    assert host.page.chart.marker is None and host.page.cells[0][2].text() == "右侧"
+    assert version[:12] in host.page.headers[1].toolTip()
+    assert host.page.panes[1].frame["time"] == pytest.approx(8.2)
+    lite = archive.unpack(archive.export(p, tmp_path / "lite.vlab"), tmp_path / "lite")
+    assert not lite.runs() and not jobs.jobs(lite)
+    host.set_project(lite)
+
+    def run_skill(_host, entries):
+        assert version[:10] in entries[0][0]
+        entries[0][1]()
+
+    monkeypatch.setattr(actions, "popup", run_skill)
+    host.skills_menu()
+    host.set_playing(False)
+    replay = lite.run(host.ui["debug"])
+    assert replay["result"]["success"]
+    assert replay["definition"]["policy_sha256"] == version
+    assert replay["definition"]["state"]["scene"] == p.state()["scene"]
+    assert replay["definition"]["state"]["scene"] != initial["scene"]
+
+    # The older experiment remains reproducible after publishing a new active
+    # policy, including its exact job, selected demonstration and seed.
+    lib.publish("抓放", jobs.folder(p, ppo) / "policy.json")
+    archive_path = archive.export(p, tmp_path / "experiment.vlab", run=runs[1]["id"])
+    restored = archive.unpack(archive_path, tmp_path / "experiment")
+    migrated = SkillLibrary(restored.root / "skills")
+    assert migrated.resolve("抓放").sha256 != version
+    pinned = migrated.resolve("抓放", version)
+    saved = restored.run(runs[1]["id"])
+    assert archive.capabilities(restored)["playback"]
+    assert jobs.get_job(restored, bc)["progress"]["policy_sha256"] == pinned.sha256 == version
+    assert restored.run(demo)["labels"]["selected"] is False
+    assert jobs.get_job(restored, bc)["definition"]["demos"][0]["labels"]["selected"] is True
+    d = saved["definition"]
+    restored_run = Episode(
+        restored, policy=pinned.as_dict(), kind="evaluation", seed=d["seed"], state=d["state"]
+    ).finish()
+    repeat = restored.run(restored_run)
+    assert repeat["result"] == saved["result"] and repeat["frames"] == saved["frames"]
