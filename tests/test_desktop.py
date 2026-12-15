@@ -265,3 +265,26 @@ def test_human_only_protocol_confirmation(host, qtbot):
             dialog.reject()
     assert p.state()["protocol"]["version"] == 2
     assert p.run(prior["id"]) == prior
+
+
+def test_scrub_reuses_recorded_tracks_only_at_the_same_size(host, qtbot):
+    w = host
+    bar = w.page.timeline
+    before = bar.grab().toImage()
+    layer = bar._track_cache[1].cacheKey()
+    w.seek(7.8)
+    assert bar.grab().toImage() != before
+    assert bar._track_cache[1].cacheKey() == layer
+    w.toggle_agent()
+    qtbot.wait(70)
+    assert w.page.timeline is bar
+    bar.grab()
+    assert bar._track_cache[1].cacheKey() != layer
+    w.start_record()
+    try:
+        w.step()
+        qtbot.wait(70)
+        w.page.timeline.grab()
+        assert w.page.timeline._track_cache is None
+    finally:
+        w.stop_record()

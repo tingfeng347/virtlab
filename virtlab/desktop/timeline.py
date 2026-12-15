@@ -1,7 +1,7 @@
 """Interactive time ruler in simulation seconds, with true end-effector and jaw data."""
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from .common import icon, panel, tool
@@ -11,6 +11,7 @@ class Timeline(QWidget):
     def __init__(self, host):
         super().__init__()
         self.host = host
+        self._track_cache = None
         self.setMinimumHeight(76)
         self.setMouseTracking(True)
         self.setObjectName("timeline")
@@ -65,6 +66,57 @@ class Timeline(QWidget):
                 p.drawText(
                     QRectF(xx - 33, max(0, tick - 40), 66, 20), Qt.AlignCenter, f"{n // 10 * major} s"
                 )
+        # Recorded tracks are immutable. Keep the playhead and time labels
+        # live while avoiding a full path rasterization on every scrub.
+        if host.recording:
+            self._tracks(p, x, length, tick, row, duration)
+        else:
+            ratio = self.devicePixelRatioF()
+            key = (
+                id(data),
+                len(data),
+                duration,
+                host.selection,
+                host.other_robot,
+                self.width(),
+                height,
+                ratio,
+                self.font().key(),
+                host.prefs["lang"],
+                c["text"],
+                c["blue"],
+                c["muted"],
+            )
+            if self._track_cache is None or key != self._track_cache[0]:
+                image = QPixmap(self.size() * ratio)
+                image.setDevicePixelRatio(ratio)
+                image.fill(Qt.transparent)
+                brush = QPainter(image)
+                try:
+                    brush.setRenderHint(QPainter.Antialiasing)
+                    brush.setFont(self.font())
+                    self._tracks(brush, x, length, tick, row, duration)
+                finally:
+                    brush.end()
+                self._track_cache = (key, image)
+            p.drawPixmap(0, 0, self._track_cache[1])
+        p.setPen(QPen(QColor(active), 1.8))
+        p.drawLine(QPointF(px, 18), QPointF(px, tick + 2 * row))
+        p.setBrush(QColor(active))
+        p.drawEllipse(QPointF(px, tick - 6), 3.5, 3.5)
+        p.setPen(Qt.NoPen)
+        rect = QRectF(px - 32, 1, 64, 19) if t >= 100 else QRectF(px - 27, 1, 54, 19)
+        p.drawRoundedRect(rect, 4, 4)
+        font.setPixelSize(13)
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor(c["onAccent"]))
+        p.drawText(rect, Qt.AlignCenter, f"{t:.2f} s")
+        p.end()
+
+    def _tracks(self, p, x, length, tick, row, duration):
+        host = self.host
+        c, data, font = host.colors, host.frames, p.font()
         robot = host.other_robot
         tracks = [
             ("trending-up", host.t("末端轨迹", "Tool height"), "ee", c["blue"]),
@@ -136,19 +188,6 @@ class Timeline(QWidget):
                         ]
                     )
                 )
-        p.setPen(QPen(QColor(active), 1.8))
-        p.drawLine(QPointF(px, 18), QPointF(px, tick + 2 * row))
-        p.setBrush(QColor(active))
-        p.drawEllipse(QPointF(px, tick - 6), 3.5, 3.5)
-        p.setPen(Qt.NoPen)
-        rect = QRectF(px - 32, 1, 64, 19) if t >= 100 else QRectF(px - 27, 1, 54, 19)
-        p.drawRoundedRect(rect, 4, 4)
-        font.setPixelSize(13)
-        font.setBold(True)
-        p.setFont(font)
-        p.setPen(QColor(c["onAccent"]))
-        p.drawText(rect, Qt.AlignCenter, f"{t:.2f} s")
-        p.end()
 
 
 def bottom(host):
