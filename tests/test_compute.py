@@ -103,6 +103,35 @@ def test_auto_prioritizes_nvidia_and_preserves_numpy_baseline(monkeypatch):
     assert compute.select("auto")["device"] == "cuda:1"
 
 
+def test_missing_cuda_name_does_not_disqualify_other_devices(monkeypatch):
+    def name(index):
+        if index in (0, 2):
+            raise RuntimeError("Properties unavailable")
+        return "Card 1"
+
+    torch = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: True, device_count=lambda: 3, get_device_name=name),
+        version=SimpleNamespace(hip=None, cuda="13.2"),
+        backends=SimpleNamespace(),
+        __version__="2.15.0",
+    )
+    monkeypatch.setattr(compute.importlib, "import_module", lambda module: torch)
+    monkeypatch.setattr(compute.importlib.util, "find_spec", lambda key: None)
+
+    def check(key):
+        if key == "cuda:0":
+            raise RuntimeError("Cannot execute on this card")
+
+    monkeypatch.setattr(compute, "_check_updates", check)
+    report = compute.probe()
+    monkeypatch.setattr(compute, "devices", lambda: report)
+    assert compute.select("auto")["device"] == "cuda:1"
+    assert compute.select("cuda:1")["name"] == "Card 1"
+    assert compute.select("cuda:2")["name"] == "CUDA 2"
+    with pytest.raises(ValueError, match="Cannot execute"):
+        compute.select("cuda:0")
+
+
 def test_pinned_runtime_and_portable_cpu(monkeypatch):
     report = compute._cpu_only("No runtime")
     gpu = dict(device="npu:0", name="NPU", engine="torch", precision="float32", torch="2", runtime="2")

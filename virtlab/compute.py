@@ -76,8 +76,13 @@ def _candidates(torch, backend):
         api = getattr(torch, backend, None)
     if api and api.is_available():
         for i in range(api.device_count()):
-            name = api.get_device_name(i) if hasattr(api, "get_device_name") else backend.upper()
-            yield f"{backend}:{i}", str(name), str(version or backend)
+            # A missing display name must not discard other cards. Each ordinal
+            # still has to pass both optimizer checks before it can be selected.
+            try:
+                name = str(api.get_device_name(i))
+            except Exception:
+                name = f"{backend.upper()} {i}"
+            yield f"{backend}:{i}", name, str(version or backend)
 
 
 def _cpu_only(reason):
