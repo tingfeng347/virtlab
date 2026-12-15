@@ -1,0 +1,132 @@
+{
+  "status": "passed",
+  "check": "docs/模块与验证计划.md §2",
+  "commit": "24a6ed3",
+  "env": {
+    "os": "Darwin",
+    "arch": "arm64",
+    "python": "3.12.16",
+    "mujoco": "4.1.0",
+    "qt": "6.12.1",
+    "platform": "offscreen",
+    "display_hz": 60.0
+  },
+  "method": "Scripted per-step Teleop input, real Qt timers and MuJoCo. No physical controller or monitor.",
+  "control_hz": 50,
+  "sim_dt_s": 0.002,
+  "close_ramp_ticks": 40,
+  "release_ramp_ticks": 30,
+  "trials": [
+    {
+      "mode": "record",
+      "id": "EP_001",
+      "interval_ms": 17,
+      "wall_s": 10.142,
+      "camera_frames": 390,
+      "viewport_paints": 319,
+      "observer_hz": 38.46,
+      "max_gap_ticks": 4,
+      "rgb_only_hash_misses": 0,
+      "rgb_vs_multichannel_hash_diffs": 13
+    },
+    {
+      "mode": "replay",
+      "id": "EP_001",
+      "interval_ms": 125,
+      "wall_s": 10.018,
+      "camera_frames": 80,
+      "viewport_paints": 79,
+      "observer_hz": 7.99,
+      "max_gap_ticks": 7,
+      "rgb_only_hash_misses": 0,
+      "rgb_vs_multichannel_hash_diffs": 1
+    },
+    {
+      "mode": "record",
+      "id": "EP_002",
+      "interval_ms": 125,
+      "wall_s": 10.191,
+      "camera_frames": 80,
+      "viewport_paints": 79,
+      "observer_hz": 7.85,
+      "max_gap_ticks": 7,
+      "rgb_only_hash_misses": 0,
+      "rgb_vs_multichannel_hash_diffs": 3
+    },
+    {
+      "mode": "replay",
+      "id": "EP_002",
+      "interval_ms": 17,
+      "wall_s": 10.023,
+      "camera_frames": 361,
+      "viewport_paints": 291,
+      "observer_hz": 36.02,
+      "max_gap_ticks": 4,
+      "rgb_only_hash_misses": 0,
+      "rgb_vs_multichannel_hash_diffs": 15
+    }
+  ],
+  "event_seconds": {
+    "close_sent": 2.2,
+    "close_effective": 2.22,
+    "both_contact": 2.7,
+    "close_ramp_complete": 3.0,
+    "release_sent": 7.0,
+    "release_effective": 7.02,
+    "first_loss_of_bilateral_contact": 7.16,
+    "landing": 7.28,
+    "both_detached": 7.3
+  },
+  "shared_frame_sha256": "02809a6cc4bab429287b76db6f6dc28d1acc698a3d38a025bb21f7dd9bd43180",
+  "episodes": [
+    {
+      "id": "EP_001",
+      "count": 501,
+      "end_s": 10.0,
+      "outcome": "success",
+      "selected": true,
+      "segments": 2
+    },
+    {
+      "id": "EP_002",
+      "count": 501,
+      "end_s": 10.0,
+      "outcome": "success",
+      "selected": false,
+      "segments": 2
+    },
+    {
+      "id": "EP_003",
+      "count": 146,
+      "end_s": 2.9,
+      "outcome": "failure",
+      "selected": false,
+      "segments": 1
+    }
+  ],
+  "roundtrip": {
+    "format": "virtlab-dataset/1",
+    "image_size": [
+      384,
+      276
+    ],
+    "image_stride": 1,
+    "frames": 1148,
+    "commands": 1145,
+    "images_per_channel": 1148,
+    "displayed_rgb_verified": 911,
+    "rgb_only_replay_mismatches": 0,
+    "displayed_vs_multichannel_hash_diffs": 32,
+    "rgb_only_vs_multichannel_frames_differing": 36,
+    "max_pixels_changed_per_384x276_frame": 2,
+    "max_u8_level_delta": 1,
+    "rerendered_rgb_depth_id_samples": 1148,
+    "shared_rgb_depth_id_sha256": "da99fb2135608ab87b137e2db29e82c78071f10e77c877faf3ca0982e03edd12",
+    "all_frames_and_labels_equal": true,
+    "exact_contacts_and_joints": true,
+    "separate_terminal_frames": true,
+    "max_time_error_s": 1.000088900582341e-12,
+    "max_fk_error_m": 0.0,
+    "max_camera_extrinsic_error": 0.0
+  }
+}

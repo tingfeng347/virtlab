@@ -1,0 +1,152 @@
+[
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "init",
+      "--examples"
+    ],
+    "code": 0
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "status"
+    ],
+    "code": 0
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "edit",
+      "{\"bin\":{\"size\":[0.28,0.18,0.10]}}",
+      "--preview"
+    ],
+    "code": 0
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "branch",
+      "RUN_002",
+      "3.80",
+      "--offset",
+      "0",
+      "0.04"
+    ],
+    "code": 0
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "train",
+      "bc",
+      "--iterations",
+      "6",
+      "--seed",
+      "7",
+      "--wait"
+    ],
+    "code": 0
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "train",
+      "ppo",
+      "--iterations",
+      "8",
+      "--seed",
+      "42",
+      "--wait"
+    ],
+    "code": 0
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "evaluate",
+      "BC_001",
+      "--iteration",
+      "1",
+      "--seeds",
+      "20001",
+      "20002"
+    ],
+    "code": 0,
+    "results": [
+      "rim_collision",
+      "no_grasp"
+    ]
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "evaluate",
+      "BC_001",
+      "--seeds",
+      "20001",
+      "20002"
+    ],
+    "code": 0,
+    "results": [
+      "success",
+      "success"
+    ]
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "evaluate",
+      "PPO_002",
+      "--seeds",
+      "20001",
+      "20002"
+    ],
+    "code": 0,
+    "results": [
+      "success",
+      "success"
+    ]
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "dataset",
+      "build/demo.zip",
+      "EP_006",
+      "--stride",
+      "50"
+    ],
+    "code": 0
+  },
+  {
+    "command": [
+      "-p",
+      "build/cli-lab",
+      "pack",
+      "build/branch.vlab",
+      "--run",
+      "BR_002"
+    ],
+    "code": 0
+  },
+  {
+    "command": [
+      "-p",
+      "build/restored",
+      "unpack",
+      "build/branch.vlab"
+    ],
+    "code": 0
+  }
+]

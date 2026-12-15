@@ -1,0 +1,56 @@
+{
+  "passed": true,
+  "system": "macOS-27.2.1-arm64-arm-64bit",
+  "compute": {
+    "device": "mps",
+    "name": "Apple Metal",
+    "engine": "torch",
+    "precision": "float32",
+    "torch": "2.15.0",
+    "runtime": "MPS",
+    "requested": "mps"
+  },
+  "gradient_device": "mps:0",
+  "pinned_observations": false,
+  "workers": 2,
+  "train_seeds": [
+    7,
+    42,
+    113
+  ],
+  "episodes": [
+    "EP_001",
+    "EP_002",
+    "EP_003"
+  ],
+  "samples": 1500,
+  "updates": 80,
+  "loss_first": 0.13261687755584717,
+  "loss_last": 4.656951713144508e-09,
+  "test_seeds": [
+    20001,
+    20002,
+    20003,
+    20004
+  ],
+  "before": {
+    "successes": 0,
+    "reasons": {
+      "20001": "not_lifted",
+      "20002": "not_lifted",
+      "20003": "not_lifted",
+      "20004": "not_lifted"
+    },
+    "policy_sha256": "0f6c8bfb18994e943d1eaf55e20d62ef71eaa0e81ce9bc2c8d0a28fcc70be90a"
+  },
+  "after": {
+    "successes": 4,
+    "reasons": {
+      "20001": "success",
+      "20002": "success",
+      "20003": "success",
+      "20004": "success"
+    },
+    "policy_sha256": "d8720913a514d88af847bdf34f627e6551237ff5f1d08c32cc4f075735093455"
+  }
+}

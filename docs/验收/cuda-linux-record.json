@@ -1,0 +1,182 @@
+{
+  "root": "PyTorch + cu132 Linux x86_64 wheel files before adaptation of executable shebangs",
+  "entries": 18842,
+  "packages": [
+    {
+      "package": "cuda_bindings-13.4.4",
+      "files": 90,
+      "licenses": 1,
+      "record_sha256": "e07f3414d625cc8bbcd5a92ad49242b1fe8e3c8c3a2c305d487daa1524fdf249"
+    },
+    {
+      "package": "cuda_pathfinder-1.8.4",
+      "files": 40,
+      "licenses": 1,
+      "record_sha256": "6d682d4e514824885cedf40a9b690884653fb5c8061b8e579771d30ae1d49ace"
+    },
+    {
+      "package": "cuda_toolkit-13.2.2",
+      "files": 4,
+      "licenses": 0,
+      "record_sha256": "c5769f47ce5c908371395f91db9efb43d83d2547a141245d2baba55ef3df4ef8"
+    },
+    {
+      "package": "filelock-4.2.4",
+      "files": 29,
+      "licenses": 1,
+      "record_sha256": "9ddb91d987696c841aa3f68697dc8f1aefe4c247d12a638e9e6124c13d6bb176"
+    },
+    {
+      "package": "fsspec-2026.9.0",
+      "files": 63,
+      "licenses": 1,
+      "record_sha256": "f7b3713c1750221155b0601147f3b68a24f11e342dca818b5fd551f5ef88a74b"
+    },
+    {
+      "package": "jinja2-3.1.6",
+      "files": 32,
+      "licenses": 1,
+      "record_sha256": "4551b3fb657b85a9f01e961c0f8a235da65d758149b619400211964b3ac02bdc"
+    },
+    {
+      "package": "markupsafe-3.0.3",
+      "files": 12,
+      "licenses": 1,
+      "record_sha256": "3e96bcf1c73245c4ff9be34b7df22f705b615b7980b7b984fd2feba5032127b6"
+    },
+    {
+      "package": "mpmath-1.3.0",
+      "files": 93,
+      "licenses": 1,
+      "record_sha256": "09cbd04e87d0c5ab64aab08291b31883e4ea27e8d2c640710e0beb1995e86b9b"
+    },
+    {
+      "package": "networkx-3.7",
+      "files": 605,
+      "licenses": 1,
+      "record_sha256": "0403c7ac1516dc6dc03a4f0d8256c3b5d333c5721e6ab116c9f2b37fdeb6eb30"
+    },
+    {
+      "package": "nvidia_cublas-13.4.1.3",
+      "files": 15,
+      "licenses": 1,
+      "record_sha256": "44c2451791d1ef6d442f34acb126d96976ffc2209baf537b840530a45ea69f9b"
+    },
+    {
+      "package": "nvidia_cuda_cccl-13.3.4.3.1",
+      "files": 2293,
+      "licenses": 2,
+      "record_sha256": "666acb452dfb2a3efac05d822fb27e6fe42ca8db6ad97ac177a60799b9347232"
+    },
+    {
+      "package": "nvidia_cuda_cupti-13.2.86",
+      "files": 48,
+      "licenses": 1,
+      "record_sha256": "dcb321f663b91057ae617bc3ea7b67d1984aa2e9b5d3caa4684b6b29d28be82e"
+    },
+    {
+      "package": "nvidia_cuda_nvrtc-13.2.86",
+      "files": 9,
+      "licenses": 1,
+      "record_sha256": "741e33c0169f0ba93e335606bbd6c6e8f9a1351c41016ff8195830b7f99c9e4d"
+    },
+    {
+      "package": "nvidia_cuda_runtime-13.2.86",
+      "files": 100,
+      "licenses": 1,
+      "record_sha256": "905d51ef159d80355d2c840d9b7f503fa54f74e106834015135f136b6d39be71"
+    },
+    {
+      "package": "nvidia_cudnn_cu13-9.26.0.51",
+      "files": 34,
+      "licenses": 1,
+      "record_sha256": "e77cb3851b10fc5e9fc2dae1dc2071278e64140318c3768970b13675b96c2571"
+    },
+    {
+      "package": "nvidia_cufft-12.2.0.57",
+      "files": 13,
+      "licenses": 1,
+      "record_sha256": "95f980bd0411e127e3c26a75faf6f914e171e991226eb082a118c725d83f2a9e"
+    },
+    {
+      "package": "nvidia_cufile-1.17.1.22",
+      "files": 9,
+      "licenses": 1,
+      "record_sha256": "17fd2b42d741ec46cbf8c7cf4d8cad4dc082d4e17cd385020b1f4b2c98e39ebd"
+    },
+    {
+      "package": "nvidia_cusolver-12.2.0.11",
+      "files": 14,
+      "licenses": 1,
+      "record_sha256": "e723fc87b804171695ce588b6ad1468496e436aea4b9fd3f5237c4e9d66014e0"
+    },
+    {
+      "package": "nvidia_cusparse-12.7.10.12",
+      "files": 9,
+      "licenses": 1,
+      "record_sha256": "6c2142ae724653059c2dab0c784694a8fdeea8d5d27abfda404d03434faf6a64"
+    },
+    {
+      "package": "nvidia_cusparselt_cu13-0.8.1",
+      "files": 8,
+      "licenses": 1,
+      "record_sha256": "480e3b603f50baf809cc15509bd6e13283e6bd78836f43342c76a94da82aecf4"
+    },
+    {
+      "package": "nvidia_nccl_cu13-2.30.7",
+      "files": 63,
+      "licenses": 1,
+      "record_sha256": "8e1b92ca69680e436e51b9ff92c68aae5c0ff6c30a68fb8b35ab8bf122894881"
+    },
+    {
+      "package": "nvidia_nvjitlink-13.4.92",
+      "files": 8,
+      "licenses": 1,
+      "record_sha256": "a66d6c0d2885944fc4ef5952c0a00c7e975ea45eb20e5a4b54624b90de213b63"
+    },
+    {
+      "package": "nvidia_nvshmem_cu13-3.7.2",
+      "files": 95,
+      "licenses": 1,
+      "record_sha256": "f15906a774de9dd6a65b5dcbcfbe3033c496edb6a87ee2185ecaad834128550c"
+    },
+    {
+      "package": "nvidia_nvtx-13.2.86",
+      "files": 43,
+      "licenses": 1,
+      "record_sha256": "e4c3e7060f43e85cda0f9191cab39f3b174a02f870c12b176a653e19b427ad27"
+    },
+    {
+      "package": "setuptools-78.1.0",
+      "files": 515,
+      "licenses": 22,
+      "record_sha256": "a20628e88a72670896096c609d1c57e72bdc12276636a882e2dd78ce854fb9c0"
+    },
+    {
+      "package": "sympy-1.14.0",
+      "files": 1572,
+      "licenses": 2,
+      "record_sha256": "fd9e235b99110eb199fa240fa0620f01c1bf229f32f68e7faf0ed7e3eb31ed7e"
+    },
+    {
+      "package": "torch-2.15.0+cu132",
+      "files": 12418,
+      "licenses": 65,
+      "record_sha256": "2a9dbe352f27dca588d01761da9fc39fe25b9732b3bf67745d7a06352de676d7"
+    },
+    {
+      "package": "triton-3.9.0",
+      "files": 602,
+      "licenses": 1,
+      "record_sha256": "59469c6f9d107ed37d12c72c2a0d6f4a41306d315e2e1a6c70b2b999025b3da6"
+    },
+    {
+      "package": "typing_extensions-4.16.0",
+      "files": 6,
+      "licenses": 1,
+      "record_sha256": "9e07fea845cac76293d927afa7157a14ecba39b318bc8af236b8de530b7656c1"
+    }
+  ],
+  "no_digests": [],
+  "errors": []
+}

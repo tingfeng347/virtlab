@@ -1,0 +1,65 @@
+{
+  "example": {
+    "branch": "BR_001",
+    "debug": "RUN_002",
+    "demo": "EP_006",
+    "guide": true,
+    "original": "RUN_002",
+    "reference": "RUN_001"
+  },
+  "debug_branch": {
+    "parent": "RUN_002",
+    "time": 3.8,
+    "result": "success"
+  },
+  "reopened": {
+    "job": "BC_001",
+    "iterations": 6,
+    "selected": 1
+  },
+  "formal": [
+    {
+      "run": "RUN_003",
+      "success": false,
+      "source": {
+        "file": "initial.json",
+        "iteration": 0,
+        "job": "BC_001",
+        "policy_sha256": "da241f84373711617216ecb1c328868c348cd5ac091dbaf5dd099b02502111a9"
+      }
+    },
+    {
+      "run": "RUN_004",
+      "success": true,
+      "source": {
+        "file": "checkpoints/step_000006.json",
+        "iteration": 6,
+        "job": "BC_001",
+        "policy_sha256": "1f5e0925c0ded5cd853527c7dc2a34c80a898b14701298e1936e393fd49ef0a9"
+      }
+    }
+  ],
+  "reopened_formal": {
+    "left": "RUN_003",
+    "right": "RUN_004",
+    "time": 6.5
+  },
+  "skill_reuse": [
+    {
+      "id": "RUN_001",
+      "version": "dca26f22324c418f56948b9137843637b04d4eac9af328eccd987d0f8b4b40de",
+      "reason": "rim_collision"
+    },
+    {
+      "id": "RUN_002",
+      "version": "1f5e0925c0ded5cd853527c7dc2a34c80a898b14701298e1936e393fd49ef0a9",
+      "reason": "success"
+    }
+  ],
+  "alerts": [
+    "已保存技能 · 拾取和放置 · dca26f22324c",
+    "已保存技能 · 拾取和放置 · 1f5e0925c0de",
+    "BC_001 · 训练前   0/1   ·   RUN_003\n测试种子 20001\n失败原因 no_grasp × 1\n\nBC_001 · step_007236   1/1   ·   RUN_004\n测试种子 20001\n平均成功用时 7.80 s",
+    "已验证项目包"
+  ]
+}

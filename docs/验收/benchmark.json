@@ -1,0 +1,118 @@
+{
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.12.16",
+  "mujoco": "4.1.0",
+  "pyside": "6.12.1",
+  "runs": {
+    "panda/physics": {
+      "repeats": 7,
+      "simulated_seconds": 10,
+      "physics_dt": 0.002,
+      "control_calls": 500,
+      "median_seconds": 0.0984,
+      "steps_per_second": 50788,
+      "real_time_factor": 101.58,
+      "peak_rss_mib": 330.6
+    },
+    "panda/debug": {
+      "window": [
+        1586,
+        992
+      ],
+      "qt_platform": "offscreen",
+      "quality": "high",
+      "render_sizes": [
+        [
+          976,
+          683
+        ]
+      ],
+      "side_camera": true,
+      "samples": 120,
+      "median_ms": 16.58,
+      "p95_ms": 20.64,
+      "mean_updates_per_second": 58.11,
+      "peak_rss_mib": 719.0
+    },
+    "panda/experiments": {
+      "window": [
+        1586,
+        992
+      ],
+      "qt_platform": "offscreen",
+      "quality": "high",
+      "render_sizes": [
+        [
+          486,
+          440
+        ],
+        [
+          486,
+          440
+        ]
+      ],
+      "side_camera": false,
+      "samples": 120,
+      "median_ms": 16.72,
+      "p95_ms": 17.86,
+      "mean_updates_per_second": 59.55,
+      "peak_rss_mib": 843.6
+    },
+    "go2/physics": {
+      "repeats": 7,
+      "simulated_seconds": 4,
+      "physics_dt": 0.002,
+      "control_calls": 200,
+      "median_seconds": 0.05,
+      "steps_per_second": 40025,
+      "real_time_factor": 80.05,
+      "peak_rss_mib": 313.9
+    },
+    "go2/debug": {
+      "window": [
+        1586,
+        992
+      ],
+      "qt_platform": "offscreen",
+      "quality": "high",
+      "render_sizes": [
+        [
+          976,
+          683
+        ]
+      ],
+      "side_camera": false,
+      "samples": 120,
+      "median_ms": 13.49,
+      "p95_ms": 17.3,
+      "mean_updates_per_second": 73.56,
+      "peak_rss_mib": 842.5
+    },
+    "go2/experiments": {
+      "window": [
+        1586,
+        992
+      ],
+      "qt_platform": "offscreen",
+      "quality": "high",
+      "render_sizes": [
+        [
+          486,
+          440
+        ],
+        [
+          486,
+          440
+        ]
+      ],
+      "side_camera": false,
+      "samples": 120,
+      "median_ms": 20.61,
+      "p95_ms": 29.68,
+      "mean_updates_per_second": 46.89,
+      "peak_rss_mib": 841.5
+    }
+  },
+  "cpu": "Apple M5",
+  "memory_bytes": 17179869184
+}

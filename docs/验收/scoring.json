@@ -1,0 +1,465 @@
+{
+  "environment": {
+    "virtlab": "0.1.0",
+    "mujoco": "4.1.0",
+    "machine": "arm64",
+    "system": "Darwin",
+    "python": "3.12.16"
+  },
+  "formal": {
+    "fixture": "Hand-authored trajectory in BC format",
+    "sha256": "f545ba3a76c5c6ecd7b824db7d34f23798c2f295f25a5b22c07023fb66c88e8b",
+    "trials": [
+      {
+        "id": "RUN_001",
+        "seed": 20001,
+        "collision": false,
+        "completion_time": null,
+        "duration": 10.0,
+        "energy": 64.34767210760751,
+        "initial_z": 0.02,
+        "inside": true,
+        "lifted": true,
+        "peak_height": 0.1925652900867143,
+        "position_error": 0.0012772549990575119,
+        "reason": "early_release",
+        "released": true,
+        "stable": 0.0,
+        "success": false,
+        "touch": true,
+        "first_release": {
+          "time": 6.04,
+          "height": 0.19538995642771917,
+          "inside": false
+        }
+      },
+      {
+        "id": "RUN_002",
+        "seed": 20002,
+        "collision": false,
+        "completion_time": null,
+        "duration": 10.0,
+        "energy": 59.95377346381069,
+        "initial_z": 0.02,
+        "inside": true,
+        "lifted": true,
+        "peak_height": 0.19496068861457388,
+        "position_error": 0.0014511000628303578,
+        "reason": "early_release",
+        "released": true,
+        "stable": 0.0,
+        "success": false,
+        "touch": true,
+        "first_release": {
+          "time": 6.04,
+          "height": 0.19779681451060901,
+          "inside": false
+        }
+      },
+      {
+        "id": "RUN_003",
+        "seed": 20003,
+        "collision": false,
+        "completion_time": null,
+        "duration": 10.0,
+        "energy": 66.9143760802282,
+        "initial_z": 0.02,
+        "inside": true,
+        "lifted": true,
+        "peak_height": 0.19264616472368115,
+        "position_error": 0.0024393652704833334,
+        "reason": "early_release",
+        "released": true,
+        "stable": 0.0,
+        "success": false,
+        "touch": true,
+        "first_release": {
+          "time": 6.04,
+          "height": 0.19547014260665693,
+          "inside": false
+        }
+      }
+    ],
+    "branch": {
+      "id": "BR_001",
+      "parent": "RUN_001",
+      "from": 7,
+      "result": {
+        "collision": false,
+        "completion_time": 9.6,
+        "duration": 10.0,
+        "energy": 101.27108118485705,
+        "initial_z": 0.02,
+        "inside": true,
+        "lifted": true,
+        "peak_height": 0.1925652900867143,
+        "position_error": 0.0016295704472968793,
+        "reason": "success",
+        "released": true,
+        "stable": 0.9000000000000005,
+        "success": true,
+        "touch": true
+      }
+    },
+    "bundle": "release.vlab",
+    "verified": "Exact recordings, replayed frames and recomputed scores for both runs"
+  },
+  "default_physics": {
+    "throw": {
+      "events": {
+        "first_finger": {
+          "time": 2.72,
+          "height": 0.02001955999646686,
+          "inside": false,
+          "contacts": 131
+        },
+        "in_bin_on_floor": {
+          "time": 6.2,
+          "height": 0.026102389619564462,
+          "inside": true,
+          "contacts": 8
+        }
+      },
+      "releases": [
+        {
+          "time": 6.04,
+          "height": 0.19750432461168865,
+          "inside": false,
+          "contacts": 0
+        }
+      ],
+      "result": {
+        "initial_z": 0.02,
+        "peak_height": 0.18714277371989563,
+        "lifted": true,
+        "released": true,
+        "inside": true,
+        "stable": 0.0,
+        "collision": false,
+        "position_error": 0.0022629293556839973,
+        "touch": true,
+        "energy": 63.635996559386975,
+        "completion_time": null,
+        "success": false,
+        "reason": "early_release"
+      }
+    },
+    "pinch_only": {
+      "events": {
+        "first_finger": {
+          "time": 2.72,
+          "height": 0.02001955999646686,
+          "inside": false,
+          "contacts": 131
+        },
+        "in_bin_on_floor": {
+          "time": 6.2,
+          "height": 0.026102389619564462,
+          "inside": true,
+          "contacts": 8
+        },
+        "second_grasp": {
+          "time": 7.379999999999,
+          "height": 0.027964070031166723,
+          "inside": true,
+          "contacts": 139
+        }
+      },
+      "releases": [
+        {
+          "time": 6.04,
+          "height": 0.19750432461168865,
+          "inside": false,
+          "contacts": 0
+        }
+      ],
+      "result": {
+        "initial_z": 0.02,
+        "peak_height": 0.18714277371989563,
+        "lifted": true,
+        "released": true,
+        "inside": true,
+        "stable": 0.0,
+        "collision": false,
+        "position_error": 0.0013750314646966254,
+        "touch": true,
+        "energy": 82.44705595377563,
+        "completion_time": null,
+        "success": false,
+        "reason": "early_release"
+      }
+    },
+    "lift_and_replace": {
+      "events": {
+        "first_finger": {
+          "time": 2.72,
+          "height": 0.02001955999646686,
+          "inside": false,
+          "contacts": 131
+        },
+        "in_bin_on_floor": {
+          "time": 6.2,
+          "height": 0.026102389619564462,
+          "inside": true,
+          "contacts": 8
+        },
+        "second_grasp": {
+          "time": 7.379999999999,
+          "height": 0.027964070031166723,
+          "inside": true,
+          "contacts": 139
+        },
+        "exit_after_contact": {
+          "time": 8.039999999999,
+          "height": 0.08027162895295956,
+          "inside": false,
+          "contacts": 131
+        }
+      },
+      "releases": [
+        {
+          "time": 6.04,
+          "height": 0.19750432461168865,
+          "inside": false,
+          "contacts": 0
+        },
+        {
+          "time": 9.04,
+          "height": 0.02799616722912733,
+          "inside": true,
+          "contacts": 8
+        }
+      ],
+      "result": {
+        "initial_z": 0.02,
+        "peak_height": 0.18714277371989563,
+        "lifted": true,
+        "released": true,
+        "inside": true,
+        "stable": 0.9800000000000005,
+        "collision": false,
+        "position_error": 0.0001026797965897025,
+        "touch": true,
+        "energy": 100.18973358997799,
+        "completion_time": 9.52,
+        "success": true,
+        "reason": "success"
+      }
+    },
+    "late_throw": {
+      "events": {
+        "first_finger": {
+          "time": 2.72,
+          "height": 0.02001955999646686,
+          "inside": false,
+          "contacts": 131
+        },
+        "in_bin_on_floor": {
+          "time": 7.239999999999,
+          "height": 0.027893989217331334,
+          "inside": true,
+          "contacts": 11
+        },
+        "second_grasp": {
+          "time": 7.939999999999,
+          "height": 0.02799015784981379,
+          "inside": true,
+          "contacts": 139
+        },
+        "exit_after_contact": {
+          "time": 8.52,
+          "height": 0.08168675068705854,
+          "inside": false,
+          "contacts": 131
+        }
+      },
+      "releases": [
+        {
+          "time": 7.339999999999,
+          "height": 0.027996197958559496,
+          "inside": true,
+          "contacts": 8
+        },
+        {
+          "time": 9.0,
+          "height": 0.15857155433692785,
+          "inside": false,
+          "contacts": 0
+        }
+      ],
+      "result": {
+        "initial_z": 0.02,
+        "peak_height": 0.18714277371989563,
+        "lifted": true,
+        "released": true,
+        "inside": true,
+        "stable": 0.0,
+        "collision": false,
+        "position_error": 0.00163003516230943,
+        "touch": true,
+        "energy": 94.33843070060563,
+        "completion_time": null,
+        "success": false,
+        "reason": "early_release"
+      }
+    }
+  },
+  "edited_scene": {
+    "patch": {
+      "spare": {
+        "position": [
+          0.53,
+          0,
+          0.062
+        ],
+        "size": [
+          0.18,
+          0.257,
+          0.124
+        ],
+        "fixed": true
+      },
+      "cube": {
+        "position": [
+          0.53,
+          0,
+          0.144
+        ]
+      }
+    },
+    "push_one": {
+      "events": {
+        "first_finger": {
+          "time": 2.0,
+          "height": 0.1440597472829945,
+          "inside": false,
+          "contacts": 1
+        },
+        "in_bin_on_floor": {
+          "time": 3.1,
+          "height": 0.027968108470294892,
+          "inside": true,
+          "contacts": 8
+        }
+      },
+      "releases": [],
+      "result": {
+        "initial_z": 0.144,
+        "peak_height": 0.00040406382153987397,
+        "lifted": false,
+        "released": false,
+        "inside": true,
+        "stable": 0.0,
+        "collision": false,
+        "position_error": 0.041962527567558416,
+        "touch": false,
+        "energy": 34.411658933652305,
+        "completion_time": null,
+        "success": false,
+        "reason": "no_grasp"
+      }
+    },
+    "push_two": {
+      "events": {
+        "first_finger": {
+          "time": 2.0,
+          "height": 0.1440706967235578,
+          "inside": false,
+          "contacts": 131
+        },
+        "in_bin_on_floor": {
+          "time": 3.06,
+          "height": 0.03418486961753873,
+          "inside": true,
+          "contacts": 8
+        }
+      },
+      "releases": [],
+      "result": {
+        "initial_z": 0.144,
+        "peak_height": 0.0006634691306474927,
+        "lifted": false,
+        "released": false,
+        "inside": true,
+        "stable": 0.0,
+        "collision": false,
+        "position_error": 0.05787188166913544,
+        "touch": true,
+        "energy": 24.809816958276144,
+        "completion_time": null,
+        "success": false,
+        "reason": "not_lifted"
+      }
+    }
+  },
+  "low_damping_stress": {
+    "modified_floor": {
+      "solref": [
+        0.025,
+        0.05
+      ],
+      "priority": 2
+    },
+    "events": {
+      "first_finger": {
+        "time": 2.72,
+        "height": 0.02001955999646686,
+        "inside": false,
+        "contacts": 131
+      },
+      "in_bin_on_floor": {
+        "time": 6.24,
+        "height": 0.04440012349189794,
+        "inside": true,
+        "contacts": 8
+      },
+      "exit_after_contact": {
+        "time": 6.26,
+        "height": 0.08808650927252595,
+        "inside": false,
+        "contacts": 0
+      }
+    },
+    "releases": [
+      {
+        "time": 6.04,
+        "height": 0.27883253946781966,
+        "inside": false,
+        "contacts": 0
+      }
+    ],
+    "result": {
+      "initial_z": 0.02,
+      "peak_height": 0.2896527528594339,
+      "lifted": true,
+      "released": true,
+      "inside": false,
+      "stable": 0.0,
+      "collision": false,
+      "position_error": 0.2640927309549577,
+      "touch": true,
+      "energy": 62.732236071214025,
+      "completion_time": null,
+      "success": false,
+      "reason": "outside_bin"
+    }
+  },
+  "synthetic_events": {
+    "fixture": "Outside the bin one finger remains in contact, then gap is exactly 47 mm. First clear opening is inside.",
+    "result": {
+      "initial_z": 0.02,
+      "peak_height": 0.09999999999999999,
+      "lifted": true,
+      "released": true,
+      "inside": true,
+      "stable": 0.5,
+      "collision": false,
+      "position_error": 0.0,
+      "touch": true,
+      "energy": 0.0,
+      "completion_time": 0.8,
+      "success": true,
+      "reason": "success"
+    }
+  }
+}

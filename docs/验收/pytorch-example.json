@@ -1,0 +1,42 @@
+{
+  "torch": "2.15.0",
+  "camera": "camera",
+  "demonstration": [
+    "EP_006"
+  ],
+  "samples": 500,
+  "image_action_pairs": 10,
+  "test_seeds": [
+    20001,
+    20002,
+    20003,
+    20004
+  ],
+  "policies": {
+    "BC_001": {
+      "job": "BC_001",
+      "iteration": 6,
+      "file": "policy.json",
+      "policy_sha256": "1f5e0925c0ded5cd853527c7dc2a34c80a898b14701298e1936e393fd49ef0a9",
+      "results": [
+        "success",
+        "success",
+        "success",
+        "success"
+      ]
+    },
+    "PPO_003": {
+      "job": "PPO_003",
+      "iteration": 14,
+      "file": "policy.json",
+      "policy_sha256": "e326ecaf740d01f074319ad96715a1fdc1934ca8b8fc4afe126d41756ca6bee3",
+      "results": [
+        "success",
+        "success",
+        "success",
+        "success"
+      ]
+    }
+  },
+  "sha256": "18ae89c835f82074ea9dd3dac1695a685ae74ebed16059129f8ebfea11f54c68"
+}

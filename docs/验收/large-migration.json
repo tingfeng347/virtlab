@@ -1,0 +1,11 @@
+{
+  "scenario": "One real PPO iteration, duplicate files to simulate a long checkpoint directory, not extra training",
+  "entries": 10003,
+  "uncompressed_bytes": 19087985,
+  "checkpoint_files_read": 10000,
+  "trajectory_metrics_preserved": true,
+  "policy_matches": true,
+  "upload_preflight": true,
+  "byte_and_count_refusal_preserve_original": true,
+  "bundle_sha256": "09f011ddca69f41641b71b1e1592a2870b9b6c8befd5877c7df6ee79dc8ba540"
+}

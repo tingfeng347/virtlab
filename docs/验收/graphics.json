@@ -1,0 +1,213 @@
+{
+  "hardware": {
+    "system": "Darwin",
+    "architecture": "arm64",
+    "physics": "MuJoCo · CPU",
+    "graphics": {
+      "available": true,
+      "rgb": true,
+      "depth": true,
+      "segmentation": true,
+      "backend": "cgl",
+      "vendor": "Apple",
+      "renderer": "Apple M5",
+      "version": "2.1 Metal - 91.7",
+      "software": false,
+      "max_samples": 8,
+      "requested_msaa": 4,
+      "msaa": 4
+    },
+    "training": {
+      "devices": [
+        {
+          "device": "cpu",
+          "name": "CPU",
+          "precision": "float64",
+          "engine": "numpy"
+        }
+      ],
+      "unavailable": {
+        "cuda": "Optional PyTorch runtime is not installed",
+        "rocm": "Optional PyTorch runtime is not installed",
+        "xpu": "Optional PyTorch runtime is not installed",
+        "mps": "Optional PyTorch runtime is not installed",
+        "npu": "Optional PyTorch runtime is not installed"
+      }
+    }
+  },
+  "hardware-off": {
+    "system": "Darwin",
+    "architecture": "arm64",
+    "physics": "MuJoCo · CPU",
+    "graphics": {
+      "available": false,
+      "rgb": false,
+      "depth": false,
+      "segmentation": false,
+      "backend": "off",
+      "error": "OpenGL unavailable (MUJOCO_GL='off')"
+    },
+    "training": {
+      "devices": [
+        {
+          "device": "cpu",
+          "name": "CPU",
+          "precision": "float64",
+          "engine": "numpy"
+        }
+      ],
+      "unavailable": {
+        "cuda": "Optional PyTorch runtime is not installed",
+        "rocm": "Optional PyTorch runtime is not installed",
+        "xpu": "Optional PyTorch runtime is not installed",
+        "mps": "Optional PyTorch runtime is not installed",
+        "npu": "Optional PyTorch runtime is not installed"
+      }
+    }
+  },
+  "msaa": [
+    {
+      "backend": "cgl",
+      "vendor": "Apple",
+      "renderer": "Apple M5",
+      "version": "2.1 Metal - 91.7",
+      "software": false,
+      "max_samples": 8,
+      "available": true,
+      "requested_msaa": 8,
+      "msaa": 8,
+      "pixel": [
+        255,
+        0,
+        0
+      ],
+      "metric_depth": 1.400002360343933,
+      "segment": 1,
+      "microseconds_per_context_query": 7.714582956396043
+    },
+    {
+      "backend": "cgl",
+      "vendor": "Apple",
+      "renderer": "Apple M5",
+      "version": "2.1 Metal - 91.7",
+      "software": false,
+      "max_samples": 8,
+      "available": true,
+      "requested_msaa": 4,
+      "msaa": 4,
+      "pixel": [
+        255,
+        0,
+        0
+      ],
+      "metric_depth": 1.400002360343933,
+      "segment": 1,
+      "microseconds_per_context_query": 7.099874899722636
+    },
+    {
+      "backend": "cgl",
+      "vendor": "Apple",
+      "renderer": "Apple M5",
+      "version": "2.1 Metal - 91.7",
+      "software": false,
+      "max_samples": 8,
+      "available": true,
+      "requested_msaa": 2,
+      "msaa": 2,
+      "pixel": [
+        255,
+        0,
+        0
+      ],
+      "metric_depth": 1.400002360343933,
+      "segment": 1,
+      "microseconds_per_context_query": 6.1456660041585565
+    },
+    {
+      "backend": "cgl",
+      "vendor": "Apple",
+      "renderer": "Apple M5",
+      "version": "2.1 Metal - 91.7",
+      "software": false,
+      "max_samples": 8,
+      "available": true,
+      "requested_msaa": 0,
+      "msaa": 0,
+      "pixel": [
+        255,
+        0,
+        0
+      ],
+      "metric_depth": 1.400002360343933,
+      "segment": 1,
+      "microseconds_per_context_query": 7.622124976478517
+    }
+  ],
+  "desktop-off": {
+    "graphics": {
+      "available": false
+    },
+    "probe": {
+      "available": false,
+      "rgb": false,
+      "depth": false,
+      "segmentation": false,
+      "backend": "off",
+      "error": "OpenGL unavailable (MUJOCO_GL='off')"
+    },
+    "camera": "相机预览不可用",
+    "tooltip": "OpenGL unavailable (MUJOCO_GL='off')",
+    "viewport": "视口无法显示 · OpenGL unavailable (MUJOCO_GL='off')",
+    "pages": [
+      "scene",
+      "debug",
+      "datasets",
+      "experiments",
+      "training",
+      "debug"
+    ],
+    "recorded_frames": 2
+  },
+  "glfw": {
+    "available": true,
+    "rgb": true,
+    "depth": true,
+    "segmentation": true,
+    "backend": "glfw",
+    "vendor": "Apple",
+    "renderer": "Apple M5",
+    "version": "2.1 Metal - 91.7",
+    "software": false,
+    "max_samples": 8,
+    "requested_msaa": 4,
+    "msaa": 4
+  },
+  "garbage": {
+    "available": false,
+    "rgb": false,
+    "depth": false,
+    "segmentation": false,
+    "backend": "garbage",
+    "error": "invalid value for environment variable MUJOCO_GL: garbage"
+  },
+  "commit": "837acf53d8526b7da526087af8674a30ecf3901b",
+  "coverage": {
+    "hardware": [
+      "Apple M5"
+    ],
+    "mocked": [
+      "Linux display selection",
+      "driver MSAA limits",
+      "rejected contexts",
+      "corrupted readback"
+    ],
+    "unverified": [
+      "NVIDIA",
+      "AMD",
+      "Intel",
+      "Windows",
+      "Linux runtime"
+    ]
+  },
+  "tests": "91 passed in 49.94s"
+}

@@ -1,0 +1,17 @@
+{
+  "passed": false,
+  "stage": "runtime",
+  "device": "cuda:0",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.12.16",
+  "runtime": {
+    "device": "cuda:0",
+    "torch": "2.15.0",
+    "torch_cuda": null,
+    "torch_hip": null,
+    "torch_cuda_is_available": false,
+    "visible_devices": 0,
+    "error": "RuntimeError: This build of PyTorch has no NVIDIA CUDA runtime"
+  },
+  "error": "RuntimeError: This build of PyTorch has no NVIDIA CUDA runtime"
+}

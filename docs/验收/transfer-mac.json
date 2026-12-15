@@ -1,0 +1,56 @@
+{
+  "source": {
+    "virtlab": "0.1.0",
+    "mujoco": "4.1.0",
+    "machine": "arm64",
+    "system": "Darwin",
+    "python": "3.12.16",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "numpy": "2.5.5",
+    "torch_installed": true
+  },
+  "files": {
+    "branch": "73993854cb8bcc7df9d370f78e0257bd1dbb564d4e0e364dcbb1d4d02c98092d",
+    "cpu": "edae4ba7fd890d5bbaa17cddba84b07f5e2970361322d09aee01fecaa3d50feb",
+    "mps": "470ff10750f980246a2634531cca2110737bd871896cb9ae9a06eaf0d4c8168d",
+    "go2": "1255336ebf11b6268c706cbd179f5e26075473a4e620bfd7b068204f9df27c03"
+  },
+  "branch": {
+    "fork_s": 3.8,
+    "reasons": [
+      "rim_collision",
+      "success"
+    ]
+  },
+  "cpu": {
+    "iteration": 5,
+    "compute": {
+      "device": "cpu",
+      "engine": "numpy",
+      "name": "CPU",
+      "precision": "float64",
+      "requested": "cpu"
+    },
+    "evaluation": {
+      "101": "success",
+      "102": "success"
+    }
+  },
+  "mps": {
+    "iteration": 6,
+    "compute": {
+      "device": "mps",
+      "engine": "torch",
+      "name": "Apple Metal",
+      "precision": "float32",
+      "requested": "mps",
+      "runtime": "MPS",
+      "torch": "2.15.0"
+    },
+    "evaluation": {
+      "101": "success",
+      "102": "success"
+    }
+  },
+  "go2": "standing"
+}

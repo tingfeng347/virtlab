@@ -1,0 +1,45 @@
+{
+  "empty_dataset_play": false,
+  "demo": "EP_001",
+  "branch_demo": {
+    "ui_original": "EP_001",
+    "ui_branch": "BR_001",
+    "tree": [
+      "root",
+      "group:EP_001",
+      "EP_001",
+      "BR_001"
+    ],
+    "marker": 3.8,
+    "available": [
+      "EP_001",
+      "BR_001"
+    ]
+  },
+  "imported_demo_branch": {
+    "branch": "BR_001",
+    "mode": "experiments",
+    "original": "EP_001"
+  },
+  "cp_at_end": 10.0,
+  "branch_terminal": {
+    "before": 3,
+    "after": 3
+  },
+  "policy_loader": {
+    "version": "249209451c0058ef7372169972b2b009a3503b4227e3a8c6e2b33802cf76cee6",
+    "expected": "249209451c0058ef7372169972b2b009a3503b4227e3a8c6e2b33802cf76cee6",
+    "raw_keys": [
+      "algorithm",
+      "duration",
+      "format",
+      "interface",
+      "iteration",
+      "training_id",
+      "weights"
+    ]
+  },
+  "alerts": [
+    "已到运行终点，请选择更早的保存点。"
+  ]
+}

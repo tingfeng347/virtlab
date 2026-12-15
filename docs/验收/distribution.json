@@ -1,0 +1,526 @@
+{
+  "version": "0.1.0",
+  "sha256": "03c40df64d49b0576732c14a3847f08651eb33ff18ae361fed055ed46002804b",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "bytes": 232799220,
+  "tutorial": {
+    "runs": 11,
+    "jobs": {
+      "BC_001": "completed",
+      "PPO_002": "completed",
+      "PPO_003": "completed"
+    },
+    "protocol": {
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "release_in_bin": true,
+      "stable_time": 0.5,
+      "timeout": 10.0,
+      "version": 1
+    }
+  },
+  "modeler_preview": {
+    "base": 1,
+    "conflicts": [],
+    "diff": [
+      [
+        "bin.size",
+        [
+          0.24,
+          0.18,
+          0.1
+        ],
+        [
+          0.28,
+          0.18,
+          0.1
+        ]
+      ]
+    ],
+    "errors": []
+  },
+  "branch": {
+    "RUN_002": "rim_collision",
+    "BR_002": "success"
+  },
+  "worker": {
+    "id": "BC_001",
+    "iterations": 6,
+    "independent_trials": [
+      {
+        "id": "RUN_003",
+        "seed": 20001,
+        "collision": false,
+        "completion_time": 7.799999999999,
+        "duration": 10.0,
+        "energy": 95.93736890897324,
+        "initial_z": 0.02,
+        "inside": true,
+        "lifted": true,
+        "peak_height": 0.18805179284422682,
+        "position_error": 0.0013486722341093727,
+        "reason": "success",
+        "released": true,
+        "stable": 2.700000000000002,
+        "success": true,
+        "touch": true
+      },
+      {
+        "id": "RUN_004",
+        "seed": 20002,
+        "collision": false,
+        "completion_time": 7.799999999999,
+        "duration": 10.0,
+        "energy": 91.74640545128088,
+        "initial_z": 0.02,
+        "inside": true,
+        "lifted": true,
+        "peak_height": 0.18820848235905716,
+        "position_error": 0.002759587954546417,
+        "reason": "success",
+        "released": true,
+        "stable": 2.700000000000002,
+        "success": true,
+        "touch": true
+      }
+    ]
+  },
+  "migration": "matching evaluation",
+  "migrated_job_evaluations": [
+    "RUN_003",
+    "RUN_004"
+  ],
+  "dataset_samples": 4,
+  "sample_indices": [
+    0,
+    213,
+    426,
+    500
+  ],
+  "hardware": {
+    "system": "Darwin",
+    "architecture": "arm64",
+    "physics": "MuJoCo · CPU",
+    "graphics": {
+      "available": true,
+      "rgb": true,
+      "depth": true,
+      "segmentation": true,
+      "backend": "cgl",
+      "vendor": "Apple",
+      "renderer": "Apple M5",
+      "version": "2.1 Metal - 91.7",
+      "software": false,
+      "max_samples": 8,
+      "requested_msaa": 4,
+      "msaa": 4
+    },
+    "training": {
+      "devices": [
+        {
+          "device": "cpu",
+          "name": "CPU",
+          "precision": "float64",
+          "engine": "numpy"
+        },
+        {
+          "device": "mps",
+          "name": "Apple Metal",
+          "engine": "torch",
+          "precision": "float32",
+          "torch": "2.15.0",
+          "runtime": "MPS"
+        },
+        {
+          "device": "torch:cpu",
+          "name": "PyTorch CPU",
+          "engine": "torch",
+          "precision": "float32",
+          "torch": "2.15.0",
+          "runtime": "CPU"
+        }
+      ],
+      "unavailable": {
+        "cuda": "No compatible runtime or device",
+        "rocm": "No compatible runtime or device",
+        "xpu": "No compatible runtime or device",
+        "npu": "No compatible runtime or device"
+      }
+    }
+  },
+  "accelerator": {
+    "BC_002": {
+      "device": "mps",
+      "updates": 6,
+      "torch_policy_sha256": "b8e4cad9a073c045d0ce274b358df84d43f0e7d3f9c3874de24a958d1ed51699",
+      "torch_replay": [
+        {
+          "id": "RUN_009",
+          "seed": 20001,
+          "collision": false,
+          "completion_time": 7.799999999999,
+          "duration": 10.0,
+          "energy": 95.93736877685397,
+          "initial_z": 0.02,
+          "inside": true,
+          "lifted": true,
+          "peak_height": 0.18805179287228413,
+          "position_error": 0.001348675564274215,
+          "reason": "success",
+          "released": true,
+          "stable": 2.700000000000002,
+          "success": true,
+          "touch": true
+        },
+        {
+          "id": "RUN_010",
+          "seed": 20002,
+          "collision": false,
+          "completion_time": 7.799999999999,
+          "duration": 10.0,
+          "energy": 91.74640445273654,
+          "initial_z": 0.02,
+          "inside": true,
+          "lifted": true,
+          "peak_height": 0.18820848230998485,
+          "position_error": 0.0027593197489900957,
+          "reason": "success",
+          "released": true,
+          "stable": 2.700000000000002,
+          "success": true,
+          "touch": true
+        }
+      ],
+      "initial": [
+        {
+          "id": "RUN_005",
+          "seed": 20001,
+          "collision": false,
+          "completion_time": null,
+          "duration": 10.0,
+          "energy": 2.558817147334748e-10,
+          "initial_z": 0.02,
+          "inside": false,
+          "lifted": false,
+          "peak_height": 0.0,
+          "position_error": 0.250824601467121,
+          "reason": "no_grasp",
+          "released": false,
+          "stable": 0.0,
+          "success": false,
+          "touch": false
+        },
+        {
+          "id": "RUN_006",
+          "seed": 20002,
+          "collision": false,
+          "completion_time": null,
+          "duration": 10.0,
+          "energy": 2.635936465855841e-10,
+          "initial_z": 0.02,
+          "inside": false,
+          "lifted": false,
+          "peak_height": 0.0,
+          "position_error": 0.2580603518744809,
+          "reason": "no_grasp",
+          "released": false,
+          "stable": 0.0,
+          "success": false,
+          "touch": false
+        }
+      ],
+      "final": [
+        {
+          "id": "RUN_007",
+          "seed": 20001,
+          "collision": false,
+          "completion_time": 7.799999999999,
+          "duration": 10.0,
+          "energy": 95.93736877685397,
+          "initial_z": 0.02,
+          "inside": true,
+          "lifted": true,
+          "peak_height": 0.18805179287228413,
+          "position_error": 0.001348675564274215,
+          "reason": "success",
+          "released": true,
+          "stable": 2.700000000000002,
+          "success": true,
+          "touch": true
+        },
+        {
+          "id": "RUN_008",
+          "seed": 20002,
+          "collision": false,
+          "completion_time": 7.799999999999,
+          "duration": 10.0,
+          "energy": 91.74640445273654,
+          "initial_z": 0.02,
+          "inside": true,
+          "lifted": true,
+          "peak_height": 0.18820848230998485,
+          "position_error": 0.0027593197489900957,
+          "reason": "success",
+          "released": true,
+          "stable": 2.700000000000002,
+          "success": true,
+          "touch": true
+        }
+      ]
+    },
+    "PPO_003": {
+      "device": "mps",
+      "updates": 8,
+      "torch_policy_sha256": "bffcd24b8db34d3a1feec1712110f618309b15c2aadb7939a95a640c362a4b65",
+      "torch_replay": [
+        {
+          "id": "RUN_015",
+          "seed": 20001,
+          "collision": false,
+          "completion_time": 7.799999999999,
+          "duration": 10.0,
+          "energy": 100.06847798665002,
+          "initial_z": 0.02,
+          "inside": true,
+          "lifted": true,
+          "peak_height": 0.2028331454046036,
+          "position_error": 0.002938134343289058,
+          "reason": "success",
+          "released": true,
+          "stable": 2.700000000000002,
+          "success": true,
+          "touch": true
+        },
+        {
+          "id": "RUN_016",
+          "seed": 20002,
+          "collision": false,
+          "completion_time": 7.799999999999,
+          "duration": 10.0,
+          "energy": 95.44578176669923,
+          "initial_z": 0.02,
+          "inside": true,
+          "lifted": true,
+          "peak_height": 0.20322180538193188,
+          "position_error": 0.0037295387983711857,
+          "reason": "success",
+          "released": true,
+          "stable": 2.700000000000002,
+          "success": true,
+          "touch": true
+        }
+      ],
+      "initial": [
+        {
+          "id": "RUN_011",
+          "seed": 20001,
+          "collision": false,
+          "completion_time": null,
+          "duration": 10.0,
+          "energy": 76.05900907588884,
+          "initial_z": 0.02,
+          "inside": false,
+          "lifted": false,
+          "peak_height": 0.0,
+          "position_error": 0.2508246014764134,
+          "reason": "no_grasp",
+          "released": false,
+          "stable": 0.0,
+          "success": false,
+          "touch": false
+        },
+        {
+          "id": "RUN_012",
+          "seed": 20002,
+          "collision": false,
+          "completion_time": null,
+          "duration": 10.0,
+          "energy": 71.53366410554666,
+          "initial_z": 0.02,
+          "inside": false,
+          "lifted": false,
+          "peak_height": 0.0,
+          "position_error": 0.25806035186871823,
+          "reason": "no_grasp",
+          "released": false,
+          "stable": 0.0,
+          "success": false,
+          "touch": false
+        }
+      ],
+      "final": [
+        {
+          "id": "RUN_013",
+          "seed": 20001,
+          "collision": false,
+          "completion_time": 7.799999999999,
+          "duration": 10.0,
+          "energy": 100.06847798665002,
+          "initial_z": 0.02,
+          "inside": true,
+          "lifted": true,
+          "peak_height": 0.2028331454046036,
+          "position_error": 0.002938134343289058,
+          "reason": "success",
+          "released": true,
+          "stable": 2.700000000000002,
+          "success": true,
+          "touch": true
+        },
+        {
+          "id": "RUN_014",
+          "seed": 20002,
+          "collision": false,
+          "completion_time": 7.799999999999,
+          "duration": 10.0,
+          "energy": 95.44578176669923,
+          "initial_z": 0.02,
+          "inside": true,
+          "lifted": true,
+          "peak_height": 0.20322180538193188,
+          "position_error": 0.0037295387983711857,
+          "reason": "success",
+          "released": true,
+          "stable": 2.700000000000002,
+          "success": true,
+          "touch": true
+        }
+      ]
+    }
+  },
+  "robots": {
+    "go2": {
+      "digest": "bb8f7ba315b857e1430f553cad686dd431dd59ba4928a629db97434dbd62f257",
+      "actuators": 12,
+      "trial": {
+        "passed": true,
+        "duration": 2.4999999999999463,
+        "start_height": 0.1602252956190957,
+        "end_height": 0.32263961398372093,
+        "support": [
+          "FL",
+          "FR",
+          "RL",
+          "RR"
+        ],
+        "height_span": 0.00012754470925852024
+      },
+      "run": {
+        "controller": "go2.stand-pd.v1",
+        "duration": 3.999999999999781,
+        "end_height": 0.32281756684733565,
+        "height_span": 4.544445527737695e-05,
+        "reason": "standing",
+        "success": true,
+        "support": [
+          "FL",
+          "FR",
+          "RL",
+          "RR"
+        ]
+      }
+    },
+    "go2_menagerie": {
+      "digest": "5538817407a205895a1792948ca931821ed3141282b5c15a62a702e4a905570c",
+      "actuators": 12,
+      "trial": {
+        "passed": true,
+        "duration": 2.4999999999999463,
+        "start_height": 0.1602252956190957,
+        "end_height": 0.31171170483996213,
+        "support": [
+          "FL",
+          "FR",
+          "RL",
+          "RR"
+        ],
+        "height_span": 8.484448706541636e-05
+      },
+      "run": {
+        "controller": "go2.stand-pd.v1",
+        "duration": 3.999999999999781,
+        "end_height": 0.3115729238757781,
+        "height_span": 5.619547139157355e-05,
+        "reason": "standing",
+        "success": true,
+        "support": [
+          "FL",
+          "FR",
+          "RL",
+          "RR"
+        ]
+      }
+    },
+    "panda": {
+      "digest": "ed20cf16ca86913e6e70efc4660bf7630bc4970b1b177c1a58403a78cf958fa0",
+      "actuators": 8,
+      "trial": {
+        "passed": true,
+        "duration": 1.300000000000001,
+        "closed": 0.00011974754343553422,
+        "opened": 0.07988053173757985,
+        "hand_displacement": 0.0999265953451974,
+        "input_per_metre": 3187.5
+      },
+      "run": {
+        "controller": "panda.position.v1",
+        "duration": 3.999999999999781
+      }
+    },
+    "mjx_panda": {
+      "digest": "af41bbc5720f26d5c8ab4cb481ed66ff752c1dbb459a7b318ab40114fcad45c7",
+      "actuators": 8,
+      "trial": {
+        "passed": true,
+        "duration": 1.300000000000001,
+        "closed": 1.8785261992475915e-05,
+        "opened": 0.07998078161143424,
+        "hand_displacement": 0.10549524688650476,
+        "input_per_metre": 0.5
+      },
+      "run": {
+        "controller": "panda.position.v1",
+        "duration": 3.999999999999781
+      }
+    }
+  },
+  "assets_restored": true,
+  "views": [
+    {
+      "width": 1586,
+      "height": 992,
+      "lang": "zh",
+      "scale": 100,
+      "screens": 40
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "lang": "zh",
+      "scale": 100,
+      "screens": 40
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "lang": "en",
+      "scale": 125,
+      "screens": 40
+    },
+    {
+      "width": 820,
+      "height": 570,
+      "lang": "en",
+      "scale": 125,
+      "screens": 40
+    }
+  ],
+  "depth_warnings": 0,
+  "codesign": "ad hoc, verified before and after extraction and tests"
+}

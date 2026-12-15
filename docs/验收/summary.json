@@ -1,0 +1,330 @@
+{
+  "test_seeds": [
+    20001,
+    20002,
+    20003,
+    20004,
+    20005,
+    20006,
+    20007,
+    20008,
+    20009,
+    20010,
+    20011,
+    20012,
+    20013,
+    20014,
+    20015,
+    20016,
+    20017,
+    20018,
+    20019,
+    20020,
+    20021,
+    20022,
+    20023,
+    20024,
+    20025,
+    20026,
+    20027,
+    20028,
+    20029,
+    20030,
+    20031,
+    20032
+  ],
+  "training_seeds": [
+    7,
+    42,
+    113
+  ],
+  "results": {
+    "expert": {
+      "policy_sha256": null,
+      "successes": 32,
+      "total": 32,
+      "success_rate": 1.0,
+      "mean_success_time": 7.805624999999,
+      "mean_energy": 94.09425893637274,
+      "failures": {},
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "idle": {
+      "policy_sha256": null,
+      "successes": 0,
+      "total": 32,
+      "success_rate": 0.0,
+      "mean_success_time": null,
+      "mean_energy": 2.6427842395879385e-10,
+      "failures": {
+        "no_grasp": 32
+      },
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "no_release": {
+      "policy_sha256": null,
+      "successes": 0,
+      "total": 32,
+      "success_rate": 0.0,
+      "mean_success_time": null,
+      "mean_energy": 94.28471268380622,
+      "failures": {
+        "not_released": 32
+      },
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "bc/7/before": {
+      "policy_sha256": "096ec81251ea38bbafdadf66cfd8f75fec16fc1764c052e8be05d8a95acba86e",
+      "successes": 0,
+      "total": 32,
+      "success_rate": 0.0,
+      "mean_success_time": null,
+      "mean_energy": 2.6427842395879385e-10,
+      "failures": {
+        "no_grasp": 32
+      },
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "bc/7/after": {
+      "policy_sha256": "0be5376444f24159df2d4c032fb06fbf5b259cd85a6e38ea4e541c7e71bee484",
+      "successes": 32,
+      "total": 32,
+      "success_rate": 1.0,
+      "mean_success_time": 7.811874999999,
+      "mean_energy": 94.56532124958397,
+      "failures": {},
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "ppo/7/before": {
+      "policy_sha256": "a55d04a7f5cb40f8967c252fcd7f2b73bbf8ceeb302baf622dc15b26908393ab",
+      "successes": 0,
+      "total": 32,
+      "success_rate": 0.0,
+      "mean_success_time": null,
+      "mean_energy": 74.33744246606948,
+      "failures": {
+        "no_grasp": 32
+      },
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "ppo/7/after": {
+      "policy_sha256": "416c830541975c602ab87ea4c6ab6d8f8d30a02e6c53fcf529d92250a4a3dc39",
+      "successes": 32,
+      "total": 32,
+      "success_rate": 1.0,
+      "mean_success_time": 7.799999999999,
+      "mean_energy": 96.91427325838575,
+      "failures": {},
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "bc/42/before": {
+      "policy_sha256": "33e15f62000c48e46fe7255f79cc995a63db78143f0201d4db57c1894959c190",
+      "successes": 0,
+      "total": 32,
+      "success_rate": 0.0,
+      "mean_success_time": null,
+      "mean_energy": 2.6427842395879385e-10,
+      "failures": {
+        "no_grasp": 32
+      },
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "bc/42/after": {
+      "policy_sha256": "c2f21a1c2152d25889f2f336e6e3d957803e1fc0723a20610ad2844ddd07f627",
+      "successes": 32,
+      "total": 32,
+      "success_rate": 1.0,
+      "mean_success_time": 7.811874999999,
+      "mean_energy": 94.5653212502734,
+      "failures": {},
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "ppo/42/before": {
+      "policy_sha256": "8056005f4a81cf93df39f37d20fc8a6a89811ad7bcdb98d8d46aebdf544d7468",
+      "successes": 0,
+      "total": 32,
+      "success_rate": 0.0,
+      "mean_success_time": null,
+      "mean_energy": 74.33744246606948,
+      "failures": {
+        "no_grasp": 32
+      },
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "ppo/42/after": {
+      "policy_sha256": "0925c2109a5c0316e262d8f5ddf85d86d5784365f794fb5fe9340addeef521c5",
+      "successes": 32,
+      "total": 32,
+      "success_rate": 1.0,
+      "mean_success_time": 7.799999999999,
+      "mean_energy": 98.6352159129511,
+      "failures": {},
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "bc/113/before": {
+      "policy_sha256": "65a8baaa7c103662b89227bc4adeff08b9a6cc79ac1b3d0ec80796285670866d",
+      "successes": 0,
+      "total": 32,
+      "success_rate": 0.0,
+      "mean_success_time": null,
+      "mean_energy": 2.6427842395879385e-10,
+      "failures": {
+        "no_grasp": 32
+      },
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "bc/113/after": {
+      "policy_sha256": "9182b7f768a1f30bdec93e9c6dd8de896ba38eb556080a6bcaccb399c604dec5",
+      "successes": 32,
+      "total": 32,
+      "success_rate": 1.0,
+      "mean_success_time": 7.811874999999,
+      "mean_energy": 94.56532127302097,
+      "failures": {},
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "ppo/113/before": {
+      "policy_sha256": "4e44a055d5b98298fbbf6c5ccc70572837453be38ecb5369a6991b599c027630",
+      "successes": 0,
+      "total": 32,
+      "success_rate": 0.0,
+      "mean_success_time": null,
+      "mean_energy": 74.33744246606948,
+      "failures": {
+        "no_grasp": 32
+      },
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    },
+    "ppo/113/after": {
+      "policy_sha256": "6b9d00da8fd74019ddfe300879b831c355b009884bb2eef8a026b44680d0867d",
+      "successes": 32,
+      "total": 32,
+      "success_rate": 1.0,
+      "mean_success_time": 7.799999999999,
+      "mean_energy": 97.93922709684995,
+      "failures": {},
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "split": "test"
+    }
+  },
+  "inputs_sha256": "80066765c263fe4f894326f845b333a3cc3cfc5d1c01432b9321f7d5c7f2891d"
+}

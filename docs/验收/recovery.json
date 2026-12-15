@@ -1,0 +1,77 @@
+{
+  "commit": "33f2e4a512b42044d70110c7ceb376ce951068a6",
+  "environment": {
+    "virtlab": "0.1.0",
+    "mujoco": "4.1.0",
+    "machine": "arm64",
+    "system": "Darwin",
+    "python": "3.12.16"
+  },
+  "mode": "offscreen Qt, six fresh GUI processes, isolated HOME",
+  "release_in_bin": true,
+  "fixtures": "Fresh project generated with init --training and an independent imported-Panda project",
+  "ppo": {
+    "job": "PPO_004",
+    "seed": 113,
+    "batch": 8,
+    "iterations": 10,
+    "same_pid_after_reopening": true,
+    "paused_at": 2,
+    "forced_termination_after_update": 3,
+    "reopened_interrupted": true,
+    "completed_at": 10,
+    "selected_checkpoint_after_recovery": 1,
+    "uninterrupted_comparison": {
+      "byte_identical_json_files": 12,
+      "checkpoints": 10,
+      "identical_rollouts": 80,
+      "policy_sha256": "5fb86ab9ecd71cf6f054b998d64b5b93d06918b6256a8a220c46112295546790"
+    }
+  },
+  "formal_evaluations": [
+    {
+      "test_seed": 20001,
+      "layout_sha256": "fdfee9484db8f0eeb620cc1160ab506080ddecd70583d375af6d24e98197bfed",
+      "initial": "no_grasp",
+      "update_1": "not_lifted",
+      "update_10": "success",
+      "retest_ids": [
+        "RUN_005",
+        "RUN_009"
+      ],
+      "identical_frames": 501,
+      "identical_results": true
+    },
+    {
+      "test_seed": 20002,
+      "layout_sha256": "c9d8f9ac458f6bbadb67a686858d1fe16a9195fa533a59a25beaf6000ebcacde",
+      "initial": "no_grasp",
+      "update_1": "not_lifted",
+      "update_10": "success",
+      "retest_ids": [
+        "RUN_006",
+        "RUN_010"
+      ],
+      "identical_frames": 501,
+      "identical_results": true
+    }
+  ],
+  "reopened_evaluation_rows": 8,
+  "reused_skill": {
+    "run": "RUN_011",
+    "version": "5fb86ab9ecd71cf6f054b998d64b5b93d06918b6256a8a220c46112295546790",
+    "old_bin_x": 0.53,
+    "new_bin_x": 0.51,
+    "result": "success"
+  },
+  "bc_migration": {
+    "job": "BC_001",
+    "paused_at": 1,
+    "completed_both_at": 6,
+    "model_missing": [],
+    "demo_and_labels_identical": true,
+    "byte_identical_json_files": 8,
+    "policy_sha256": "7492d5df73cf1df6c48c1b5e706290b86f1a7a5b173fc3a5e92c2febe1debafa"
+  },
+  "targeted_pytest": "6 passed in 17.98s"
+}

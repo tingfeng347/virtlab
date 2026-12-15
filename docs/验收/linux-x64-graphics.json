@@ -1,0 +1,36 @@
+{
+  "system": "Linux",
+  "architecture": "x86_64",
+  "physics": "MuJoCo · CPU",
+  "graphics": {
+    "available": true,
+    "rgb": true,
+    "depth": true,
+    "segmentation": true,
+    "backend": "osmesa",
+    "vendor": "Mesa",
+    "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+    "version": "4.5 (Compatibility Profile) Mesa 25.0.7-2+deb13u1",
+    "software": true,
+    "max_samples": 4,
+    "requested_msaa": 4,
+    "msaa": 4
+  },
+  "training": {
+    "devices": [
+      {
+        "device": "cpu",
+        "name": "CPU",
+        "precision": "float64",
+        "engine": "numpy"
+      }
+    ],
+    "unavailable": {
+      "cuda": "Optional PyTorch runtime is not installed",
+      "rocm": "Optional PyTorch runtime is not installed",
+      "xpu": "Optional PyTorch runtime is not installed",
+      "mps": "Optional PyTorch runtime is not installed",
+      "npu": "Optional PyTorch runtime is not installed"
+    }
+  }
+}

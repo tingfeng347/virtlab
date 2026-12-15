@@ -1,0 +1,17 @@
+{
+  "passed": false,
+  "stage": "runtime",
+  "device": "cuda:0",
+  "platform": "Linux-7.0.14-linuxkit-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "runtime": {
+    "device": "cuda:0",
+    "torch": "2.15.0+cu132",
+    "torch_cuda": "13.2",
+    "torch_hip": null,
+    "torch_cuda_is_available": false,
+    "visible_devices": 0,
+    "error": "RuntimeError: CUDA unavailable. Check the NVIDIA driver and CUDA_VISIBLE_DEVICES"
+  },
+  "error": "RuntimeError: CUDA unavailable. Check the NVIDIA driver and CUDA_VISIBLE_DEVICES"
+}

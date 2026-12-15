@@ -1,0 +1,36 @@
+{
+  "result": {
+    "collision": false,
+    "completion_time": 7.739999999999,
+    "duration": 10.0,
+    "energy": 98.39584804574275,
+    "initial_z": 0.02,
+    "inside": true,
+    "lifted": true,
+    "peak_height": 0.18943744828789233,
+    "position_error": 0.002974984768533495,
+    "reason": "success",
+    "released": true,
+    "stable": 2.760000000000002,
+    "success": true,
+    "touch": true
+  },
+  "controller": "manual",
+  "frames": 501,
+  "marks": [
+    {
+      "stamp": 2.48,
+      "closing": true,
+      "tooltip": "夹紧指令 · 2.48 s",
+      "seek": 2.48,
+      "gap": 0.0
+    },
+    {
+      "stamp": 7.199999999999,
+      "closing": false,
+      "tooltip": "松开指令 · 7.20 s",
+      "seek": 7.199999999999,
+      "gap": 0.075
+    }
+  ]
+}

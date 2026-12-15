@@ -1,0 +1,80 @@
+{
+  "source": {
+    "virtlab": "0.1.0",
+    "mujoco": "4.1.0",
+    "machine": "arm64",
+    "system": "Darwin",
+    "python": "3.12.16",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "numpy": "2.5.5",
+    "torch_installed": true
+  },
+  "destination": {
+    "virtlab": "0.1.0",
+    "mujoco": "4.1.0",
+    "machine": "aarch64",
+    "system": "Linux",
+    "python": "3.12.16",
+    "platform": "Linux-7.0.14-linuxkit-aarch64-with-glibc2.41",
+    "numpy": "2.5.5",
+    "torch_installed": false
+  },
+  "times_s": [
+    3.8,
+    4.2,
+    6.5,
+    8.2,
+    10.0
+  ],
+  "seeds": [
+    101,
+    102
+  ],
+  "models": {
+    "panda": "ed20cf16ca86913e6e70efc4660bf7630bc4970b1b177c1a58403a78cf958fa0",
+    "go2": "bb8f7ba315b857e1430f553cad686dd431dd59ba4928a629db97434dbd62f257"
+  },
+  "parent": {
+    "reason": "rim_collision",
+    "max_error_m": 3.613220833642572e-13
+  },
+  "child": {
+    "reason": "success",
+    "max_error_m": 1.2400080962038373e-12
+  },
+  "cpu": {
+    "checkpoint": 5,
+    "demo_sha256": "e3f283a2bbbbe288d34c0b3b2944f288c0b9d40047b2f603f35eef64495fea6c",
+    "policy_sha256": "e8cc043c53c00ca54b30013687e95f0bb2e4d64e06bac65d8ffbccbf01451139",
+    "reevaluated": [
+      "success",
+      "success"
+    ],
+    "max_error_m": 0.00019995076227030673,
+    "resumed_to": 6,
+    "after_resume": [
+      "success",
+      "success"
+    ]
+  },
+  "mps": {
+    "checkpoint": 6,
+    "demo_sha256": "e3f283a2bbbbe288d34c0b3b2944f288c0b9d40047b2f603f35eef64495fea6c",
+    "policy_sha256": "d25e9481012c974281e24c4dcb122d2d266c51918c844350f706098622021551",
+    "reevaluated": [
+      "success",
+      "success"
+    ],
+    "max_error_m": 0.00014621139182960374
+  },
+  "go2": {
+    "height_error_m": 2.275957200481571e-15,
+    "feet": [
+      "FL",
+      "FR",
+      "RL",
+      "RR"
+    ]
+  },
+  "torch_loaded": false
+}

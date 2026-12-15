@@ -1,0 +1,31 @@
+expert: 32/32
+idle: 0/32
+no_release: 0/32
+bc/7/before: 0/32
+bc/7/after: 32/32
+ppo/7/before: 0/32
+ppo/7/after: 32/32
+bc/42/before: 0/32
+bc/42/after: 32/32
+ppo/42/before: 0/32
+ppo/42/after: 32/32
+bc/113/before: 0/32
+bc/113/after: 32/32
+ppo/113/before: 0/32
+ppo/113/after: 32/32
+Replayed expert: 32
+Replayed idle: 32
+Replayed no_release: 32
+Replayed bc/7/before: 32
+Replayed bc/7/after: 32
+Replayed ppo/7/before: 32
+Replayed ppo/7/after: 32
+Replayed bc/42/before: 32
+Replayed bc/42/after: 32
+Replayed ppo/42/before: 32
+Replayed ppo/42/after: 32
+Replayed bc/113/before: 32
+Replayed bc/113/after: 32
+Replayed ppo/113/before: 32
+Replayed ppo/113/after: 32
+Verified 480 trials

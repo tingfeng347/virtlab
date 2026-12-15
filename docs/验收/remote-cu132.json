@@ -1,0 +1,45 @@
+{
+  "version": "0.1.0",
+  "context": "Local Docker Desktop, dedicated network-disabled container",
+  "image": "virtlab:0.1.0-cu132-amd64",
+  "source_sha256": "cf161094a07d54b8a4f2dea4a06ae5fadc1e99657f664ca1e0da24de1695734a",
+  "training": "torch:cpu",
+  "compute": [
+    {
+      "device": "cpu",
+      "name": "CPU",
+      "precision": "float64",
+      "engine": "numpy"
+    },
+    {
+      "device": "torch:cpu",
+      "name": "PyTorch CPU",
+      "engine": "torch",
+      "precision": "float32",
+      "torch": "2.15.0+cu132",
+      "runtime": "CPU"
+    }
+  ],
+  "refused_second_upload": true,
+  "record_sha256": "f455e32866f0bf19793a2d730c3469242cefc3607af92f83f0aa655349519983",
+  "takeover": {
+    "parent": "rim_collision",
+    "time": 3.8,
+    "branch": "success",
+    "manual": "BR_002",
+    "manual_time": 3.82,
+    "parent_retained": true
+  },
+  "explicit_unavailable_cuda_refused": true,
+  "paused_at": 1,
+  "finished_at": 8,
+  "scores": [
+    "success",
+    "success"
+  ],
+  "policy": "a7715c22ec0cbb402598692420455e57da3b8aba998040dd244285108989980e",
+  "job_sha256": "b560cf7136460944c6957ea66a843530f5ab8f1ec99cd49528897d6f76d56187",
+  "pt_sha256": "ca0fb1e2204d48af06aae1f30d338ae62cf41cac8ff83b48260b6f98f760ca49",
+  "local_evaluation_matches": true,
+  "refused_overwrite": true
+}

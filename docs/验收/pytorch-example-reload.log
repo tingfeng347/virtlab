@@ -1,0 +1,9 @@
+torch.Size([4, 3, 360, 640]) torch.Size([4, 360, 640]) torch.Size([4, 2, 360, 640])
+tensor([[0.3902, 0.0005, 0.1750, 0.0750],
+        [0.3902, 0.0005, 0.1367, 0.0750],
+        [0.3902, 0.0005, 0.0228, 0.0750],
+        [0.3902, 0.0005, 0.0194, 0.0000]])
+
+BC_001 ['success', 'success', 'success', 'success']
+PPO_003 ['success', 'success', 'success', 'success']
+纠偏 True

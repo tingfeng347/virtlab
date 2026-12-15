@@ -1,0 +1,104 @@
+{
+  "date": "2026-12-15",
+  "commit": "790aff8854d8ee46daafb95ae8539772bade4708",
+  "result": "passed",
+  "environment": {
+    "platform": "macOS",
+    "gui": "Qt offscreen",
+    "isolated_home": true,
+    "network": "127.0.0.1 synthetic HTTP only",
+    "external_service_tested": false
+  },
+  "project_access": {
+    "formats": ["mjcf", "urdf"],
+    "operations": ["inspect", "import"],
+    "exit_codes": {
+      "selected": [0, 0],
+      "project": [1, 1],
+      "none": [1, 1]
+    },
+    "standalone_inspect_available": true,
+    "denied_did_not_modify_project": true,
+    "scope": "External model files with a project selected"
+  },
+  "agents": {
+    "modeler": {
+      "bin_width_cm": [24, 28],
+      "preserved_manual_position": true,
+      "estimated": ["inertia", "mass"],
+      "preview_did_not_write": true,
+      "denied": ["write_without_grant", "stale_revision", "overwriting_manual_position", "training"]
+    },
+    "robot": {
+      "formal_policy_steps": 500,
+      "observations": ["time", "pick", "place"],
+      "same_frame_in_cli": true,
+      "denied": ["manual_step", "cube", "ee", "scene", "reward", "train"]
+    },
+    "researcher": {
+      "reward_changed": true,
+      "protocol_proposed_not_applied": true,
+      "formal_record_unchanged": true,
+      "denied": [
+        "read_only_write",
+        "direct_rule_change",
+        "forbidden_observation",
+        "zero_budget",
+        "above_budget",
+        "spent_budget"
+      ],
+      "ppo_iteration_limit": 2,
+      "completed_after_desktop_and_cli_exit": 2,
+      "reported_progress_after_reopen": true
+    }
+  },
+  "session_budget": {
+    "per_job_remaining_seconds_and_bytes": [
+      [60, 134217728],
+      [59.519, 134215288],
+      [59.0739, 134212848]
+    ],
+    "refused_concurrent_job": true,
+    "refused_after_third_iteration": true,
+    "archive_progress_verified": true,
+    "check_at": "iteration boundaries",
+    "one_second_session": {
+      "limit_seconds": 1,
+      "paused_after_iteration": 1,
+      "elapsed_seconds": 1.07,
+      "second_submission": "PermissionError"
+    },
+    "unverifiable_usage_after_interruption": "denied",
+    "manual_resume_tested": true
+  },
+  "desktop": {
+    "role_models_verified": true,
+    "loopback_model_discovery": true,
+    "loopback_posts": 9,
+    "workspace_tools": {
+      "scene": "edit",
+      "debug": "branch",
+      "training": "compare",
+      "datasets": "seek",
+      "experiments": "seek"
+    },
+    "declined_sends_without_request": 5,
+    "confirmed_context_matched": 5,
+    "stale_draft_cancel_and_rebind": true,
+    "unauthorized_training_suggestion": "ignored",
+    "scene_preview_cancel_no_revision": true,
+    "no_secret_in_layout_or_preferences": true,
+    "offline_tested": ["no endpoint", "service refused connection and manual switch to offline assistant"]
+  },
+  "regression": {
+    "passed": 84,
+    "failed": 0,
+    "skipped": 0,
+    "representative_tests": [
+      "tests/test_cli_inspect_access.py",
+      "tests/test_research_budget.py",
+      "tests/test_assistant_bridge.py",
+      "tests/test_chat_state.py"
+    ]
+  }
+}

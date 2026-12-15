@@ -1,0 +1,51 @@
+{
+  "system": "Darwin",
+  "architecture": "arm64",
+  "physics": "MuJoCo · CPU",
+  "graphics": {
+    "available": true,
+    "rgb": true,
+    "depth": true,
+    "segmentation": true,
+    "backend": "cgl",
+    "vendor": "Apple",
+    "renderer": "Apple M5",
+    "version": "2.1 Metal - 91.7",
+    "software": false,
+    "max_samples": 8,
+    "requested_msaa": 4,
+    "msaa": 4
+  },
+  "training": {
+    "devices": [
+      {
+        "device": "cpu",
+        "name": "CPU",
+        "precision": "float64",
+        "engine": "numpy"
+      },
+      {
+        "device": "mps",
+        "name": "Apple Metal",
+        "engine": "torch",
+        "precision": "float32",
+        "torch": "2.15.0",
+        "runtime": "MPS"
+      },
+      {
+        "device": "torch:cpu",
+        "name": "PyTorch CPU",
+        "engine": "torch",
+        "precision": "float32",
+        "torch": "2.15.0",
+        "runtime": "CPU"
+      }
+    ],
+    "unavailable": {
+      "cuda": "No compatible runtime or device",
+      "rocm": "No compatible runtime or device",
+      "xpu": "No compatible runtime or device",
+      "npu": "No compatible runtime or device"
+    }
+  }
+}

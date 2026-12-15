@@ -1,0 +1,21 @@
+......................................sssss............................. [ 19%]
+........................................................................ [ 39%]
+........................................s..........................s.... [ 59%]
+...............................................................ssss..... [ 78%]
+........................................................................ [ 98%]
+.ss...                                                                   [100%]
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_torch_dataset.py:17: could not import 'torch': No module named 'torch'
+SKIPPED [1] tests/test_torch_policy.py:11: could not import 'torch': No module named 'torch'
+SKIPPED [2] tests/test_check_cuda.py:75: could not import 'torch': No module named 'torch'
+SKIPPED [1] tests/test_check_cuda.py:92: could not import 'torch': No module named 'torch'
+SKIPPED [1] tests/test_check_cuda.py:101: could not import 'torch': No module named 'torch'
+SKIPPED [1] tests/test_check_cuda.py:114: could not import 'torch': No module named 'torch'
+SKIPPED [1] tests/test_pytorch_cli.py:21: could not import 'torch': No module named 'torch'
+SKIPPED [1] tests/test_resume_controls.py:100: could not import 'torch': No module named 'torch'
+SKIPPED [1] tests/test_tensor.py:57: could not import 'torch': No module named 'torch'
+SKIPPED [1] tests/test_tensor.py:63: could not import 'torch': No module named 'torch'
+SKIPPED [2] tests/test_tensor.py:100: could not import 'torch': No module named 'torch'
+SKIPPED [1] tests/test_workspaces.py:597: An optional hardware accelerator is required for this test
+SKIPPED [1] tests/test_workspaces.py:625: could not import 'torch': No module named 'torch'
+353 passed, 15 skipped in 180.13s (0:03:00)

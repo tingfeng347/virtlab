@@ -1,0 +1,13 @@
+{
+  "0.32": {
+    "roughness": 0.32,
+    "specular": 0.12999999523162842,
+    "shininess": 0.6499999761581421,
+    "trajectory": "034c759da68b03e0987cf6b245054bf1f62f9b41fedff9ce156bab3d1e744705",
+    "success": true,
+    "rgb": "a0031e46c2c581b663e73909dc4c29e56ff94e34c9d1881725a3d2e009446645",
+    "depth": "a8b3019ec578f43a5c300a39a7df76e64c0f5730844f5186a67e820d86bc1c22",
+    "segmentation": "23706d105a17c653df4c2bb0ffbcd73baf73076346da510d186dc70ba9d6a814",
+    "desktop": "dcb7f553d4239ae5b9f370d5a2cc9ad4af37a218c8eea0b812acafaf932567c7"
+  }
+}

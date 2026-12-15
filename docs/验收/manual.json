@@ -1,0 +1,206 @@
+{
+  "input": "QTest keyboard + overhead pointer drag. 500 single simulation steps.",
+  "project": "manual-pass-55nvy90z",
+  "id": "EP_001",
+  "digest": "7e865f715c6d558d8e09743a37c7537a4023ad1d815c13eb323ff9cc8f011a06",
+  "frame_count": 501,
+  "mouse_events": 66,
+  "pointer_start": [
+    488,
+    284
+  ],
+  "pointer_end": [
+    621,
+    494
+  ],
+  "score": {
+    "collision": false,
+    "completion_time": 7.739999999999,
+    "duration": 10.0,
+    "energy": 98.39584804574275,
+    "initial_z": 0.02,
+    "inside": true,
+    "lifted": true,
+    "peak_height": 0.18943744828789233,
+    "position_error": 0.002974984768533495,
+    "reason": "success",
+    "released": true,
+    "stable": 2.760000000000002,
+    "success": true,
+    "touch": true
+  },
+  "events": {
+    "close_sent": [
+      124,
+      2.48,
+      0.075,
+      [
+        "cube:table",
+        "spare:table"
+      ]
+    ],
+    "close_effective": [
+      125,
+      2.5,
+      0.06996,
+      [
+        "cube:table",
+        "spare:table"
+      ]
+    ],
+    "both_fingers": [
+      129,
+      2.58,
+      0.03987,
+      [
+        "cube:left_finger",
+        "cube:right_finger",
+        "cube:table",
+        "spare:table"
+      ]
+    ],
+    "open_sent": [
+      360,
+      7.2,
+      0.04046,
+      [
+        "cube:left_finger",
+        "cube:right_finger",
+        "spare:table"
+      ]
+    ],
+    "open_effective": [
+      361,
+      7.22,
+      0.04282,
+      [
+        "spare:table"
+      ]
+    ],
+    "fingers_clear": [
+      361,
+      7.22,
+      0.04282,
+      [
+        "spare:table"
+      ]
+    ],
+    "open_above_47mm": [
+      362,
+      7.24,
+      0.04708,
+      [
+        "bin:cube",
+        "spare:table"
+      ]
+    ],
+    "floor_contact": [
+      362,
+      7.24,
+      0.04708,
+      [
+        "bin:cube",
+        "spare:table"
+      ]
+    ]
+  },
+  "labels": {
+    "note": "WASD QE CV . · 鼠标抓放",
+    "outcome": "success",
+    "segments": [
+      {
+        "end": 2.58,
+        "label": "夹爪闭合",
+        "start": 2.48
+      },
+      {
+        "end": 7.2,
+        "label": "两指接触后搬运",
+        "start": 2.58
+      },
+      {
+        "end": 7.24,
+        "label": "松开并落盒",
+        "start": 7.2
+      }
+    ],
+    "selected": true
+  },
+  "reopen_exact": true,
+  "dataset_roundtrip_exact": true,
+  "rgbd_wrist_samples": 126,
+  "branch": {
+    "parent": "EP_001",
+    "child": "BR_001",
+    "checkpoint": 3.8,
+    "duration": 4.2,
+    "unchanged_parent": true,
+    "identical_prefix_frames": 190,
+    "gripper_after_parent": 0.0,
+    "gripper_after_child": 0.075,
+    "child_outcome": "outside_bin"
+  },
+  "bc": {
+    "id": "BC_001",
+    "seeds": [
+      141,
+      142,
+      143,
+      144,
+      145
+    ],
+    "results": [
+      "success",
+      "success",
+      "success",
+      "success",
+      "success"
+    ],
+    "status": "completed",
+    "evaluation_records": [
+      "RUN_001",
+      "RUN_002",
+      "RUN_003",
+      "RUN_004",
+      "RUN_005"
+    ]
+  },
+  "verified_commit": "5942fe1",
+  "control_fixes": {
+    "before": {
+      "modifier_release_held": [
+        "W"
+      ],
+      "modifier_release_delta_y_m": 0.0036,
+      "keyboard_mouse_delta_z_m": 0.0036,
+      "typed_in_search": {
+        "text": "wasd qe cv .",
+        "still_recording": true,
+        "playing": false,
+        "same_control": true,
+        "held": [],
+        "time": 0.0
+      }
+    },
+    "after": {
+      "modifier_release_held": [],
+      "modifier_release_delta_y_m": 0.0,
+      "keyboard_mouse_delta_z_m": 0.018,
+      "typed_in_search": {
+        "text": "wasd qe cv .",
+        "still_recording": true,
+        "playing": false,
+        "same_control": true,
+        "held": [],
+        "time": 0.0
+      }
+    }
+  },
+  "events_columns": [
+    "frame_index",
+    "seconds",
+    "jaw_width_m",
+    "contacts"
+  ],
+  "tests": "3 passed in 6.02s"
+}

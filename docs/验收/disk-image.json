@@ -1,0 +1,35 @@
+{
+  "tutorial": {
+    "runs": 11,
+    "jobs": {
+      "BC_001": "completed",
+      "PPO_002": "completed",
+      "PPO_003": "completed"
+    },
+    "protocol": {
+      "observations": [
+        "time",
+        "joints",
+        "ee",
+        "grip",
+        "pick",
+        "place"
+      ],
+      "release_in_bin": true,
+      "stable_time": 0.5,
+      "timeout": 10.0,
+      "version": 1
+    }
+  },
+  "version": "0.1.0",
+  "name": "VirtLab-macOS-arm64.dmg",
+  "sha256": "a1651581c2111cb682d3d34de854f3a9f730917afde7aa65bb2925bd65458355",
+  "bytes": 288477297,
+  "checks": [
+    "hdiutil verify",
+    "read-only mount",
+    "codesign",
+    "Applications link",
+    "executable"
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "0.32": {
+    "roughness": 0.32,
+    "specular": 0.12999999523162842,
+    "shininess": 0.6499999761581421,
+    "trajectory": "034c759da68b03e0987cf6b245054bf1f62f9b41fedff9ce156bab3d1e744705",
+    "success": true,
+    "rgb": "a0031e46c2c581b663e73909dc4c29e56ff94e34c9d1881725a3d2e009446645",
+    "depth": "a8b3019ec578f43a5c300a39a7df76e64c0f5730844f5186a67e820d86bc1c22",
+    "segmentation": "23706d105a17c653df4c2bb0ffbcd73baf73076346da510d186dc70ba9d6a814",
+    "desktop": "dcb7f553d4239ae5b9f370d5a2cc9ad4af37a218c8eea0b812acafaf932567c7",
+    "desktop_changed_pixels": 0,
+    "desktop_max_delta": 0,
+    "rgb_changed_pixels": 0,
+    "rgb_max_delta": 0
+  },
+  "0.0": {
+    "roughness": 0.0,
+    "specular": 0.19117647409439087,
+    "shininess": 0.9558823704719543,
+    "trajectory": "034c759da68b03e0987cf6b245054bf1f62f9b41fedff9ce156bab3d1e744705",
+    "success": true,
+    "rgb": "47311cf6193b2ac9ee63f36021acf90f8a1c6cab591a3b23cc92ce4173767286",
+    "depth": "a8b3019ec578f43a5c300a39a7df76e64c0f5730844f5186a67e820d86bc1c22",
+    "segmentation": "23706d105a17c653df4c2bb0ffbcd73baf73076346da510d186dc70ba9d6a814",
+    "desktop": "b869908a82dbd35437584621f17d521d4a30d9881d773ba6e4e345b714bf9627",
+    "desktop_changed_pixels": 13327,
+    "desktop_max_delta": 1,
+    "rgb_changed_pixels": 107130,
+    "rgb_max_delta": 6
+  },
+  "0.75": {
+    "roughness": 0.75,
+    "specular": 0.04779411852359772,
+    "shininess": 0.2389705926179886,
+    "trajectory": "034c759da68b03e0987cf6b245054bf1f62f9b41fedff9ce156bab3d1e744705",
+    "success": true,
+    "rgb": "3f8892a0f61102bec35c8d30674e4428cc15540c7dce5400acce83f074c33331",
+    "depth": "a8b3019ec578f43a5c300a39a7df76e64c0f5730844f5186a67e820d86bc1c22",
+    "segmentation": "23706d105a17c653df4c2bb0ffbcd73baf73076346da510d186dc70ba9d6a814",
+    "desktop": "67c7e15d23bd9d1383d4741d705aa91015506a40f013bbe2bb73c9816f6f2b9f",
+    "desktop_changed_pixels": 26797,
+    "desktop_max_delta": 2,
+    "rgb_changed_pixels": 118017,
+    "rgb_max_delta": 9
+  },
+  "1.0": {
+    "roughness": 1.0,
+    "specular": 0.0,
+    "shininess": 0.0,
+    "trajectory": "034c759da68b03e0987cf6b245054bf1f62f9b41fedff9ce156bab3d1e744705",
+    "success": true,
+    "rgb": "487125e506aa079cba839f159da99d837d20778d66430cdbceb984d8e62c39d3",
+    "depth": "a8b3019ec578f43a5c300a39a7df76e64c0f5730844f5186a67e820d86bc1c22",
+    "segmentation": "23706d105a17c653df4c2bb0ffbcd73baf73076346da510d186dc70ba9d6a814",
+    "desktop": "cb82625fd8521589f1b564aa6769cbf680e617b9ae5c5b5b2fcce87896f88e74",
+    "desktop_changed_pixels": 44862,
+    "desktop_max_delta": 3,
+    "rgb_changed_pixels": 116239,
+    "rgb_max_delta": 16
+  }
+}

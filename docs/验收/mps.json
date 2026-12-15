@@ -1,0 +1,115 @@
+{
+  "passed": true,
+  "failures": [],
+  "virtlab": "0.1.0",
+  "compute": {
+    "device": "mps",
+    "name": "Apple Metal",
+    "engine": "torch",
+    "precision": "float32",
+    "torch": "2.15.0",
+    "runtime": "MPS",
+    "requested": "mps"
+  },
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.12.16",
+  "numpy": "2.5.5",
+  "mujoco": "4.1.0",
+  "started_utc": "2026-12-15T15:04:57.544+00:00",
+  "elapsed_seconds": 26.0,
+  "settings": {
+    "timestep": 0.002,
+    "frequency": 50,
+    "gravity": -9.81,
+    "observations": [
+      "time",
+      "pick",
+      "place"
+    ],
+    "timeout": 10.0,
+    "stable_time": 0.5,
+    "release_in_bin": true
+  },
+  "training_seed": 42,
+  "bc_demo_seed": 7,
+  "paused_after": 2,
+  "processes": {
+    "full": {
+      "pid": 1940,
+      "seconds": 10.447
+    },
+    "pause": {
+      "pid": 1988,
+      "seconds": 3.659
+    },
+    "resume": {
+      "pid": 2001,
+      "seconds": 8.079
+    }
+  },
+  "test_scene_sha256": {
+    "20001": "fdfee9484db8f0eeb620cc1160ab506080ddecd70583d375af6d24e98197bfed",
+    "20002": "c9d8f9ac458f6bbadb67a686858d1fe16a9195fa533a59a25beaf6000ebcacde",
+    "20003": "9686e63b0e5433ef662927c35edace97e773ba842d09a0c5130f62253223f840",
+    "20004": "4c22aeabd2a53a5a529f6bee6c142172ff825f5d5525035c26f09f79ae4f8955"
+  },
+  "results": {
+    "bc": {
+      "identical_checkpoints": 6,
+      "last_checkpoint_sha256": "d9a3753c21746170dded97c229288676a585b1cc23f47bf007189b5582d01dc7",
+      "before": {
+        "policy_sha256": "3ce84b04b6478b66112ba48cadfa35c1562aa9aee215fac1611faacfe301a9c0",
+        "successes": 0,
+        "total": 4,
+        "reasons": {
+          "20001": "no_grasp",
+          "20002": "no_grasp",
+          "20003": "no_grasp",
+          "20004": "no_grasp"
+        }
+      },
+      "after": {
+        "policy_sha256": "3974bfb6c7a3eaa4fc2398f8f89fb34e555296779a3c80568a8dab31c5f96308",
+        "successes": 4,
+        "total": 4,
+        "reasons": {
+          "20001": "success",
+          "20002": "success",
+          "20003": "success",
+          "20004": "success"
+        }
+      }
+    },
+    "ppo": {
+      "identical_checkpoints": 8,
+      "last_checkpoint_sha256": "afa6e11f8e577b84a9b578a8fde5b5e23d2d143ecb58f7357932d8bed184bb16",
+      "before": {
+        "policy_sha256": "5efe358c5694e9e5117d7b927884b57192ba7ad4c1e2ee242172884c8c16f9a1",
+        "successes": 0,
+        "total": 4,
+        "reasons": {
+          "20001": "no_grasp",
+          "20002": "no_grasp",
+          "20003": "no_grasp",
+          "20004": "no_grasp"
+        }
+      },
+      "after": {
+        "policy_sha256": "a79cc46a7681aed23c93d5b41c24bb04e1d13ec13aa7a59016cefe81e7cf3db5",
+        "successes": 4,
+        "total": 4,
+        "reasons": {
+          "20001": "success",
+          "20002": "success",
+          "20003": "success",
+          "20004": "success"
+        }
+      }
+    }
+  },
+  "limits": [
+    "Only policy updates run on the selected device. Physics and evaluation use the CPU.",
+    "One training seed and four held-out scenes on this host. Timings include process startup.",
+    "Resume is checked at an update boundary, not during a partial rollout."
+  ]
+}
