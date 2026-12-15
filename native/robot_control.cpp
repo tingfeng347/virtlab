@@ -49,11 +49,11 @@ void Controls::validate(const Targets& targets) const {
     if (targets.mask >> count) throw std::invalid_argument("No verified position controller for this model");
     for (int i = 0; i < count; ++i) {
         if (!(targets.mask & (1u << i))) continue;
-        const auto& channel = this->channel[i];
+        const auto& binding = channel[i];
         const double x = targets.value[i];
-        if (!(std::isfinite(x) && x >= channel.lower && x <= channel.upper)) {
-            throw std::invalid_argument(std::string(channel.name) + ": target outside " +
-                                        range(channel.lower, channel.upper));
+        if (!(std::isfinite(x) && x >= binding.lower && x <= binding.upper)) {
+            throw std::invalid_argument(std::string(binding.name) + ": target outside " +
+                                        range(binding.lower, binding.upper));
         }
     }
 }
