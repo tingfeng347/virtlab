@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from .common import icon, theme
 
 SWATCHES = ("#F78721", "#EDBB45", "#54BC69", "#29C7DF", "#3978E8", "#9C57E7")
-HEX = re.compile(r"#[0-9a-fA-F]{6}")
+HEX = re.compile(r"#?([0-9a-fA-F]{6})")
 
 
 def _circle(painter, x, y, radius, fill, outline=None, thickness=1):
@@ -330,6 +330,11 @@ class ColorPicker(QDialog):
         footer.addWidget(self.field, 1)
         footer.addWidget(self.confirm)
         v.addLayout(footer)
+        self.error = QLabel(parent.t("请输入六位 HEX 颜色", "Enter a six-digit HEX color"))
+        self.error.setObjectName("prefsError")
+        self.error.setFixedHeight(16)
+        self.error.hide()
+        v.addWidget(self.error)
         self.confirm.clicked.connect(self.accept)
         self.field.textEdited.connect(self._typed)
         self.plane.changed.connect(self._plane)
@@ -349,15 +354,16 @@ class ColorPicker(QDialog):
         self._refresh(True)
 
     def _typed(self, text):
-        if HEX.fullmatch(text):
-            h, self.plane.s, self.plane.v, _ = QColor(text).getHsvF()
+        if match := HEX.fullmatch(text):
+            h, self.plane.s, self.plane.v, _ = QColor("#" + match[1]).getHsvF()
             if h >= 0:
                 self.plane.h = h
             self._refresh(False)
         else:
             self.confirm.setEnabled(False)
             self.field.setStyleSheet("border:1px solid #D45B49")
-            self.field.setToolTip(self.parent().t("请输入六位 HEX 颜色", "Enter a six-digit HEX color"))
+            self.error.show()
+            self.plane.setFixedHeight(109)
 
     def _refresh(self, write):
         self.slider.h = self.plane.h
@@ -366,7 +372,8 @@ class ColorPicker(QDialog):
         self.value = QColor.fromHsvF(self.plane.h, self.plane.s, self.plane.v).name().upper()
         self.confirm.setEnabled(True)
         self.field.setStyleSheet("")
-        self.field.setToolTip("")
+        self.error.hide()
+        self.plane.setFixedHeight(130)
         if write:
             self.field.setText(self.value)
         c = theme({"theme": self.parent().draft["theme"], "accent": self.value})

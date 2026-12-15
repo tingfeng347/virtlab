@@ -510,15 +510,17 @@ class Settings(QDialog, AdvancedPages):
         self.hex_error.setVisible(not valid)
         self.hex_error.setText(self.t("请输入 #RRGGBB", "Use #RRGGBB"))
         if valid:
-            self._set_color(value.upper(), write=False)
+            self._set_color("#" + valid[1].upper(), write=False)
 
     def _commit_hex(self):
         if HEX.fullmatch(self.hex.text()):
             self.hex.setText(self.draft["accent"])
 
     def open_picker(self):
-        if self._picker and self._picker.isVisible():
-            return
+        if self._picker:
+            if self._picker.isVisible():
+                return
+            self._picker.deleteLater()
         picker = self._picker = ColorPicker(self, self.draft["accent"])
         picker.preview.connect(self._set_color)
         origin = self.hex.mapToGlobal(
