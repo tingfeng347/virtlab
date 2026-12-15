@@ -6,9 +6,11 @@ import subprocess
 import sys
 
 import mujoco as mj
+import numpy as np
 import pytest
 
 from virtlab import graphics
+from virtlab.desktop._view_render import ViewRenderer, default_view
 from virtlab.sensors import Camera
 
 
@@ -138,3 +140,75 @@ def test_window_buffer_is_rejected_and_freed(monkeypatch):
     with pytest.raises(RuntimeError, match="framebuffer unavailable"):
         graphics.offscreen(None, 100)
     assert len(released) == 1
+
+
+def test_viewport_caps_and_retries_msaa_without_altering_sensor_model(monkeypatch):
+    model = mj.MjModel.from_xml_string(graphics._TARGET)
+    frame = {"time": 0.0}
+    with Camera(model, 96, 64) as camera:
+        baseline = camera.capture(frame)
+    attempts = []
+    original, describe = mj.MjrContext, graphics.describe
+
+    def constrained(model, scale):
+        attempts.append(model.vis.quality.offsamples)
+        if scale == mj.mjtFontScale.mjFONTSCALE_100 and attempts[-1]:
+            raise mj.FatalError("multisample allocation failed")
+        return original(model, scale)
+
+    monkeypatch.setattr(graphics, "describe", lambda gl: {**describe(gl), "max_samples": 4})
+    monkeypatch.setattr(mj, "MjrContext", constrained)
+    prefs = {"msaa": 8}
+    renderer = ViewRenderer(model, prefs)
+    try:
+        assert attempts == [4, 2, 0]
+        assert model.vis.quality.offsamples == 4 and prefs["msaa"] == 8
+        assert renderer.model.vis.quality.offsamples == 0
+        renderer.update(frame)
+        view = default_view(model, renderer.data)
+        view["camera"] = "camera"
+        image = renderer.draw((96, 64), view, prefs, [])
+        assert image[32, 48, 0] > 200 and renderer.segments()[32, 48] > 0
+        observed = graphics.current()
+        assert observed["available"]
+        assert observed["requested_msaa"] == 8 and observed["msaa"] == 0
+        with Camera(model, 96, 64) as camera:
+            assert attempts[-1] == 4
+            for channel, array in camera.capture(frame).items():
+                np.testing.assert_array_equal(array, baseline[channel])
+        assert graphics.current() == observed
+        observed["msaa"] = 100
+        assert graphics.current()["msaa"] == 0
+    finally:
+        renderer.close()
+
+
+def test_desktop_can_recover_when_viewport_and_camera_are_unavailable(qtbot, monkeypatch, tmp_path):
+    from virtlab.access import Preferences
+    from virtlab.desktop.window import Workbench
+    from virtlab.project import Project
+
+    def unavailable(*_):
+        raise mj.FatalError("driver offline")
+
+    project = Project.create(tmp_path / "project")
+    with monkeypatch.context() as patch:
+        patch.setattr(graphics, "create_context", unavailable)
+        window = Workbench(project, {"confirm_exit": False}, Preferences(tmp_path / "cfg"))
+        qtbot.addWidget(window)
+        window.show()
+        window.page.draw()
+        preview = window.page.inspector.camera
+        viewport = window.page.center
+        assert "driver offline" in viewport.error and viewport.image.isNull()
+        assert "driver offline" in preview.toolTip() and preview.text()
+        assert not window.media.cameras
+        window.switch("scene")
+        window.switch("debug")
+    window.page.draw()
+    preview = window.page.inspector.camera
+    viewport = window.page.center
+    qtbot.waitUntil(lambda: not viewport.image.isNull())
+    assert not viewport.error and not preview.toolTip()
+    assert not preview.pixmap().isNull()
+    window.close()

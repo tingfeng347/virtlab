@@ -653,8 +653,14 @@ class Inspector:
         host = self.host
         frame = host.frame
         if self.camera is not None:
-            image = host.media.render(host.world.model, frame, self.combo.currentData(), 384, 276)
-            self.camera.setPixmap(image)
+            try:
+                image = host.media.render(host.world.model, frame, self.combo.currentData(), 384, 276)
+            except (RuntimeError, OSError, ValueError, KeyError) as exc:
+                self.camera.setText(host.t("相机预览不可用", "Camera preview unavailable"))
+                self.camera.setToolTip(str(exc))
+            else:
+                self.camera.setPixmap(image)
+                self.camera.setToolTip("")
         for (field, i), w in self.fields.items():
             if field == "joint" and (host.playing or not w.hasFocus()):
                 with QSignalBlocker(w):

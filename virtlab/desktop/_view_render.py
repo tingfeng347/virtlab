@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from PySide6.QtCore import QPointF
 
+from .. import graphics
 from ..sensors import replay
 
 
@@ -225,16 +226,28 @@ class ViewRenderer:
         )
         self.keys = [self._key(int(i)) for i in model.geom_bodyid]
         self.names = [model.geom(i).name for i in range(model.ngeom)]
-        samples = int(prefs.get("msaa", 4))
-        if model.vis.quality.offsamples != samples:
-            self.model = copy.copy(model)
-            self.model.vis.quality.offsamples = samples
-        self.gl = mj.GLContext(model.vis.global_.offwidth, model.vis.global_.offheight)
+        requested = max(0, int(prefs.get("msaa", 4)))
+        self.gl = graphics.create_context(model.vis.global_.offwidth, model.vis.global_.offheight)
         try:
             with self.gl.as_current():
-                self.context = mj.MjrContext(self.model, mj.mjtFontScale.mjFONTSCALE_100)
-                mj.mjr_setBuffer(mj.mjtFramebuffer.mjFB_OFFSCREEN, self.context)
+                info = graphics.describe(self.gl)
+                # A driver may advertise more samples than it can allocate for
+                # this framebuffer. Only downgrade the private display model.
+                for samples in (8, 4, 2, 0):
+                    if samples > min(requested, info["max_samples"]):
+                        continue
+                    if self.model.vis.quality.offsamples != samples:
+                        if self.model is model:
+                            self.model = copy.copy(model)
+                        self.model.vis.quality.offsamples = samples
+                    try:
+                        self.context = graphics.offscreen(self.model, mj.mjtFontScale.mjFONTSCALE_100)
+                        break
+                    except (RuntimeError, mj.FatalError):
+                        if not samples:
+                            raise
                 self.context.readDepthMap = mj.mjtDepthMap.mjDEPTH_ZERONEAR
+                graphics.remember_viewport(info, requested, self.context)
         except Exception:
             self.close()
             raise

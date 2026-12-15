@@ -47,6 +47,16 @@ class Media:
         return self.worlds[key]
 
     def render(self, model, frame, channel, width, height):
+        try:
+            return self._render(model, frame, channel, width, height)
+        except (ValueError, RuntimeError, KeyError, OSError):
+            raise
+        except Exception as exc:
+            # MuJoCo FatalError and driver-specific GL errors do not inherit
+            # RuntimeError. Give every preview the same recoverable failure.
+            raise RuntimeError(f"Camera: {exc}") from exc
+
+    def _render(self, model, frame, channel, width, height):
         w, h = (
             min(int(model.vis.global_.offwidth), max(32, int(width))),
             min(int(model.vis.global_.offheight), max(32, int(height))),
