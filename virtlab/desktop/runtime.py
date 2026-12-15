@@ -8,7 +8,6 @@ import mujoco as mj
 import numpy as np
 from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel
 
-from .. import jobs
 from ..access import Access
 from ..dependencies import MissingModel, restore_builtin
 from ..runs import Episode, nearest, record_robot
@@ -158,18 +157,7 @@ class Transport:
         ):
             return self.run_debug(play=True)
         if self.mode == "training":
-            j = self.ui.get("job")
-            if not j:
-                return self.page.new_job()
-            status = jobs.get_job(self.project, j)["status"]
-            if status == "completed":
-                return self.page.evaluate()
-            try:
-                jobs.request(self.project, j, "pause" if status in jobs.ACTIVE else "resume")
-            except (ValueError, RuntimeError, OSError) as exc:
-                self.message(str(exc))
-            self.page.refresh()
-            return
+            return self.page._primary()
         if not self.playing and self.current_time() >= self.duration() - 0.0001:
             self.seek(0)
         self.set_playing(not self.playing)
