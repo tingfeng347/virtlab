@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 import json
 import math
-from pathlib import Path
 import re
+from copy import deepcopy
+from pathlib import Path
 
 from .physics import default_scene
 from .storage import Store, child, digest, encode, now
-
 
 OBSERVATIONS = ("time", "joints", "ee", "grip", "pick", "place")
 PROTOCOL = dict(version=1, observations=list(OBSERVATIONS), timeout=10.0, stable_time=0.5)
