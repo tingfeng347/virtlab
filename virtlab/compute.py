@@ -26,7 +26,7 @@ def canonical(value):
         return value
     if isinstance(value, str) and re.fullmatch(r"(cuda|rocm|xpu|npu)(?::(?:0|[1-9][0-9]{0,2}))?", value):
         return value if ":" in value else value + ":0"
-    raise ValueError("Expected cpu, auto, mps, cuda[:N], rocm[:N], xpu[:N] or npu[:N]")
+    raise ValueError("Expected training device cpu, auto, mps, cuda[:N], rocm[:N], xpu[:N] or npu[:N]")
 
 
 def _reason(error):
@@ -184,6 +184,8 @@ def validate(definition):
     key = definition["options"].get("device", "cpu")
     actual = select(key)
     pinned = definition.get("compute")
+    if pinned is not None and not isinstance(pinned, dict):
+        raise ValueError("Invalid pinned training device")
     if key == "auto" or (key != "cpu" and not pinned):
         raise ValueError("Missing pinned training device")
     if pinned and any(

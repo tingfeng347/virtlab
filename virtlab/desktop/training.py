@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import jobs, runs
+from .. import compute, jobs, runs
 from ..learning import SkillLibrary
 from ..learning.policy import INTERFACE
 from ..learning.train import DEFAULTS
@@ -38,6 +39,55 @@ from ..project import Conflict
 from ..storage import child
 from .charts import CameraView, Item, Plot, Records, bottom, header, latest_event, sidebar
 from .common import icon, line, panel
+
+_probes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="training-device")
+
+
+def _device_name(key):
+    family, sep, index = key.partition(":")
+    return {"rocm": "ROCm", "npu": "Ascend NPU"}.get(family, family.upper()) + sep + index
+
+
+def _device_field(host):
+    """Keep CPU usable while an isolated process checks the optional runtimes."""
+    t = host.t
+    field = QComboBox()
+    field.setObjectName("training-device")
+    field.addItem("CPU", "cpu")
+    note = t(
+        "只用于更新策略参数。物理仿真和评测在 CPU 运行。",
+        "Policy updates only. Simulation and evaluation run on CPU.",
+    )
+    field.setToolTip(note + "\n" + t("正在检查可用设备…", "Checking available devices…"))
+    pending = _probes.submit(compute.devices)
+    timer = QTimer(field)
+
+    def populate():
+        if not pending.done():
+            return
+        timer.stop()
+        if pending.exception():
+            field.setToolTip(note + "\n" + str(pending.exception()))
+            return
+        report = pending.result()
+        available = [d for d in report["devices"] if d["device"] != "cpu"]
+        if available:
+            field.addItem(t("自动", "Auto") + " · " + _device_name(available[0]["device"]), "auto")
+            for item in available:
+                field.addItem(_device_name(item["device"]), item["device"])
+                field.setItemData(
+                    field.count() - 1, item["name"] + " · " + item["precision"], Qt.ToolTipRole
+                )
+            field.setToolTip(note + "\n" + "\n".join(d["name"] for d in available))
+        else:
+            field.setToolTip(
+                note + "\n" + t("未检测到可用的加速设备。", "No supported accelerator detected.")
+            )
+
+    timer.timeout.connect(populate)
+    timer.start(80)
+    populate()
+    return field
 
 
 def _buttons(host, dialog, text):
@@ -110,7 +160,8 @@ def _preview_definition(host, form, state):
         t("运行位置", "Location"),
         line(
             t("本地", "Local")
-            + f" · CPU · {robot_name} · "
+            + t(" · 物理仿真 CPU", " · Physics on CPU")
+            + f" · {robot_name} · "
             + t("版本", "Revision")
             + f" {state['revision']}"
         ),
@@ -680,7 +731,7 @@ class Training:
                 1,
                 options["learning_rate"],
                 size,
-                "CPU",
+                _device_name(options.get("device", "cpu")),
                 definition.get("seed", 42),
             ],
             strict=True,
@@ -690,6 +741,13 @@ class Training:
                 field.addItem(str(value))
             else:
                 field.setText(str(value))
+        device = definition.get("compute", compute.CPU)
+        self.fields[4].setToolTip(
+            t("策略更新", "Policy updates")
+            + f" · {device['name']} · {device['precision']}\n"
+            + t("物理仿真和评测", "Simulation and evaluation")
+            + " · CPU"
+        )
         self._curves()
         self._log()
         self.preview_timer.start(0)
@@ -719,11 +777,13 @@ class Training:
         rate.setRange(0.000001, 1.0)
         rate.setSingleStep(0.01)
         rate.setValue(0.18)
+        device = _device_field(self.host)
         for key, field in [
             (t("算法", "Algorithm"), algorithm),
             (t("训练轮数", "Updates"), rounds),
             (t("学习率", "Learning rate"), rate),
             (t("批量大小", "Batch size"), batch),
+            (t("设备", "Device"), device),
             (t("随机种子", "Random seed"), seed),
         ]:
             field.setAccessibleName(key)
@@ -779,7 +839,11 @@ class Training:
                 algorithm.currentText().lower(),
                 seed=seed.value(),
                 iterations=rounds.value(),
-                options={"batch_size": batch.value(), "learning_rate": rate.value()},
+                options={
+                    "batch_size": batch.value(),
+                    "learning_rate": rate.value(),
+                    "device": device.currentData(),
+                },
                 expected_revision=state["revision"],
                 expected_demos=demos if algorithm.currentText() == "BC" else None,
             )

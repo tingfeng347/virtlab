@@ -110,6 +110,10 @@ def execute(a):
             result = compute.probe()
         print("VIRTLAB_PROBE=" + json.dumps(result), flush=True)
         return None
+    if c in (None, "gui", "review") or (c == "dataset" and a.stride):
+        from . import graphics
+
+        graphics.configure()
     if c == "review":
         from .desktop.review import review
 

@@ -555,3 +555,50 @@ def test_single_checkpoint_compare_offers_the_initial_version(host):
     _respond(accept_pair)
     host.page.compare()
     assert [r["definition"]["source"]["iteration"] for r in host.project.runs()] == [0, 1]
+
+
+def test_training_device_picker_uses_verified_devices_only(host, monkeypatch, qtbot):
+    from virtlab import compute
+    from virtlab.desktop.training import _device_field
+
+    devices = [compute.CPU, {"device": "rocm:1", "name": "AMD test GPU", "precision": "float32"}]
+    monkeypatch.setattr(compute, "devices", lambda: {"devices": devices})
+    menu = _device_field(host)
+    qtbot.addWidget(menu)
+    qtbot.waitUntil(lambda: menu.count() == 3)
+    assert [menu.itemData(i) for i in range(menu.count())] == ["cpu", "auto", "rocm:1"]
+    assert menu.currentText() == "CPU"
+    assert "ROCm:1" in menu.itemText(1) and "AMD test GPU" in menu.toolTip()
+
+
+@pytest.mark.integration
+def test_tensor_job_from_the_training_dialog(host, qtbot):
+    from virtlab import compute
+
+    devices = [item for item in compute.devices()["devices"] if item["device"] != "cpu"]
+    if not devices:
+        pytest.skip("An optional hardware accelerator is required for this test")
+    target = devices[0]
+    host.project.configure(protocol={"timeout": 1})
+    host.switch("training")
+    page = host.page
+
+    def select(dialog):
+        picker = dialog.findChild(QComboBox, "training-device")
+        qtbot.waitUntil(lambda: picker.findData(target["device"]) >= 0)
+        picker.setCurrentIndex(picker.findData(target["device"]))
+        updates, batch, _ = dialog.findChildren(QSpinBox)
+        updates.setValue(2)
+        batch.setValue(2)
+
+    _respond(select)
+    page.new_job()
+    assert page.task is not None, host.notices
+    qtbot.waitUntil(
+        lambda: jobs.get_job(host.project, page.task["id"])["status"] not in jobs.ACTIVE, timeout=60000
+    )
+    page.refresh()
+    assert page.task["status"] == "completed", page.task["error"]
+    assert page.task["definition"]["compute"]["device"] == target["device"]
+    assert page.task["progress"]["device"] == target["device"]
+    assert target["name"] in page.fields[4].toolTip()

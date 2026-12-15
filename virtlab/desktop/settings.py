@@ -636,6 +636,8 @@ class Settings(QDialog, AdvancedPages):
         add(t("碰撞可视化", "Show collisions"), self.toggle("collisions"))
 
     def _rendering(self):
+        from ..graphics import current
+
         t = self.t
         self.group(t("视口", "Viewport"))
         column = t(166, 194)
@@ -657,7 +659,19 @@ class Settings(QDialog, AdvancedPages):
                 [(0, t("关闭", "Off"))] + [(v, f"{v}× MSAA") for v in (2, 4, 8)],
             ),
         ):
-            self.row(label, self.combo(key, items), height=48, column=column)
+            field = self.combo(key, items)
+            if key == "device":
+                context = current()
+                detail = t("由系统选择 OpenGL 设备。", "OpenGL device selected by the system.")
+                if context["available"]:
+                    detail = (
+                        f"{context['renderer']} · OpenGL {context['version']}\n"
+                        f"{context['backend'].upper()} · {context['msaa']}× MSAA"
+                    )
+                    if context["software"]:
+                        detail += t(" · 软件渲染", " · Software rendering")
+                field.setToolTip(detail)
+            self.row(label, field, height=48, column=column)
         self.form.addSpacing(10)
         self.group(t("显示选项", "Display"))
         for key, zh, en in (
