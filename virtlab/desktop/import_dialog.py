@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..access import Access
+from ..dependencies import asset_directory
 from ..robots import builtin
 from .common import icon, line, panel, tool
 from .prefs_widgets import Combo
@@ -504,7 +505,19 @@ class ImportDialog(QDialog):
             return
         previous = self.host.project.state()["robot"] or {}
         try:
-            imported = self.access.robot(self.path, save=True, **self.options())
+            # Check current grants and package the same bytes we compare to the preview.
+            access = self.access
+            source = access.source(self.path)
+            if source.digest != self.report["digest"] or sorted(source.files) != self.report["files"]:
+                raise ValueError(
+                    self.t(
+                        "模型或依赖文件已更改，请核对新的预览后重新导入。",
+                        "The model or its dependencies changed. Review the new preview before importing.",
+                    )
+                )
+            packaged = source.pack(asset_directory(access.project))
+            imported = {**self.report, "path": str(packaged)}
+            access.project.set_robot(imported)
         except (ValueError, RuntimeError, OSError) as exc:
             self.check()
             QMessageBox.warning(self, self.t("导入失败", "Import failed"), self._diagnostic(exc))

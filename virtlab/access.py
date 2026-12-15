@@ -100,17 +100,24 @@ class Access:
         guard(path)
         return {"guard": guard, "on_format": on_format}
 
+    def source(self, path):
+        """Read one snapshot under the current format and dependency grants."""
+        from .robots._assets import Source
+
+        return Source.read(path, **self._checks(path))
+
     def session(self, path, **options):
         from .robots import RobotSession
 
         return RobotSession(path, **self._checks(path), **options)
 
     def robot(self, path, *, save=False, **options):
+        from .dependencies import asset_directory
         from .robots import import_robot
 
         if not save:
             return self.session(path, **options).report
-        report = import_robot(path, self.project.root / "assets", **self._checks(path), **options)
+        report = import_robot(path, asset_directory(self.project), **self._checks(path), **options)
         self.project.set_robot(report)
         return report
 

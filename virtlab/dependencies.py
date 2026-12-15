@@ -11,6 +11,16 @@ class MissingModel(ValueError):
     pass
 
 
+def asset_directory(project) -> Path:
+    """Reject redirected writes before packing, while the project root is canonical."""
+    target = project.root / "assets"
+    if target.resolve() != target:
+        raise PermissionError(
+            "项目的 assets 目录不能是链接 · The project assets folder cannot be a link"
+        )
+    return target
+
+
 def asset_path(root: Path, robot):
     rel = Path(robot["path"])
     if (
@@ -42,7 +52,7 @@ def restore_builtin(project, robot, access):
         path = builtin(name)
         if path.name != Path(robot["path"]).name:
             continue
-        source = Source.read(path, **access._checks(path))
+        source = access.source(path)
         if source.digest == robot["digest"]:
-            return source.pack(project.root / "assets") == asset_path(project.root, robot)
+            return source.pack(asset_directory(project)) == asset_path(project.root, robot)
     return False
