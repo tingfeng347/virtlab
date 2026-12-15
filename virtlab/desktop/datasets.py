@@ -632,7 +632,12 @@ class Datasets:
         form.addRow(buttons)
         if dialog.exec() != QDialog.Accepted:
             return
-        name = self.current["id"] if scope.currentIndex() == 0 else self.project.name
+        # Capture the reviewed values before the file chooser runs its own
+        # event loop and Qt releases the completed options dialog.
+        rids = scope.currentData()
+        image_stride = stride.value() if include.isChecked() else 0
+        camera_name = camera.currentData()
+        name = rids[0] if scope.currentIndex() == 0 else self.project.name
         path, _ = QFileDialog.getSaveFileName(
             host,
             t("导出数据集", "Export dataset"),
@@ -644,17 +649,12 @@ class Datasets:
         progress = QProgressDialog(t("正在导出…", "Exporting…"), "", 0, 0, host)
         progress.setWindowModality(Qt.ApplicationModal)
         progress.setCancelButton(None)
-        task = _Export(
-            self.project,
-            scope.currentData(),
-            path,
-            stride.value() if include.isChecked() else 0,
-            camera.currentData(),
-        )
+        task = _Export(self.project, rids, path, image_stride, camera_name)
         task.finished.connect(progress.accept)
         task.start()
         progress.exec()
         task.wait()
+        progress.deleteLater()
         if task.error:
             host.message(task.error)
         else:
