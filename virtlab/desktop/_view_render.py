@@ -48,8 +48,18 @@ class Projection:
         return start + depth * direction if depth > 0 else None
 
 
-def default_view(model, data):
+def default_view(model, data, *, tabletop=False):
     """Start on the studio camera, with a freely orbitable orbit target."""
+    if tabletop:
+        return dict(
+            target=[0.307, 0, 0.264],
+            distance=1.22,
+            azimuth=84.0,
+            elevation=-6.6,
+            fovy=47.0,
+            ortho=False,
+            style="solid",
+        )
     cam = mj.MjvCamera()
     mj.mjv_defaultFreeCamera(model, cam)
     index = mj.mj_name2id(model, mj.mjtObj.mjOBJ_CAMERA, "viewport")
@@ -116,7 +126,11 @@ def _transform(geom, pivot, patch, item):
         ratio = np.divide(patch["size"], item["size"])
         axes = _rotation(item["rotation"])
         geom.pos[:] = pivot + axes @ (ratio * (axes.T @ (geom.pos - pivot)))
-        geom.size[:] *= ratio
+        if geom.type in (mj.mjtGeom.mjGEOM_CAPSULE, mj.mjtGeom.mjGEOM_CYLINDER):
+            axial = abs(axes.T @ geom.mat[:, 2])
+            geom.size[1] *= ratio @ axial
+        else:
+            geom.size[:] *= ratio
     elif "rotation" in patch:
         matrix = _rotation(patch["rotation"]) @ _rotation(item["rotation"]).T
         geom.pos[:] = pivot + matrix @ (geom.pos - pivot)
@@ -170,14 +184,14 @@ def _contact_shadows(rgb, depth, camera, table, boxes):
         points = np.array([(pt.x() * sx, pt.y() * sy) for pt in corners])
         distance = 1.0 if camera.ortho else max(0.01, float((base - camera.position) @ camera.forward))
         scale = camera.scale * sx / distance
-        radius = min(36.0, max(1.7, scale * (0.006 + 0.3 * max(0, lift))))
+        radius = min(36.0, max(1.7, scale * (0.009 + 0.3 * max(0, lift))))
         # Blur only the affected rectangle to keep the editor responsive.
         x0, y0 = np.maximum(0, np.floor(points.min(0) - 3 * radius)).astype(int)
         x1, y1 = np.minimum([width, height], np.ceil(points.max(0) + 3 * radius)).astype(int)
         if x1 <= x0 or y1 <= y0:
             continue
         mask = Image.new("L", (x1 - x0, y1 - y0))
-        shade = round(135 * (1 - max(0, lift) / 0.035))
+        shade = round(179 * (1 - max(0, lift) / 0.035))
         ImageDraw.Draw(mask).polygon([(x - x0, y - y0) for x, y in points], fill=shade)
         alpha = np.asarray(mask.filter(ImageFilter.GaussianBlur(radius)))
         x = (np.arange(x0, x1, dtype=np.float32) + 0.5 - width * 0.5) * dx
@@ -291,20 +305,22 @@ class ViewRenderer:
                     elif name in ("plate", "bin_floor") or name == key:
                         self.boxes.append(g)
                 if name == "table":
-                    g.emission += 0.096
+                    g.emission += 0.188
                     g.specular *= 0.22
                 elif key == "bin" and "rim" not in name:
-                    g.rgba[:3] *= 0.90
+                    g.rgba[:3] *= 0.97
                     g.specular *= 0.28
                 elif key == "arm":
                     g.specular *= 1.28
                 elif key == "gripper":
+                    if self.model.geom_bodyid[g.objid] != self.model.body("hand").id and g.rgba[0] > 0.8:
+                        g.emission += 0.26
                     g.specular *= 1.7
                     g.shininess *= 0.65
                 elif name == "floor":
                     g.emission += 0.065
                 elif key == name:
-                    g.emission += 0.105
+                    g.emission += 0.309
             if not prefs.get("grid", True) and g.type == mj.mjtGeom.mjGEOM_PLANE:
                 g.texid = g.matid = -1
                 g.rgba[:] = (0.52, 0.54, 0.58, 1)
@@ -331,6 +347,15 @@ class ViewRenderer:
                 camera.type = mj.mjtCamera.mjCAMERA_FIXED
                 camera.fixedcamid = index
         mj.mjv_updateScene(self.model, self.data, opt, None, camera, mj.mjtCatBit.mjCAT_ALL, self.scene)
+        if "fovy" in view and camera.type != mj.mjtCamera.mjCAMERA_FIXED:
+            # Keep framing local to this observer. Never adjust the shared
+            # model's field of view, the linked experiment or a sensor.
+            ratio = math.tan(math.radians(view["fovy"] / 2)) / math.tan(
+                math.radians(self.model.vis.global_.fovy / 2)
+            )
+            for eye in self.scene.camera:
+                eye.frustum_top *= ratio
+                eye.frustum_bottom *= ratio
         self._decorate(view, hidden, prefs, transform)
         self.cam = mj.mjv_averageCamera(*self.scene.camera)
         self.projection = Projection(self.cam, width, height)
