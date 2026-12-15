@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from .. import jobs, runs
 from ..learning import SkillLibrary, load_policy
+from ..learning.policy import INTERFACE
 from ..learning.train import DEFAULTS
 from ..storage import child
 from .charts import CameraView, Item, Plot, Records, bottom, header, sidebar
@@ -96,6 +97,64 @@ def _status(host, state):
             "interrupted": ("已中断", "Interrupted"),
         }.get(state, ("未开始", "Not started"))
     )
+
+
+def _preview_definition(host, form, state):
+    """Show the environment the worker and formal evaluator will actually receive."""
+    protocol = state["protocol"]
+    t = host.t
+    robot_name = (state["robot"] or {}).get("kind", "panda").upper()
+    form.addRow(
+        t("运行位置", "Location"),
+        line(
+            t("本地", "Local")
+            + f" · CPU · {robot_name} · "
+            + t("版本", "Revision")
+            + f" {state['revision']}"
+        ),
+    )
+    obs = line(", ".join(protocol["observations"]))
+    obs.setObjectName("experiment-observations")
+    obs.setWordWrap(True)
+    form.addRow(t("授权观测", "Observations"), obs)
+    rules = line(
+        f"v{protocol['version']} · {protocol['timeout']:g} s · "
+        + t("稳定 ", "stable ")
+        + f"{protocol['stable_time']:g} s"
+    )
+    rules.setObjectName("experiment-protocol")
+    form.addRow(t("评测规则", "Protocol"), rules)
+    note = line(
+        t(
+            "双指夹起至少 5 cm，入盒、松夹、保持稳定，全程不碰盒沿。",
+            "Lift at least 5 cm with both fingers, release in the bin and settle without any rim collision.",
+        )
+    )
+    note.setWordWrap(True)
+    form.addRow(note)
+
+
+def _report(host, title, results):
+    t = host.t
+    times = [row["completion_time"] for row in results if row["success"]]
+    parts = [f"{title}   {len(times)}/{len(results)}   ·   {results[0]['id']} – {results[-1]['id']}"]
+    if times:
+        parts.append(t("平均成功用时 ", "Mean success time ") + f"{sum(times) / len(times):.2f} s")
+    reasons = Counter(r["reason"] for r in results if not r["success"])
+    if reasons:
+        parts.append(
+            t("失败原因 ", "Failures ")
+            + " · ".join(f"{reason} × {count}" for reason, count in reasons.items())
+        )
+    return "\n".join(parts)
+
+
+def _selected_demos(project):
+    return {
+        r["id"]: r["labels"]
+        for r in project.runs()
+        if r["kind"] == "demo" and r["labels"].get("selected")
+    }
 
 
 def _separator(host):
@@ -272,6 +331,8 @@ class Training:
             field = QComboBox() if i in (0, 4) else QLineEdit()
             if isinstance(field, QLineEdit):
                 field.setReadOnly(True)
+            else:
+                field.setEnabled(False)
             field.setAccessibleName(name)
             field.setFixedHeight(max(27, field.fontMetrics().height() + 5))
             field.setToolTip(
@@ -443,6 +504,7 @@ class Training:
             self.preview.setToolTip(f"{key[0]} · {_step(metric)} · {world.time:.2f} s")
             self._preview_key = key
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            self._preview_key = None
             self.preview.display(QPixmap(), str(exc))
 
     def _log(self):
@@ -587,7 +649,7 @@ class Training:
         t = self.t
         dialog = QDialog(self.host)
         dialog.setWindowTitle(t("新建训练", "New training"))
-        dialog.setMinimumWidth(410)
+        dialog.setMinimumWidth(470)
         form = QFormLayout(dialog)
         form.setContentsMargins(22, 18, 22, 16)
         form.setVerticalSpacing(10)
@@ -607,18 +669,21 @@ class Training:
             (t("学习率", "Learning rate"), rate),
             (t("批量大小", "Batch size"), batch),
             (t("随机种子", "Random seed"), seed),
-            (t("设备", "Device"), line("CPU · 1 " + t("环境", "environment"))),
         ]:
             field.setAccessibleName(key)
             form.addRow(key, field)
+        state = self.project.state()
+        _preview_definition(self.host, form, state)
         summary = line(color=self.host.colors["muted"])
         summary.setWordWrap(True)
         form.addRow(summary)
         buttons, start = _buttons(self.host, dialog, t("开始训练", "Start training"))
         form.addRow(buttons)
-        selected = sum(
-            r["kind"] == "demo" and bool(r["labels"].get("selected")) for r in self.project.runs()
-        )
+        demos = _selected_demos(self.project)
+        selected = len(demos)
+        missing = sorted(set(INTERFACE["observations"]) - set(state["protocol"]["observations"]))
+        robot = state["robot"]
+        compatible = not robot or (robot.get("verified") and robot.get("kind") == "panda")
 
         def select():
             bc = algorithm.currentText() == "BC"
@@ -638,13 +703,28 @@ class Training:
                     "Learn grip width and clearance from simulated rollouts.",
                 )
             )
-            start.setEnabled(bool(selected) or not bc)
+            if missing:
+                summary.setText(t("缺少授权观测 ", "Missing observations ") + ", ".join(missing))
+            if not compatible:
+                summary.setText(
+                    t("抓放训练需要已匹配的 Panda。", "Pick and place requires a verified Panda.")
+                )
+            start.setEnabled(compatible and not missing and (bool(selected) or not bc))
 
         algorithm.currentIndexChanged.connect(select)
         select()
         if dialog.exec() != QDialog.Accepted:
             return
         try:
+            stale = self.project.state()["revision"] != state["revision"]
+            if stale or (algorithm.currentText() == "BC" and demos != _selected_demos(self.project)):
+                self.host.message(
+                    t(
+                        "场景或示范已变更，请重新核对训练设置。",
+                        "Scene or demos changed. Review the training setup again.",
+                    )
+                )
+                return
             job = jobs.submit(
                 self.project,
                 algorithm.currentText().lower(),
@@ -726,11 +806,25 @@ class Training:
         dialog.setWindowTitle(t("独立评测", "Independent evaluation"))
         dialog.setMinimumWidth(475)
         form = QFormLayout(dialog)
-        definition = self.task["definition"]
+        job = self.task["id"]
+        state = self.task["definition"]["state"]
         current = self._metric()
         options = QComboBox()
-        options.addItem(_step(current))
+        options.setObjectName("evaluation-policy")
+        options.addItem(f"{job} · {_step(current)}")
         options.addItem(t("训练前后对比", "Before and after training"))
+        # Freeze the exact policy versions at dialog creation. Another worker may
+        # save new checkpoints before the evaluation is confirmed.
+        candidates = []
+        for other in reversed(self.tasks):
+            if other["id"] == job or not other["progress"]:
+                continue
+            previous = other["definition"]["state"]
+            if any(previous[k] != state[k] for k in ("robot", "scene", "simulation", "protocol")):
+                continue
+            metric = other["progress"]
+            candidates.append((other["id"], metric))
+            options.addItem(f"{job} ↔ {other['id']} · {_step(metric)}")
         if chosen:
             form.addRow(t("检查点", "Checkpoints"), line(" / ".join(_step(v) for v in chosen)))
         else:
@@ -738,31 +832,19 @@ class Training:
         count, first_seed = _integers(1, 64, 3), _integers(0, 2**30, 101)
         form.addRow(t("测试布局数", "Test cases"), count)
         form.addRow(t("起始种子", "First seed"), first_seed)
-        state = definition["state"]
-        protocol = state["protocol"]
-        form.addRow(t("观测", "Observations"), line(", ".join(protocol["observations"])))
-        form.addRow(
-            t("评测规则", "Protocol"),
-            line(
-                f"v{protocol['version']} · {protocol['timeout']:g} s · "
-                + t("稳定 ", "stable ")
-                + f"{protocol['stable_time']:g} s"
-            ),
-        )
-        form.addRow(t("运行位置", "Location"), line(t("本地", "Local") + " · CPU"))
-        note = line(
-            t(
-                "抓起、入盒、松夹、保持稳定，全程不得碰撞盒沿。",
-                "Lift, place, release and settle without a rim collision.",
-            )
-        )
-        note.setWordWrap(True)
-        form.addRow(note)
+        _preview_definition(self.host, form, state)
         buttons, _ = _buttons(self.host, dialog, t("开始评测", "Evaluate"))
         form.addRow(buttons)
         if dialog.exec() != QDialog.Accepted:
             return
-        policies = chosen or ([None, current] if options.currentIndex() else [current])
+        if chosen:
+            policies = [(job, metric) for metric in chosen]
+        elif options.currentIndex() == 1:
+            policies = [(job, None), (job, current)]
+        elif options.currentIndex() >= 2:
+            policies = [(job, current), candidates[options.currentIndex() - 2]]
+        else:
+            policies = [(job, current)]
         progress = QProgressDialog(
             t("评测中…", "Evaluating…"), t("取消", "Cancel"), 0, count.value() * len(policies), self.host
         )
@@ -772,11 +854,10 @@ class Training:
         progress.show()
         summaries, completed = [], 0
         try:
-            for metric in policies:
-                path = (
-                    self._path(metric)
-                    if metric
-                    else jobs.folder(self.project, self.task["id"]) / "initial.json"
+            for policy_job, metric in policies:
+                path = child(
+                    jobs.folder(self.project, policy_job),
+                    metric["checkpoint"] if metric else "initial.json",
                 )
                 policy = load_policy(path)
                 if metric and policy.sha256 != metric["policy_sha256"]:
@@ -788,7 +869,7 @@ class Training:
                     if progress.wasCanceled():
                         break
                     source = {
-                        "job": self.task["id"],
+                        "job": policy_job,
                         "iteration": policy.iteration,
                         "policy_sha256": policy.sha256,
                     }
@@ -798,9 +879,7 @@ class Training:
                     completed += 1
                 if results:
                     title = _step(metric) if metric else t("训练前", "Initial")
-                    summaries.append(
-                        f"{title}   {sum(r['success'] for r in results)}/{len(results)}   ·   {results[0]['id']} – {results[-1]['id']}"
-                    )
+                    summaries.append(_report(self.host, f"{policy_job} · {title}", results))
                 if progress.wasCanceled():
                     break
         except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
@@ -808,23 +887,25 @@ class Training:
         finally:
             progress.close()
         if summaries:
-            self.host.message("\n".join(summaries))
+            self.host.message("\n\n".join(summaries))
 
     def publish(self):
         if not self._need_policy():
             return
         t = self.t
+        metric = self._metric()
+        job = self.task["id"]
         name, ok = QInputDialog.getText(
             self.host,
-            t("发布为技能", "Publish skill"),
+            t("发布为技能", "Publish skill") + f" · {job} · {_step(metric)}",
             t("技能名称", "Skill name"),
             text=t("放入盒子", "Place in bin"),
         )
         if not ok:
             return
         try:
-            policy = load_policy(self._path())
-            if policy.sha256 != self._metric()["policy_sha256"]:
+            policy = load_policy(child(jobs.folder(self.project, job), metric["checkpoint"]))
+            if policy.sha256 != metric["policy_sha256"]:
                 raise ValueError(t("检查点校验失败", "Checkpoint checksum failed"))
             library = SkillLibrary(child(self.project.root, "skills"))
             version = library.publish(name, policy)
