@@ -35,6 +35,14 @@ WARNING_TEXT = {
 }
 
 
+def reveal_robot(ui, previous, *, panda: bool):
+    """Clear hidden parts on replacement without changing unrelated scene objects."""
+    parts = {"robot", *(joint["name"] for joint in (previous or {}).get("joints", []))}
+    if panda:
+        parts.update(("panda", "base", "arm", "gripper"))
+    ui["hidden"] = [name for name in ui.get("hidden", []) if name not in parts]
+
+
 class ImportView(Viewport):
     """Independent orbit camera over the exact validated pose."""
 
@@ -523,8 +531,9 @@ class ImportDialog(QDialog):
             QMessageBox.warning(self, self.t("导入失败", "Import failed"), self._diagnostic(exc))
         else:
             if previous.get("digest") != imported["digest"]:
-                # A replacement robot must not inherit the old one's hidden parts.
-                hidden = self.host.ui.get("hidden", [])
-                old_parts = {"robot", *(j["name"] for j in previous.get("joints", []))}
-                self.host.ui["hidden"] = [name for name in hidden if name not in old_parts]
+                reveal_robot(
+                    self.host.ui,
+                    previous,
+                    panda=imported["kind"] == "panda" and imported["verified"],
+                )
             self.accept()
