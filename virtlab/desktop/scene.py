@@ -528,30 +528,39 @@ def library(host):
     name = line(t("  资源库  ", "  Assets  "), bold=True, size=17)
     name.setStyleSheet("border-bottom:3px solid " + host.colors["active"])
     h.addWidget(name)
-    h.addWidget(line(t("项目   /   模型", "Project   /   Models")))
+    crumb = line(t("项目   /   模型", "Project   /   Models"))
+    h.addWidget(crumb)
     h.addStretch()
     search = QLineEdit()
     search.setPlaceholderText(t("搜索", "Search"))
+    search.setClearButtonEnabled(True)
     search.addAction(icon("search", host.colors["muted"]), QLineEdit.LeadingPosition)
     search.setFixedSize(211, 29)
     h.addWidget(search)
     layout.addWidget(header)
     body, row = panel(horizontal=True, gap=12, margins=(12, 5, 16, 9))
     folders, left = panel()
-    folders.setFixedWidth(185)
     buttons = []
+    category = [None]
+
+    def refresh(*_):
+        for key, widget, button, caption in buttons:
+            group = category[0]
+            allowed = (
+                group is None
+                or (group == 0 and key in ("go2", "panda"))
+                or (group == 1 and key not in ("go2", "panda"))
+                or (group == 2 and key in ("bin", "cube", "table"))
+            )
+            widget.setVisible(allowed and search.text().lower() in (key + caption.text()).lower())
+
+    def choose(idx):
+        category[0] = None if category[0] == idx else idx
+        search.clear()
+        refresh()
+
     for i, label in enumerate([t("机器人", "Robots"), t("道具", "Props"), t("材质", "Materials")]):
-
-        def filter_by(idx=i):
-            if idx == 2:
-                host.select("bin")
-            for k, w in buttons:
-                w.setVisible(
-                    (idx == 0) == (k in ("go2", "panda")) if idx != 2 else k in ("bin", "cube", "table")
-                )
-            search.clear()
-
-        b = tool("folder", filter_by, text=" " + label, w=0, h=30)
+        b = tool("folder", partial(choose, i), text=" " + label, w=0, h=30)
         b.setStyleSheet("text-align:left;padding-left:15px")
         left.addWidget(b)
     left.addStretch()
@@ -565,29 +574,44 @@ def library(host):
         ("camera", t("相机", "Camera")),
     ]:
         wrapper, v = panel(gap=4)
+        wrapper.setMinimumWidth(0)
         b = QToolButton()
         pix = QPixmap(str(Path(__file__).with_name("thumbs") / (key + ".png")))
         b.setIcon(pix)
+        b.setToolTip(label)
+        b.setAccessibleName(label)
         b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         b.setMinimumWidth(30)
         b.setMaximumWidth(168)
-        b.setIconSize(QSize(122, 96))
         b.setStyleSheet(
             f"QToolButton{{background:{host.colors['hover']};border-radius:4px}} QToolButton:hover{{border:1px solid {host.colors['accent']}}}"
         )
         b.clicked.connect(lambda _, k=key: host.asset(k))
         v.addWidget(b, 1)
-        title = line(label)
-        title.setAlignment(Qt.AlignCenter)
-        v.addWidget(title)
+        caption = line(label)
+        caption.setAlignment(Qt.AlignCenter)
+        v.addWidget(caption)
         row.addWidget(wrapper, 1)
-        buttons.append((key, wrapper))
-    search.textChanged.connect(
-        lambda text: [
-            w.setVisible(text.lower() in (k + w.layout().itemAt(1).widget().text()).lower())
-            for k, w in buttons
-        ]
-    )
+        buttons.append((key, wrapper, b, caption))
+    search.textChanged.connect(refresh)
+
+    def fit(width, height):
+        compact = width < 760
+        if compact and category[0] is not None:
+            category[0] = None
+            refresh()
+        folders.setVisible(not compact)
+        folders.setFixedWidth(185 if width > 1000 else 138)
+        crumb.setVisible(width >= 610)
+        search.setFixedWidth(min(211, max(135, round(width * 0.35))))
+        row.setSpacing(5 if compact else 12)
+        for _, _, b, caption in buttons:
+            font = caption.font()
+            font.setPixelSize(min(13 if compact else 17, host.font().pixelSize()))
+            caption.setFont(font)
+            b.setIconSize(QSize(58 if compact else 122, min(96, max(29, height - 88))))
+
+    box.fit = fit
     layout.addWidget(body, 1)
     return box
 

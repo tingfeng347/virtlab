@@ -161,14 +161,14 @@ def propose(project, workspace, message, context=None):
             t = max(checkpoints)
             return result(
                 f"{reason}。可以从 {t:.2f} s 重新试一次。",
-                f"{english.capitalize()}. Branch at {t:.2f} s and keep the original.",
+                f"{english[:1].upper() + english[1:]}. Branch at {t:.2f} s and keep the original.",
                 "branch",
                 run=rid,
                 time=t,
             )
         return result(
             f"{reason}。此前没有可用的抓放保存点。",
-            f"{english.capitalize()}. No earlier pick-and-place checkpoint.",
+            f"{english[:1].upper() + english[1:]}. No earlier pick-and-place checkpoint.",
         )
     return result("请先选择有保存点的轨迹。", "Select a trajectory with checkpoints.")
 

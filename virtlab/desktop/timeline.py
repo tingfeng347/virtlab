@@ -15,7 +15,7 @@ class Timeline(QWidget):
         self.setObjectName("timeline")
 
     def bounds(self):
-        return min(210, int(self.width() * 0.23)), self.width() - 50
+        return min(210, max(120, int(self.width() * 0.23))), self.width() - 42
 
     def mousePressEvent(self, event):
         self.move_head(event)
@@ -74,11 +74,13 @@ class Timeline(QWidget):
             ]
         for i, (glyph, title, key, color) in enumerate(tracks):
             y = tick + i * row
-            icon(glyph, c["text"], 18).paint(p, 30, round(y + row / 2 - 9), 18, 18)
+            compact = x < 190
+            icon(glyph, c["text"], 18).paint(p, 8 if compact else 30, round(y + row / 2 - 9), 18, 18)
             p.setPen(QColor(c["text"]))
-            font.setPixelSize(15)
+            font.setPixelSize(13 if compact else 15)
             p.setFont(font)
-            p.drawText(QRectF(64, y, x - 70, row), Qt.AlignVCenter | Qt.AlignLeft, title)
+            start = 31 if compact else 64
+            p.drawText(QRectF(start, y, x - start - 2, row), Qt.AlignVCenter | Qt.AlignLeft, title)
             if not data:
                 continue
             if key == "ee":

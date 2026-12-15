@@ -250,7 +250,7 @@ class Workbench(QMainWindow, Actions, Transport):
                         self.language,
                         text=" 中 / EN",
                         tip=t("切换语言", "Change language"),
-                        w=98,
+                        w=max(98, round(98 * self.prefs["scale"] / 100)),
                     )
                 )
                 y.addWidget(
@@ -394,6 +394,8 @@ class Workbench(QMainWindow, Actions, Transport):
         height = {"scene": 211, "datasets": 224}.get(self.mode, 181)
         bottom = min(height, max(120, round(h * height / 992)))
         self.page.bottom.setFixedHeight(bottom)
+        if self.mode == "scene":
+            self.page.bottom.fit(w - rw - 5 if self.ui["agent"] else w, bottom)
         if self.mode in ("scene", "debug"):
             available = h - bottom - 128
             if self.page.inspector.camera is not None:
@@ -408,7 +410,7 @@ class Workbench(QMainWindow, Actions, Transport):
                 else ([63, 65, 77, 81, 114] if en else [50, 50, 50, 66, 50])[i]
             )
         for b in self.menus_ui:
-            b.setFixedWidth(70 if w >= 1200 else 51)
+            b.setFixedWidth(70 if w >= 1200 else 58 if scale > 1 else 51)
         self.indicator.setVisible(w >= 1000)
         self.status_label.setVisible(w >= 1000)
         for b in self.transport:
