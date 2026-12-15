@@ -35,7 +35,7 @@ DIALOGS = {
 def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=None):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import QPoint, Qt, QTimer
-    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtGui import QFontMetrics, QImage, QPainter
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
 
@@ -72,6 +72,10 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
             else startup_project(None, config, sample=source)
         )
         w = Workbench(p, config, prefs)
+        metrics = QFontMetrics(app.font())
+        sample = "VirtLab 0123" + ("场景调试训练数据集实验" if lang == "zh" else "")
+        if not all(metrics.inFontUcs4(ord(c)) for c in sample):
+            raise RuntimeError(f"Missing interface glyphs for {lang}")
         w.resize(*size)
         w.move(app.primaryScreen().availableGeometry().center() - w.rect().center())
         w.show()

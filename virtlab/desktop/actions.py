@@ -210,6 +210,7 @@ class Actions:
                     f"{p.name}\n{p.read_text(encoding='utf-8')}"
                     for p in [
                         root / "LICENSE.lucide",
+                        root / "LICENSE.noto",
                         root.parent / "models/panda/LICENSE",
                         root.parent / "models/go2/LICENSE",
                         root.parent / "models/go2/LICENSE.menagerie",

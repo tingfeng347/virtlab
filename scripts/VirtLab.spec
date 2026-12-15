@@ -31,7 +31,7 @@ data = [
     *(
         (str(p), "virtlab/desktop")
         for p in desktop.iterdir()
-        if p.suffix in (".json", ".md", ".lucide", ".svg")
+        if p.suffix in (".json", ".md", ".lucide", ".noto", ".otf", ".svg")
     ),
 ]
 include_torch = os.environ.get("VIRTLAB_BUNDLE_TORCH") == "1"

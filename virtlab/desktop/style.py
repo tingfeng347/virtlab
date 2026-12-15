@@ -1,7 +1,25 @@
+from pathlib import Path
+
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
 from .common import icon, theme
+
+
+def ui_families():
+    available = set(QFontDatabase.families())
+    preferred = ("PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC")
+    families = [name for name in preferred if name in available]
+    if not families:
+        # The Windows offscreen plugin can start with an empty font database.
+        # Register a private application font without changing the host OS.
+        path = Path(__file__).resolve().with_name("NotoSansSC-Regular.otf")
+        index = QFontDatabase.addApplicationFont(str(path))
+        if index >= 0:
+            families = QFontDatabase.applicationFontFamilies(index)
+    if "Arial" in available:
+        families.append("Arial")
+    return families
 
 
 def apply_style(host, prefs):
@@ -11,10 +29,7 @@ def apply_style(host, prefs):
     scale = prefs.get("scale", 100) / 100
     host.row = round({"compact": 28, "normal": 33, "loose": 37}.get(prefs["density"], 33) * scale)
     font = QFont()
-    available = set(QFontDatabase.families())
-    font.setFamilies(
-        [f for f in ["PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Arial"] if f in available]
-    )
+    font.setFamilies(ui_families())
     font.setPixelSize(round(16 * scale))
     app.setFont(font)
     pal = QPalette()
