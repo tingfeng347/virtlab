@@ -610,12 +610,6 @@ class Inspector:
             slider.setTracking(False)
             slider.sliderMoved.connect(lambda v: number.setText(f"{v / 100:.2f}"))
             slider.valueChanged.connect(lambda v: self._edit({"roughness": v / 100}))
-            if obj["kind"] == "table":
-                tip = t("工作台的金属表面使用固定光泽", "The metal worktop has a fixed finish")
-                slider.setEnabled(False)
-                slider.setToolTip(tip)
-                number.setReadOnly(True)
-                number.setToolTip(tip)
             h.addWidget(slider)
             h.addWidget(number)
             pair(body, t("粗糙度", "Roughness"), wrap)

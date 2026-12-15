@@ -430,9 +430,11 @@ def _objects(root, scene):
             solimp="0.96 0.995 0.001",
         )
         if item["kind"] == "table":
+            # Preserve the brushed metal finish at the original roughness.
+            finish = (1 - roughness) / (1 - 0.32)
             color.attrib.update(
-                shininess="0.65",
-                specular="0.13",
+                shininess=f"{0.65 * finish:.13g}",
+                specular=f"{0.13 * finish:.13g}",
                 texture="vl_holes",
                 texuniform="false",
                 texrepeat="1 1",

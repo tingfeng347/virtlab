@@ -126,15 +126,31 @@ def test_material_slider_keyboard_track_and_drag_commit_once(bench, qtbot):
     assert w.state["revision"] == initial + 3
 
 
+def test_table_finish_follows_roughness_without_changing_the_default(bench, qtbot):
+    w = bench
+    w.select("table")
+    material = w.world.model.material("vl_table")
+    assert material.specular[0] == pytest.approx(0.13)
+    assert material.shininess[0] == pytest.approx(0.65)
+    roughness = w.page.inspector.fields["roughness", None]
+    qtbot.waitUntil(roughness.isVisible)
+    roughness.setFocus()
+    roughness.selectAll()
+    qtbot.keyClicks(roughness, "0.66")
+    qtbot.keyClick(roughness, Qt.Key_Return)
+    assert w.scene["table"]["roughness"] == 0.66
+    assert w.page.inspector.widget.findChild(QSlider).value() == 66
+    material = w.world.model.material("vl_table")
+    assert material.specular[0] == pytest.approx(0.065)
+    assert material.shininess[0] == pytest.approx(0.325)
+
+
 def test_scene_does_not_offer_edits_that_the_model_will_ignore(bench):
     w = bench
     for key in ("base", "camera"):
         w.select(key)
         assert w.page.inspector.fields["size", 0].isReadOnly()
         assert not w.page.inspector.fields["position", 0].isReadOnly()
-    w.select("table")
-    assert not w.page.inspector.widget.findChild(QSlider).isEnabled()
-    assert w.page.inspector.fields["roughness", None].isReadOnly()
     Access(w.project).robot(builtin("go2"), save=True)
     w.after_edit()
     buttons = {b.accessibleName(): b for b in w.page.bottom.findChildren(QToolButton)}
