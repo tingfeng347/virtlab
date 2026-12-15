@@ -215,9 +215,24 @@ class Check:
             require(
                 len(final) == 2 and all(r["success"] for r in final), f"{algorithm} evaluation failed"
             )
+            weights, portable = self.tmp / f"{job}.pt", self.tmp / f"{job}.json"
+            exported = self.cli("torch-export", job, weights)
+            converted = self.cli("torch-import", weights, portable)
+            require(
+                exported["policy_sha256"] == converted["policy_sha256"] == history[-1]["policy_sha256"],
+                f"PyTorch weight exchange changed {job}",
+            )
+            repeated = self.cli("torch-evaluate", weights, "--seeds", "20001", "20002")
+            require(
+                len(repeated) == len(final)
+                and all({**a, "id": b["id"]} == b for a, b in zip(repeated, final, strict=True)),
+                f"PyTorch inference differs for {job}",
+            )
             self.report["accelerator"][job] = {
                 "device": required,
                 "updates": len(history),
+                "torch_policy_sha256": exported["policy_sha256"],
+                "torch_replay": repeated,
                 "initial": initial,
                 "final": final,
             }

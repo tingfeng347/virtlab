@@ -69,11 +69,21 @@ def parser():
     c.add_argument("--wait", action="store_true")
     for name in ("worker", "metrics", "pause", "resume", "stop"):
         commands.add_parser(name).add_argument("job")
-    c = commands.add_parser("evaluate")
-    c.add_argument("job")
-    version = c.add_mutually_exclusive_group()
-    version.add_argument("--initial", action="store_true")
-    version.add_argument("--iteration", type=int)
+    for name in ("evaluate", "torch-export"):
+        c = commands.add_parser(name)
+        c.add_argument("job")
+        version = c.add_mutually_exclusive_group()
+        version.add_argument("--initial", action="store_true")
+        version.add_argument("--iteration", type=int)
+        if name == "torch-export":
+            c.add_argument("out", type=Path, help="New VirtLab tensor weights (.pt)")
+        else:
+            c.add_argument("--seeds", type=int, nargs="+", default=[101, 102, 103])
+    c = commands.add_parser("torch-import", help="Convert VirtLab tensor weights to data-only JSON")
+    c.add_argument("weights", type=Path)
+    c.add_argument("out", type=Path)
+    c = commands.add_parser("torch-evaluate", help="Evaluate VirtLab tensor weights on this project")
+    c.add_argument("weights", type=Path)
     c.add_argument("--seeds", type=int, nargs="+", default=[101, 102, 103])
     c = commands.add_parser("agent")
     c.add_argument("role", choices=["modeler", "robot", "researcher"])
@@ -130,6 +140,40 @@ def execute(a):
         from .robots import builtin, inspect_robot
 
         return inspect_robot(Path(a.model) if Path(a.model).is_file() else builtin(a.model))
+    if c in ("torch-export", "torch-import", "torch-evaluate"):
+        from .storage import export_path
+
+        try:
+            from .pytorch import load_weights, save_weights
+        except (ImportError, OSError) as exc:
+            raise RuntimeError(f"此操作需要 PyTorch · PyTorch runtime required: {exc}") from exc
+        project = Project(a.project) if a.project else None
+        if not project and c != "torch-import":
+            raise ValueError("需要 --project 项目路径")
+        if c != "torch-evaluate":
+            out = export_path(project, a.out) if project else a.out.expanduser()
+            if out.exists() or out.is_symlink():
+                raise ValueError(f"请选择新文件 · Output already exists: {out}")
+        if c == "torch-export":
+            Access(project, Preferences().read().get("plugins", default_grants())).require(
+                "export", "files", project.db
+            )
+            policy, _, _ = jobs.snapshot(project, a.job, initial=a.initial, iteration=a.iteration)
+            save_weights(policy, out)
+        else:
+            policy = load_weights(a.weights)
+            if c == "torch-evaluate":
+                source = dict(
+                    format="virtlab.pt", iteration=policy.iteration, policy_sha256=policy.sha256
+                )
+                return runs.evaluate(project, policy.as_dict(), a.seeds, source=source)
+            policy.save(out)
+        return dict(
+            path=str(out),
+            algorithm=policy.algorithm,
+            iteration=policy.iteration,
+            policy_sha256=policy.sha256,
+        )
     if not a.project:
         raise ValueError("需要 --project 项目路径")
     if c == "init":

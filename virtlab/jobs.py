@@ -146,9 +146,8 @@ def verify_initial(initial, target, expected):
         raise ValueError("初始策略校验失败 · Initial policy checksum failed")
 
 
-def evaluate(project, job, seeds, *, initial=False, iteration=None):
-    from . import runs
-
+def snapshot(project, job, *, initial=False, iteration=None):
+    """Resolve and verify the exact same checkpoint for evaluation and export."""
     if initial and iteration is not None:
         raise ValueError("Select either initial weights or an iteration")
     task = get_job(project, job)
@@ -168,9 +167,14 @@ def evaluate(project, job, seeds, *, initial=False, iteration=None):
         verify_initial(start, policy, progress.get("initial_sha256"))
         policy, file = start, "initial.json"
     source = {"job": job, "iteration": policy.iteration, "file": file, "policy_sha256": policy.sha256}
-    return runs.evaluate(
-        project, policy.as_dict(), seeds, state=task["definition"]["state"], source=source
-    )
+    return policy, task["definition"]["state"], source
+
+
+def evaluate(project, job, seeds, *, initial=False, iteration=None):
+    from . import runs
+
+    policy, state, source = snapshot(project, job, initial=initial, iteration=iteration)
+    return runs.evaluate(project, policy.as_dict(), seeds, state=state, source=source)
 
 
 def _spawn(project, job):
