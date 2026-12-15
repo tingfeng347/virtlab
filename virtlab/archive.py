@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from . import compute
 from .dependencies import MissingModel, asset_path, model_source
 from .jobs import ACTIVE, folder, jobs, metrics, verified_policy, verify_initial
 from .project import Project
@@ -396,39 +397,68 @@ def unpack(path, destination):
     return Project(destination)
 
 
-def _resumable(project, task):
+def resume_status(project, task):
+    """Distinguish restoring a trainer from retrying a job that never saved an update."""
     from .learning.algorithms import encode_demos
     from .learning.train import _load_latest, _options, _training_id
     from .runs import world_config
 
     job, args = task["id"], task["definition"]
-    root = folder(project, job)
-    paths = sorted((root / "checkpoints").glob("step_??????.json"))
-    if not paths:
-        return False
+    path = None
     try:
-        # Check the same trainer identity as a real resume. Identical file
-        # contents alone say nothing about the installed engine and model.
+        compute.validate(args)
+        root = folder(project, job)
+        paths = sorted((root / "checkpoints").glob("step_??????.json"))
+        progress = task["progress"]
+        if progress:
+            name = f"checkpoints/step_{progress['iteration']:06d}.json"
+            if not paths or progress["checkpoint"] != name or not child(root, name).is_file():
+                return "blocked", f"缺少最新检查点 · Missing checkpoint · {name}"
+        elif not paths and (root / "policy.json").exists():
+            return "blocked", "仅有策略权重，缺少训练状态 · Weights without trainer state"
+
+        # Rebuild the original trainer identity just as a worker would. The
+        # policy alone remains portable even when the optimizer cannot resume.
         state, algorithm = args["state"], args["algorithm"]
         config = world_config(project, state)
         config["observations"] = state["protocol"]["observations"]
         targets, duration = None, float(config["timeout"])
         if algorithm == "bc":
-            demos = (project.run(d["id"])["frames"] for d in args["demos"])
-            targets, duration = encode_demos(demos, duration)
+
+            def frames(source):
+                demo = project.run(source["id"])
+                if demo["kind"] != "demo" or demo["digest"] != source["digest"]:
+                    raise ValueError(f"示范已变更 · Demonstration changed · {source['id']}")
+                return demo["frames"]
+
+            targets, duration = encode_demos((frames(d) for d in args["demos"]), duration)
         options = _options(algorithm, args["options"])
+        if not paths and not progress:
+            return "retry", ""
+
         identity = _training_id(
             algorithm, state["scene"], config, options, args["seed"], targets, duration
         )
+        # A worker may have saved a checkpoint just before the metrics commit.
+        # In that case the newest file, not the last logged one, will be read.
         path = child(root, paths[-1].relative_to(root))
         checkpoint, latest = _load_latest([path], identity)
-        if task["progress"]:
-            current = verified_policy(project, job, task["progress"])
+        if progress:
+            current = verified_policy(project, job, progress)
             if current.training_id != identity or latest.iteration < current.iteration:
-                return False
-        return {"optimizer", "rng", "metrics"} <= checkpoint.keys()
-    except (OSError, KeyError, TypeError, ValueError, AttributeError):
-        return False
+                raise ValueError("Checkpoint does not match training progress")
+        required = {"velocity"} if algorithm == "bc" else {"step", "m", "v"}
+        if (
+            not required <= checkpoint["optimizer"].keys()
+            or not checkpoint["rng"]
+            or checkpoint["metrics"]["iteration"] != latest.iteration
+            or path.name != f"step_{latest.iteration:06d}.json"
+        ):
+            raise ValueError("Incomplete checkpoint")
+        return "resume", ""
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError, AttributeError) as error:
+        prefix = f"检查点校验失败 · {path.name} · " if path else ""
+        return "blocked", prefix + (str(error) or type(error).__name__)
 
 
 def capabilities(project):
@@ -469,17 +499,24 @@ def capabilities(project):
             linked = links.resolve(row)
             report.update(training_job=linked, training_available=bool(linked))
         runs.append(report)
-    resume = []
+    recovery = {"resume": [], "retry": [], "resume_blocked": []}
     for task in links.tasks.values():
-        ready = available(task["definition"]["state"]["robot"])
-        if not ready or task["status"] not in ("paused", "interrupted", "stopped"):
+        robot = task["definition"]["state"]["robot"]
+        ready = available(robot)
+        if task["status"] not in ("paused", "interrupted", "stopped", "failed"):
             continue
-        if _resumable(project, task):
-            resume.append(task["id"])
+        if ready:
+            action, reason = resume_status(project, task)
+        else:
+            action, reason = "blocked", missing[robot["path"]]["reason"]
+        if action == "blocked":
+            recovery["resume_blocked"].append({"id": task["id"], "reason": reason})
+        else:
+            recovery[action].append(task["id"])
     return {
         "missing": list(missing.values()),
         "active_model": active,
         "playback": any(row["playback"] for row in runs),
         "runs": runs,
-        "resume": resume,
+        **recovery,
     }

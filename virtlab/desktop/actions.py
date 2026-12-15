@@ -535,4 +535,8 @@ class Actions:
             parts.append(
                 t("可从检查点续训", "Resumable from checkpoints") + " · " + ", ".join(info["resume"])
             )
+        if info.get("retry"):
+            parts.append(t("可从头重试", "Can retry from the start") + " · " + ", ".join(info["retry"]))
+        for item in info.get("resume_blocked", ()):
+            parts.append(t("无法续训", "Cannot resume") + f" · {item['id']} · {item['reason']}")
         return "\n".join(parts)

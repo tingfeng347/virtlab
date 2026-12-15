@@ -273,6 +273,7 @@ class Training:
         self.tasks = []
         self.history = []
         self._log_revision = None
+        self._recovery_key = None
         self._evaluations = {}
         self._preview_world = None
         self._preview_key = None
@@ -454,6 +455,14 @@ class Training:
         menu.exec(view.viewport().mapToGlobal(position))
 
     def _primary(self):
+        # Buttons and shortcuts share this last check, including files changed
+        # since the previous UI tick. Never let a stale button start a worker.
+        if self._recovery_key is not None:
+            self.refresh()
+        else:
+            self.tick()
+        if not self.primary.isEnabled():
+            return
         if not self.task:
             self.new_job()
         elif self.task["status"] == "completed":
@@ -632,11 +641,30 @@ class Training:
         self.logs.scrollToBottom()
         QTimer.singleShot(0, self.logs, self.logs.scrollToBottom)
 
+    def _recovery_stamp(self):
+        if not self.task or self.task["status"] in jobs.ACTIVE | {"completed"}:
+            return None
+        job = self.task["id"]
+        key = [job, self.task["updated"]]
+        try:
+            root = jobs.folder(self.project, job)
+        except (OSError, ValueError):
+            return key
+        directory = root / "checkpoints"
+        step = self.task["progress"].get("iteration", 1)
+        for path in (root / "policy.json", directory, directory / f"step_{step:06d}.json"):
+            try:
+                stat = path.stat()
+                key.append((stat.st_mtime_ns, stat.st_size))
+            except OSError:
+                key.append(None)
+        return key
+
     def tick(self):
         fresh = jobs.jobs(self.project)
-        if [(j["updated"], j["status"]) for j in fresh] != [
-            (j["updated"], j["status"]) for j in self.tasks
-        ]:
+        if self._recovery_stamp() != self._recovery_key or [
+            (j["updated"], j["status"]) for j in fresh
+        ] != [(j["updated"], j["status"]) for j in self.tasks]:
             self.refresh(fresh)
         elif self.task and latest_event(self.project) != self._log_revision:
             self._log()
@@ -699,6 +727,7 @@ class Training:
             self.steps.setText(f"0 / {total} " + t("轮", "updates") if self.task else "")
         self.progress.setToolTip(f"{iteration}/{total} · " + _status(self.host, status))
         active = status in jobs.ACTIVE
+        reason = ""
         if not self.task:
             action = "plus", t("新建", "New")
         elif status == "completed":
@@ -706,11 +735,27 @@ class Training:
         elif active:
             action = "pause", t("暂停", "Pause")
         else:
-            action = "play", t("继续", "Resume")
+            from ..archive import resume_status
+
+            # Other workers may refresh the job list every 600 ms. Rebuild the
+            # selected trainer's identity only on change or an explicit refresh.
+            key = self._recovery_stamp()
+            if tasks is None or key != self._recovery_key:
+                self._recovery = resume_status(self.project, self.task)
+            self._recovery_key = key
+            mode, reason = self._recovery
+            action = (
+                "play",
+                t("从头重试", "Retry from start") if mode == "retry" else t("继续", "Resume"),
+            )
+        if not self.task or active or status == "completed":
+            self._recovery_key = None
         self.primary.setIcon(icon(action[0], c["text"], 16))
-        self.primary.setAccessibleName(action[1])
-        self.primary.setToolTip(action[1])
-        self.primary.setEnabled(status not in ("stopping", "pausing"))
+        tip = t("无法续训", "Cannot resume") + " · " + reason if reason else action[1]
+        for button in (self.primary, self.host.transport[1]):
+            button.setAccessibleName(action[1])
+            button.setToolTip(tip)
+            button.setEnabled(not reason and status not in ("stopping", "pausing"))
         self.secondary.setVisible(bool(self.task))
         stop = active or status == "paused"
         self.secondary.setAccessibleName(t("停止", "Stop") if stop else t("新建", "New"))
