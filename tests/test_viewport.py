@@ -206,3 +206,46 @@ def test_mouse_teleop_only_when_recording_and_never_on_go2(show, panda, qtbot):
     assert view.renderer.pick(_point(view, "base_link"))[0] == "robot"
     view.dispose()
     assert view.renderer is None
+
+
+@pytest.mark.parametrize("ortho", [False, True])
+def test_depth_measurements_match_metric_surfaces(show, panda, ortho):
+    view = show(panda)
+    view._change(ortho=ortho, elevation=-89.99)
+    view._draw()
+    pixel = _point(view, "spare")
+    key, hit = view.renderer.pick(pixel)
+    assert key == "spare"
+    centre = panda.data.body("spare").xpos
+    half = panda.model.geom("spare").size
+    assert hit[2] == pytest.approx(centre[2] + half[2], abs=0.00025)
+    assert view.renderer.occluded(pixel, centre)
+    assert not view.renderer.occluded(pixel, hit)
+
+
+def test_debug_tools_adjust_camera_without_editing_recorded_data(show, panda):
+    view = show(panda, mode="debug")
+    initial = panda.snapshot()
+    point = _point(view, "cube")
+    for tool, field in (("move", "target"), ("rotate", "azimuth"), ("scale", "distance")):
+        before = view.view[field]
+        view.tool(tool)
+        _drag(view, point, point + QPoint(15, -17))
+        assert view.view[field] != before
+    assert not view.host.edits
+    assert not view.host.teleop
+    assert initial == panda.snapshot()
+
+
+def test_compact_controls_and_global_setting_changes(show, panda, qtbot):
+    view = show(panda)
+    view.resize(724, 526)
+    qtbot.waitUntil(lambda: view.image.width() == 724)
+    assert all(b.isVisible() for b in view.menus)
+    assert view.menus[1].geometry().right() < _point(view, "link4").x() - 38
+    view._toggle("shadows", False)
+    assert not view._prefs()["shadows"]
+    view.host.prefs["shadows"] = False
+    assert not view._prefs()["shadows"]
+    view.host.prefs["shadows"] = True
+    assert view._prefs()["shadows"]

@@ -102,20 +102,23 @@ def _occlusion(image, depth):
     return ((image.astype(np.uint16) * np.asarray(smooth)[:, :, None] + 127) // 255).astype(np.uint8)
 
 
+def _rotation(angles):
+    q, matrix = np.empty(4), np.empty(9)
+    mj.mju_euler2Quat(q, np.radians(angles), "xyz")
+    mj.mju_quat2Mat(matrix, q)
+    return matrix.reshape(3, 3)
+
+
 def _transform(geom, pivot, patch, item):
     if "position" in patch:
         geom.pos[:] += np.subtract(patch["position"], item["position"])
     elif "size" in patch:
         ratio = np.divide(patch["size"], item["size"])
-        geom.pos[:] = pivot + (geom.pos - pivot) * ratio
+        axes = _rotation(item["rotation"])
+        geom.pos[:] = pivot + axes @ (ratio * (axes.T @ (geom.pos - pivot)))
         geom.size[:] *= ratio
     elif "rotation" in patch:
-        delta = np.subtract(patch["rotation"], item["rotation"])
-        q = np.empty(4)
-        rot = np.empty(9)
-        mj.mju_euler2Quat(q, np.radians(delta), "xyz")
-        mj.mju_quat2Mat(rot, q)
-        matrix = rot.reshape(3, 3)
+        matrix = _rotation(patch["rotation"]) @ _rotation(item["rotation"]).T
         geom.pos[:] = pivot + matrix @ (geom.pos - pivot)
         geom.mat[:] = matrix @ geom.mat
 
@@ -132,7 +135,13 @@ class ViewRenderer:
         self.options.geomgroup[3:] = 0
         self.context = self.gl = None
         self.ids = self.depth = self.projection = None
-        self.panda = mj.mj_name2id(model, mj.mjtObj.mjOBJ_BODY, "cube") >= 0
+        self.panda = (
+            all(
+                mj.mj_name2id(model, mj.mjtObj.mjOBJ_BODY, key) >= 0
+                for key in ("cube", "bin", "link0", "hand")
+            )
+            and mj.mj_name2id(model, mj.mjtObj.mjOBJ_SITE, "tcp") >= 0
+        )
         self.keys = [self._key(int(i)) for i in model.geom_bodyid]
         samples = int(prefs.get("msaa", 4))
         if model.vis.quality.offsamples != samples:
@@ -143,7 +152,7 @@ class ViewRenderer:
             with self.gl.as_current():
                 self.context = mj.MjrContext(self.model, mj.mjtFontScale.mjFONTSCALE_100)
                 mj.mjr_setBuffer(mj.mjtFramebuffer.mjFB_OFFSCREEN, self.context)
-                self.context.readDepthMap = mj.mjtDepthMap.mjDEPTH_ZEROFAR
+                self.context.readDepthMap = mj.mjtDepthMap.mjDEPTH_ZERONEAR
         except Exception:
             self.close()
             raise
@@ -163,9 +172,9 @@ class ViewRenderer:
             return None
         if not self.panda:
             if self.model.body_jntnum[index]:
-                name = self.model.joint(self.model.body_jntadr[index]).name
-                if name:
-                    return name
+                joint = self.model.joint(self.model.body_jntadr[index])
+                if joint.name and joint.type[0] != mj.mjtJoint.mjJNT_FREE:
+                    return joint.name
             return "robot"
         if body in ("left_finger", "right_finger", "hand"):
             return "gripper"
@@ -245,9 +254,9 @@ class ViewRenderer:
             mj.mjr_readPixels(rgb, depth, self.rect, self.context)
         near, far = self.cam.frustum_near, self.cam.frustum_far
         self.depth = (
-            far - depth[::-1] * (far - near)
+            near + depth[::-1] * (far - near)
             if self.cam.orthographic
-            else near * far / (near + depth[::-1] * (far - near))
+            else near * far / (near + (1.0 - depth[::-1]) * (far - near))
         )
         result = np.ascontiguousarray(rgb[::-1])
         if prefs.get("ao", False):
@@ -271,12 +280,21 @@ class ViewRenderer:
             self.ids = packed[:, :, 0] + (packed[:, :, 1] << 8) + (packed[:, :, 2] << 16)
         return self.ids
 
-    def pick(self, pos):
+    def _pixel(self, pos):
         p = self.projection
         x = min(self.w - 1, max(0, int(pos.x() * self.w / (2 * p.half.x()))))
         y = min(self.h - 1, max(0, int(pos.y() * self.h / (2 * p.half.y()))))
+        return x, y
+
+    def occluded(self, pos, world):
+        x, y = self._pixel(pos)
+        projected = (world - self.projection.position) @ self.projection.forward
+        return self.depth[y, x] < projected - 0.005
+
+    def pick(self, pos):
+        x, y = self._pixel(pos)
         hit = self.segment_keys.get(int(self.segments()[y, x]))
-        origin, direction = p.ray(pos)
+        origin, direction = self.projection.ray(pos)
         distance = float(self.depth[y, x])
         return hit, origin + direction * distance if distance < self.cam.frustum_far * 0.999 else None
 
