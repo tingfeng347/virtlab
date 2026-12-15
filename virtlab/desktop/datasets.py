@@ -38,6 +38,7 @@ from .charts import (
     header,
     latest_event,
     search,
+    sidebar,
 )
 from .common import icon, line, panel, tool
 from .training import _buttons
@@ -106,13 +107,14 @@ class _Strip(PlaybackBar):
     def paint_tracks(self, p, x, end, y, xmap):
         host = self.host
         event_height = min(30, max(18, int(0.21 * self.height())))
-        event_y = self.height() - event_height - 8
+        padding = min(25, max(8, self.height() - 161))
+        event_y = self.height() - event_height - padding
         film_h = max(5, event_y - y - 10)
         self.label(p, "film", "RGB", y + film_h / 2 + 4)
         self.label(p, "activity", host.t("事件", "Events"), event_y + event_height / 2)
         p.setPen(QColor(host.colors["line"]))
         p.drawLine(0, event_y - 4, self.width(), event_y - 4)
-        p.drawLine(0, self.height() - 5, self.width(), self.height() - 5)
+        p.drawLine(0, event_y + event_height + 3, self.width(), event_y + event_height + 3)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         for i, image in enumerate(self.images):
             w = (end - x) / 14
@@ -268,7 +270,7 @@ class Datasets:
         self.current = None
         self.left = self._left()
         self.center = self._center()
-        self.right = self._right()
+        self.right = sidebar(host, self._right())
         self.strip = _Strip(host, self.edit)
         self.logs = QPlainTextEdit()
         self.logs.setReadOnly(True)
@@ -453,6 +455,7 @@ class Datasets:
         self.labels = Records(
             host, "episode-labels", self.locate, indent=False, row_height=41, dividers=True
         )
+        self.labels.setMinimumHeight(self.labels.row_height * 2 + 4)
         self.labels.itemDoubleClicked.connect(lambda _: self.edit())
         self.labels.setContextMenuPolicy(Qt.CustomContextMenu)
         self.labels.customContextMenuRequested.connect(lambda _: self.edit())
