@@ -396,8 +396,9 @@ class Viewport(QWidget):
         self.handles = {}
         proj = self.renderer.projection
         if self.width() > 330 and self.height() > 135:
-            origin = QPointF(self.width() - 75, 75)
-            self._axes(q, origin, 42, label=True)
+            inset, radius = (54, 30) if self.mode == "experiments" else (75, 42)
+            origin = QPointF(self.width() - inset, inset)
+            self._axes(q, origin, radius, label=True)
         if self.renderer.panda and self._prefs().get("grid", True) and not self.view.get("camera"):
             self._labels_grid(q)
         if self.mode == "scene":

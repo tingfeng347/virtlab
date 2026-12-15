@@ -353,6 +353,9 @@ class ViewRenderer:
             ratio = math.tan(math.radians(view["fovy"] / 2)) / math.tan(
                 math.radians(self.model.vis.global_.fovy / 2)
             )
+            # In a narrow comparison pane, widen the vertical field just
+            # enough to keep the same horizontal scene, without changing zoom.
+            ratio *= max(1.0, view.get("min_aspect", 0) * height / width)
             for eye in self.scene.camera:
                 eye.frustum_top *= ratio
                 eye.frustum_bottom *= ratio
