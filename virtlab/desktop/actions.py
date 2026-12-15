@@ -383,7 +383,8 @@ class Actions:
             self.message(str(exc))
             self.refresh()
             return
-        self.ui["scene_selection"] = key if patch else "bin"
+        target = "base" if key == "panda" and self.selection == "base" else key
+        self.ui["scene_selection"] = target if patch else "bin"
         self.after_edit()
 
     def after_edit(self):
