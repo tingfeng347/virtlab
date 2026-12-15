@@ -1,12 +1,15 @@
 """Exercise the actual scene/debug docks across rebuilds and fresh desktop sessions."""
 
+from math import pi
+
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QStyle, QStyleOptionFrame, QToolButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QStyle, QStyleOptionFrame, QToolButton
 
-from virtlab.access import Preferences
+from virtlab.access import Access, Preferences
 from virtlab.desktop.window import Workbench
 from virtlab.project import Project
+from virtlab.robots import builtin
 
 
 @pytest.fixture
@@ -178,4 +181,76 @@ def test_long_names_leave_xyz_values_and_visibility_toggle_reachable(desktop, qt
     tree.search.setText("needle")
     assert not tree.rows["spare"][0].isHidden()
     assert tree.rows["cube"][0].isHidden()
+    w.close()
+
+
+def test_panda_arm_and_finger_previews_follow_controls_without_editing_project(desktop, qtbot):
+    w = desktop({"lang": "en", "scale": 150, "confirm_exit": False})
+    click(qtbot, w.tabs[0])
+    state = w.project.state()
+    select(w, qtbot, "panda")
+    inspector = w.page.inspector
+    assert len(inspector.fields) == 9
+    assert inspector.scroller.horizontalScrollBar().maximum() == 0
+    for field in inspector.fields.values():
+        edit = field.lineEdit()
+        assert edit.fontMetrics().horizontalAdvance(edit.text()) <= edit.width() - 4
+    select(w, qtbot, "arm")
+    assert len(w.page.inspector.fields) == 7
+    spin = w.page.inspector.fields["joint", 0]
+    old = spin.value()
+    qtbot.keyClick(spin, Qt.Key_Up)
+    assert w.frame["qpos"][0] == pytest.approx(old + 0.05)
+    select(w, qtbot, "gripper")
+    inspector = w.page.inspector
+    assert len(inspector.fields) == 2
+    assert inspector.scroller.horizontalScrollBar().maximum() == 0
+    buttons = {b.text(): b for b in inspector.widget.findChildren(QPushButton)}
+    for command, expected in [("Open gripper", 0.04), ("Close gripper", 0)]:
+        click(qtbot, buttons[command], inspector.scroller)
+        for (_, address), field in inspector.fields.items():
+            assert field.value() == w.frame["qpos"][address] == expected
+    assert w.project.state() == state
+    w.close()
+
+
+def test_go2_and_uncontrolled_model_joint_inputs_respect_limits(desktop, qtbot):
+    w = desktop({"lang": "en", "scale": 125, "confirm_exit": False})
+    click(qtbot, w.tabs[0])
+    click(qtbot, w.page.tree.rows["panda"][0].layout().itemAt(0).widget())
+    Access(w.project).robot(builtin("go2"), save=True)
+    w.after_edit()
+    qtbot.wait(50)
+    assert w.selection == "robot" and len(w.page.inspector.fields) == 12
+    select(w, qtbot, "FR_hip_joint")
+    address = w.world.model.joint("FR_hip_joint").qposadr[0]
+    assert len(w.page.inspector.fields) == 1
+    spin = w.page.inspector.fields["joint", address]
+    assert spin.accessibleName() == "FR_hip_joint"
+    qtbot.keyClick(spin, Qt.Key_Up)
+    assert w.frame["qpos"][address] == spin.value()
+    name = "very_long_joint_name_" * 5
+    source = w.project.root / "model.xml"
+    source.write_text(f"""<mujoco><worldbody><body>
+        <joint name="{name}" range="-90 90"/>
+        <joint name="base" type="slide" axis="1 0 0" range="0 .05"/>
+        <geom type="box" size=".04 .04 .04"/>
+    </body></worldbody></mujoco>""")
+    report = Access(w.project).robot(source, save=True)
+    assert report["visible"] and not report["verified"]
+    w.after_edit()
+    qtbot.wait(50)
+    select(w, qtbot, name)
+    inspector = w.page.inspector
+    assert inspector.scroller.horizontalScrollBar().maximum() == 0
+    assert any(x.toolTip() == name and "…" in x.text() for x in inspector.widget.findChildren(QLabel))
+    spin = inspector.fields["joint", 0]
+    assert spin.visibleRegion().boundingRect() == spin.rect()
+    assert spin.maximum() > pi / 2
+    spin.setValue(spin.maximum())
+    assert w.frame["qpos"][0] == pytest.approx(pi / 2)
+    select(w, qtbot, "base")
+    inspector = w.page.inspector
+    assert inspector.fields["joint", 1].maximum() == 0.05
+    assert any(label.text().endswith("] m") for label in inspector.widget.findChildren(QLabel))
     w.close()

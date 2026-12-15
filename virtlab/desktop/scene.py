@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 
 import mujoco as mj
-from PySide6.QtCore import QEvent, QLocale, QObject, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QLocale, QObject, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QDoubleValidator, QFontMetrics, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -150,6 +150,14 @@ class _Number(QLineEdit):
             font.setPixelSize(font.pixelSize() - 1)
         if font.pixelSize() != self.font().pixelSize():
             self.setFont(font)
+
+
+class _JointSpin(QDoubleSpinBox):
+    def wheelEvent(self, event):
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
 
 
 def names(host):
@@ -354,7 +362,7 @@ class Inspector:
         r.addWidget(label, 1)
         self.layout.addWidget(obj)
         self.object = host.scene.get(key)
-        if host.other_robot or key in ("arm", "gripper", "base", "panda"):
+        if (host.other_robot and key != "project") or key in ("arm", "gripper", "base", "panda"):
             self.joints()
         elif self.object:
             self.transforms()
@@ -572,7 +580,7 @@ class Inspector:
         t = host.t
         world = host.world
         model = world.model
-        if self.key == "base":
+        if not host.other_robot and self.key == "base":
             self.object = host.scene["panda"]
             self.key = "panda"
             self.transforms()
@@ -583,37 +591,42 @@ class Inspector:
             joint = model.joint(j)
             name = joint.name or f"joint_{j}"
             finger = "finger" in name
-            if joint.type[0] not in (mj.mjtJoint.mjJNT_SLIDE, mj.mjtJoint.mjJNT_HINGE):
+            kind = mj.mjtJoint(int(joint.type[0]))
+            if kind not in (mj.mjtJoint.mjJNT_SLIDE, mj.mjtJoint.mjJNT_HINGE):
                 continue
             if host.other_robot and self.key != "robot" and name != self.key:
                 continue
-            if self.key == "gripper" and not finger or self.key == "arm" and finger:
+            if not host.other_robot and (
+                self.key == "gripper" and not finger or self.key == "arm" and finger
+            ):
                 continue
             wrap, h = panel(horizontal=True, gap=2)
             label = line(name, size=14)
-            wrap.setToolTip(name)
+            _ElideName(label, name)
             h.addWidget(label, 1)
-            spin = QDoubleSpinBox()
+            spin = _JointSpin()
+            spin.setFocusPolicy(Qt.StrongFocus)
+            spin.setAccessibleName(name)
+            spin.setKeyboardTracking(False)
             spin.setDecimals(4)
             spin.setSingleStep(0.005 if finger else 0.05)
-            limits = joint.range if joint.limited[0] else [-6.28, 6.28]
-            spin.setRange(*limits)
+            limits = tuple(map(float, joint.range)) if joint.limited[0] else None
+            spin.setRange(*(limits or (-float("inf"), float("inf"))))
             spin.setValue(frame["qpos"][joint.qposadr[0]])
-            spin.setFixedWidth(115)
-            spin.setEnabled(not host.recording and not host.playing)
-            spin.editingFinished.connect(lambda n=name, b=spin: host.pose(n, b.value()))
+            spin.setFixedWidth(max(115, spin.fontMetrics().horizontalAdvance("-0.0000") + 34))
+            spin.setEnabled(not host.recording)
+            spin.valueChanged.connect(partial(self._preview_joint, name, limits))
             h.addWidget(spin)
             self.fields[("joint", int(joint.qposadr[0]))] = spin
             body.addWidget(wrap)
-            unit = "m" if joint.type[0] == mj.mjtJoint.mjJNT_SLIDE else "rad"
+            unit = "m" if kind == mj.mjtJoint.mjJNT_SLIDE else "rad"
             axis = ", ".join(f"{v:g}" for v in joint.axis)
-            body.addWidget(
-                line(
-                    f"{t('轴向', 'Axis')} ({axis})    [{limits[0]:.3f}, {limits[1]:.3f}] {unit}",
-                    size=12,
-                    color=host.colors["muted"],
-                )
+            span = f"[{limits[0]:.3f}, {limits[1]:.3f}]" if limits else t("无限位", "Unlimited")
+            detail = line(
+                f"{t('轴向', 'Axis')} ({axis})    {span} {unit}", size=12, color=host.colors["muted"]
             )
+            detail.setWordWrap(True)
+            body.addWidget(detail)
         if not host.other_robot:
             row, h = panel(horizontal=True, gap=6)
             for text, gap in [
@@ -621,9 +634,20 @@ class Inspector:
                 (t("合拢夹爪", "Close gripper"), 0),
             ]:
                 b = QPushButton(text)
+                b.setEnabled(not host.recording)
+                if b.font().pixelSize() > 20:
+                    b.setStyleSheet("font-size:20px")
                 b.clicked.connect(lambda _, v=gap: host.pose("finger_joint1", v))
                 h.addWidget(b)
             body.addWidget(row)
+
+    def _preview_joint(self, name, limits, value):
+        if getattr(self.host.page, "inspector", None) is not self:
+            return
+        # The spinbox rounds limits to its display precision. Honor the actual model at both ends.
+        if limits:
+            value = min(limits[1], max(limits[0], value))
+        self.host.pose(name, value)
 
     def draw(self):
         host = self.host
@@ -631,17 +655,18 @@ class Inspector:
         if self.camera is not None:
             image = host.media.render(host.world.model, frame, self.combo.currentData(), 384, 276)
             self.camera.setPixmap(image)
-        if host.mode == "debug" or host.other_robot:
-            for (field, i), w in self.fields.items():
-                if field == "joint" and not w.hasFocus():
+        for (field, i), w in self.fields.items():
+            if field == "joint" and (host.playing or not w.hasFocus()):
+                with QSignalBlocker(w):
                     w.setValue(frame["qpos"][i])
-                if (
-                    field == "position"
-                    and self.key in ("cube", "spare", "bin")
-                    and not self.object["fixed"]
-                ):
-                    j = host.world.model.joint(self.key + "_joint")
-                    w.setText(f"{frame['qpos'][j.qposadr[0] + i]:.3f}".replace("-0.000", "0.000"))
+            if (
+                host.mode == "debug"
+                and field == "position"
+                and self.key in ("cube", "spare", "bin")
+                and not self.object["fixed"]
+            ):
+                j = host.world.model.joint(self.key + "_joint")
+                w.setText(f"{frame['qpos'][j.qposadr[0] + i]:.3f}".replace("-0.000", "0.000"))
 
 
 def library(host):
