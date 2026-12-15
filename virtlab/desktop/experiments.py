@@ -170,6 +170,22 @@ class _Replay(Viewport):
         self.setMinimumSize(80, 75)
         self._trim()
 
+    def _initial_view(self):
+        if not self.renderer.panda:
+            return super()._initial_view()
+        # Look across the open end of the gripper so the near bin wall
+        # doesn't hide a released cube. Both runs keep this same camera.
+        return {
+            "target": [0.26, -0.11, 0.19],
+            "distance": 2.4,
+            "azimuth": 22.0,
+            "elevation": -43.0,
+            "fovy": 21.5,
+            "min_aspect": 1.1,
+            "ortho": False,
+            "style": "solid",
+        }
+
     def _labels(self):
         for menu in self.menus:
             menu.hide()
@@ -315,17 +331,6 @@ class _ComparisonBar(PlaybackBar):
 class Experiments:
     def __init__(self, host):
         self.host, self.ui, self.t, self.project = host, host.ui, host.t, host.project
-        self.ui.setdefault(
-            "experiments_table_view",
-            {
-                "target": [0.32, -0.08, 0.225],
-                "distance": 1.78,
-                "azimuth": 104.0,
-                "elevation": -29.0,
-                "ortho": False,
-                "style": "solid",
-            },
-        )
         self.rows = {}
         self.original = self.branch = None
         self.left = self._left()

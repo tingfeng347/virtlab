@@ -299,7 +299,9 @@ class Viewport(QWidget):
             return
         try:
             r, key = self.renderer, self.selected
-            hidden = self.host.ui.get("hidden", [])
+            # Only the scene and debug pages have a visibility tree. Import
+            # previews and replay records may refer to entirely different worlds.
+            hidden = self.host.ui.get("hidden", []) if self.mode in ("scene", "debug") else []
             pixels = r.draw(
                 (max(1, self.width()), max(1, self.height())),
                 self.view,
@@ -394,8 +396,9 @@ class Viewport(QWidget):
         self.handles = {}
         proj = self.renderer.projection
         if self.width() > 330 and self.height() > 135:
-            origin = QPointF(self.width() - 75, 75)
-            self._axes(q, origin, 42, label=True)
+            inset, radius = (54, 30) if self.mode == "experiments" else (75, 42)
+            origin = QPointF(self.width() - inset, inset)
+            self._axes(q, origin, radius, label=True)
         if self.renderer.panda and self._prefs().get("grid", True) and not self.view.get("camera"):
             self._labels_grid(q)
         if self.mode == "scene":

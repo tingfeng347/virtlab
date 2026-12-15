@@ -185,6 +185,39 @@ def test_measure_visibility_and_render_controls(show, panda, qtbot):
     assert view.image.height() == 221
 
 
+def test_scene_visibility_does_not_hide_imports_or_experiment_records(qtbot):
+    from virtlab.desktop.experiments import _Replay
+    from virtlab.desktop.import_dialog import ImportView
+
+    host = Host()
+    host.prefs["grid"] = True
+    host.ui["hidden"] = ["robot", "FR_hip_joint"]
+    go2 = RobotSession(builtin("go2"))
+    for view in (
+        ImportView(host),
+        _Replay(host, first=True),
+        Viewport(host, "scene"),
+        Viewport(host, "debug"),
+    ):
+        qtbot.addWidget(view)
+        try:
+            if isinstance(view, ImportView):
+                view.show_robot(go2)
+            else:
+                view.display(go2.model, go2.frame())
+            view._draw()
+            assert not view.error
+            visible = view.renderer.segment_keys.values()
+            if view.mode in ("scene", "debug"):
+                assert "robot" not in visible and "FR_hip_joint" not in visible
+            else:
+                assert "robot" in visible and "FR_hip_joint" in visible
+                assert view.renderer.pick(_point(view, "base_link"))[0] == "robot"
+            assert host.ui["hidden"] == ["robot", "FR_hip_joint"]
+        finally:
+            view.dispose()
+
+
 def test_mouse_teleop_only_when_recording_and_never_on_go2(show, panda, qtbot):
     view = show(panda, mode="debug")
     target = _point(view, "cube")
@@ -349,3 +382,48 @@ def test_default_tabletop_framing_keeps_grasp_and_controls_clear(show):
             assert not np.any(
                 (x >= box.left()) & (x <= box.right()) & (y >= box.top()) & (y <= box.bottom())
             )
+
+
+@pytest.mark.integration
+def test_experiment_default_and_reset_keep_both_real_outcomes_visible(qtbot, tmp_path):
+    from virtlab.desktop.experiments import _Replay
+    from virtlab.project import Project
+    from virtlab.runs import Episode
+
+    project = Project.create(tmp_path / "comparison")
+    original = Episode(project, interval=0.2, place_offset=(0, -0.094))
+    branch = Episode.branch(project, original.finish(), 3.8, offset=(0, 0.04))
+    branch.finish()
+    assert not original.world.score()["success"] and branch.world.score()["success"]
+    host = Host()
+    left, right = _Replay(host, first=True), _Replay(host, first=False)
+    left.peer, right.peer = right, left
+    try:
+        for pane, run in ((left, original), (right, branch)):
+            qtbot.addWidget(pane)
+            pane.record, pane.world = {"frames": run.frames}, run.world
+            pane.seek(8.2)
+        assert left.view is right.view
+        initial = left.view.copy()
+        for when, width in ((8.2, 486), (4.2, 486), (8.2, 315)):
+            for pane in (left, right):
+                pane.resize(width, 440)
+                pane.seek(when)
+                pane._draw()
+                assert not pane.error
+                r = pane.renderer
+                ids = r.segments()
+                visible = [i for i, k in r.segment_keys.items() if k == "cube"]
+                x = np.where(np.isin(ids, visible))[1]
+                assert len(x) > 150 * (width / 486) ** 2
+                assert 5 < x.min() and x.max() < width - 5
+                assert r.pick(r.projection.point(pane.frame["cube"]))[0] == "cube"
+                arm = [i for i, k in r.segment_keys.items() if k == "arm"]
+                assert np.where(np.isin(ids, arm))[0].min() > 5
+            right._change(azimuth=110)
+            assert left.view["azimuth"] == 110
+            left.reset_view()
+            assert left.view is right.view and right.view == initial
+    finally:
+        left.dispose()
+        right.dispose()
