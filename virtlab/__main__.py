@@ -88,8 +88,13 @@ def parser():
     c = commands.add_parser("agent")
     c.add_argument("role", choices=["modeler", "robot", "researcher"])
     c.add_argument("--write", action="store_true")
-    c.add_argument("--iterations", type=int, default=0)
-    c.add_argument("--seconds", type=int, default=600)
+    c.add_argument("--iterations", type=int, default=0, help="Total researcher iterations per session")
+    c.add_argument(
+        "--seconds",
+        type=int,
+        default=600,
+        help="Total session training time checked at iteration boundaries, defaults to 600 s",
+    )
     c = commands.add_parser(
         "pack", description="Save a project, optionally with one run or training job."
     )

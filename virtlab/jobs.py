@@ -113,6 +113,45 @@ def get_job(project, job):
     raise KeyError(job)
 
 
+def research_budget(project, submitted, seconds, storage_bytes):
+    """Account for all workers started under one researcher's grant."""
+    if submitted:
+        # Reconnect first so an exited worker cannot appear queued indefinitely.
+        group = {task["id"]: task for task in jobs(project) if task["id"] in submitted}
+        if any(task["status"] in ACTIVE for task in group.values()):
+            raise PermissionError("A research job is active. Wait for it to finish or pause.")
+        unknown = "Cannot verify previous training usage against the session budget"
+        if group.keys() != submitted:
+            raise PermissionError(unknown)
+        # A human can resume after a crash. Its unrecorded partial iteration
+        # still cannot be charged accurately, even after a replacement finishes.
+        with project.connect() as db:
+            lost = db.execute(
+                "select data from events where actor='worker' and action in ('interrupted','failed')"
+            )
+            if any(json.loads(row["data"]).get("job") in submitted for row in lost):
+                raise PermissionError(unknown)
+        for task in group.values():
+            progress = task["progress"]
+            elapsed = progress.get("seconds")
+            size = progress.get("training_bytes")
+            if (
+                task["status"] not in ("completed", "paused", "stopped")
+                or task["definition"].get("actor") != "researcher"
+                or type(elapsed) not in (float, int)
+                or not math.isfinite(elapsed)
+                or elapsed <= 0
+                or type(size) is not int
+                or size <= 0
+            ):
+                raise PermissionError(unknown)
+            seconds -= elapsed
+            storage_bytes -= size
+    if seconds <= 0 or storage_bytes <= 0:
+        raise PermissionError("Experiment budget reached")
+    return {"seconds": seconds, "bytes": storage_bytes}
+
+
 def metrics(project, job):
     with project.connect() as db:
         return [
@@ -450,10 +489,11 @@ def worker(project: Project, job: str):
             data = {**data, "seconds": seconds, "initial_sha256": initial_sha}
             recovered = _missed_metrics(directory, last, data)
             budget = args["budget"]
-            over_budget = (budget.get("seconds") and seconds > budget["seconds"]) or (
-                budget.get("bytes")
-                and sum(f.stat().st_size for f in directory.rglob("*") if f.is_file()) > budget["bytes"]
-            )
+            over_budget = budget.get("seconds") and seconds >= budget["seconds"]
+            if budget.get("bytes"):
+                size = sum(f.stat().st_size for f in directory.rglob("*") if f.is_file())
+                data["training_bytes"] = size
+                over_budget = over_budget or size >= budget["bytes"]
             with project.connect(write=True) as db:
                 request = db.execute("select request from jobs where id=?", (job,)).fetchone()[0]
                 for metric in [*recovered, data]:
