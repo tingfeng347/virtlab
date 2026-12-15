@@ -75,11 +75,16 @@ def parser():
     c.add_argument("--write", action="store_true")
     c.add_argument("--iterations", type=int, default=0)
     c.add_argument("--seconds", type=int, default=600)
-    c = commands.add_parser("pack")
+    c = commands.add_parser(
+        "pack", description="Save a project, optionally with one run or training job."
+    )
     c.add_argument("out")
-    c.add_argument("--run")
-    c.add_argument("--job")
-    c.add_argument("--include-assets", action="store_true")
+    selection = c.add_mutually_exclusive_group()
+    selection.add_argument("--run", help="Include this run, its parents and available training inputs")
+    selection.add_argument(
+        "--job", help="Include demonstrations, available checkpoints and formal evaluations for this job"
+    )
+    c.add_argument("--include-assets", action="store_true", help="Include redistributable model files")
     commands.add_parser("unpack").add_argument("file")
     return p
 

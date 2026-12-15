@@ -442,7 +442,12 @@ class Actions:
             key, ok = QInputDialog.getItem(
                 self,
                 self.t("完整实验包", "Experiment"),
-                self.t("选择记录", "Select run"),
+                self.t(
+                    "选择运行或训练任务\n运行包含上游记录和可用的训练输入。"
+                    "\n任务包含所用示范、可用检查点及该任务的正式评测。",
+                    "Choose a run or training job.\nRuns include their parents and available training inputs."
+                    "\nJobs include their demonstrations, available checkpoints and formal evaluations.",
+                ),
                 options,
                 0,
                 False,
@@ -495,14 +500,31 @@ class Actions:
                     except (OSError, ValueError):
                         continue
                 info = archive.capabilities(p)
-            self.message(
-                self.t(
-                    "请重新导入以下模型，相关记录暂时不能回放",
-                    "Reimport these models to replay affected recordings",
-                )
-                + "\n"
-                + "\n".join(d["name"] for d in info["missing"])
-                if info["missing"]
-                else self.t("已验证项目包", "Bundle verified")
-            )
+            self.message(self.recovery_summary(info))
             self.set_project(p)
+
+    def recovery_summary(self, info):
+        t = self.t
+        parts = [t("已验证项目包", "Bundle verified")]
+        if info["missing"]:
+            parts.append(t("以下模型需要重新导入", "Reimport these models"))
+            parts.extend(d["name"] for d in info["missing"])
+        rows = info["runs"]
+        if rows:
+            count = sum(r["playback"] for r in rows)
+            branches = sum(r["branch"] for r in rows)
+            parts.append(
+                t(
+                    f"可回放 {count}/{len(rows)} 条，可分支 {branches} 条",
+                    f"Replayable runs {count}/{len(rows)} · Branchable runs {branches}",
+                )
+            )
+        unavailable = [r["id"] for r in rows if r.get("training_available") is False]
+        if unavailable:
+            parts.append(t("以下策略记录未附原训练任务", "Original training job unavailable for"))
+            parts.append(", ".join(unavailable[:8]) + (" …" if len(unavailable) > 8 else ""))
+        if info["resume"]:
+            parts.append(
+                t("可从检查点续训", "Resumable from checkpoints") + " · " + ", ".join(info["resume"])
+            )
+        return "\n".join(parts)

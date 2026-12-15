@@ -306,3 +306,21 @@ def test_undo_redo_keys_and_recording_guard(host, qtbot):
         assert host.recording and len(host.project.runs()) == 1
     finally:
         host.stop_record()
+
+
+def test_migration_summary_distinguishes_playback_and_training(host):
+    info = {
+        "missing": [{"name": "实验模型"}],
+        "runs": [
+            {"id": "RUN_002", "playback": True, "branch": True, "training_available": False},
+            {"id": "RUN_003", "playback": False, "branch": False, "training_available": True},
+        ],
+        "resume": ["PPO_003"],
+    }
+    report = host.recovery_summary(info)
+    assert "可回放 1/2 条，可分支 1 条" in report and "实验模型" in report
+    assert "RUN_002" in report and "RUN_003" not in report and "PPO_003" in report
+    host.language()
+    english = host.recovery_summary(info)
+    assert "Replayable runs 1/2" in english and "Branchable runs 1" in english
+    assert "RUN_002" in english and "RUN_003" not in english and "PPO_003" in english
