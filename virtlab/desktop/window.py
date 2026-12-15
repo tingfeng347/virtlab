@@ -494,11 +494,16 @@ class Workbench(QMainWindow, Actions, Transport):
 
     def system_theme(self, *_):
         if self.prefs.get("theme") == "system":
-            self.rebuild()
+            self.preview(self.prefs)
 
     def preview(self, prefs):
+        # The toolbar rebuilds the focused control. A modal preview restores it
+        # only when the dialog exits, so keyboard input stays in the dialog.
+        focus = self.focusWidget()
+        name = focus.objectName() if focus and not self.active_dialog else ""
         self.prefs = deepcopy(prefs)
         self.rebuild()
+        self._focus_named_control(name)
 
     def apply(self, prefs):
         if prefs["simulation"] != self.prefs["simulation"]:

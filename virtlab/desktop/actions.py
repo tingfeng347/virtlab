@@ -216,11 +216,21 @@ class Actions:
         layout.addWidget(buttons)
         dialog.exec()
 
+    def _focus_named_control(self, name):
+        if not name:
+            return False
+        widget = self.centralWidget().findChild(QWidget, name)
+        if widget is None or not widget.isVisible() or not widget.isEnabled():
+            return False
+        widget.setFocus()
+        return True
+
     def modal(self, dialog):
         self.overlay = overlay = QWidget(self)
         overlay.setStyleSheet("background:rgba(0,0,0,84)")
         overlay.setGeometry(self.rect())
         old = self.focusWidget()
+        name = old.objectName() if old else ""
         overlay.show()
         self.active_dialog = dialog
         try:
@@ -234,10 +244,8 @@ class Actions:
 
             if old and isValid(old) and old.isVisible():
                 old.setFocus()
-            elif self.chat:
-                self.chat.input.setFocus()
-            else:
-                self.page.center.setFocus()
+            elif not self._focus_named_control(name):
+                (self.chat.input if self.chat else self.page.center).setFocus()
             dialog.deleteLater()
 
     def settings(self, category="appearance"):

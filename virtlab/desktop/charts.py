@@ -221,6 +221,7 @@ class Records(QListWidget):
 
 def search(host, name, update):
     field = QLineEdit()
+    field.setObjectName(name)
     field.setPlaceholderText(host.t("搜索…", "Search…"))
     field.setClearButtonEnabled(True)
     field.setFixedHeight(30)
