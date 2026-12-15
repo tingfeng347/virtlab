@@ -43,6 +43,23 @@ def _requested_width(text, current):
     return None
 
 
+def _scene_issues(scene, errors):
+    zh, en = [], []
+    for error in errors:
+        overlap = re.fullmatch(r"(\w+) ↔ (\w+) · 包围盒相交 (.+)", error)
+        if overlap:
+            a, b, details = overlap.groups()
+            zh.append(f"{scene[a]['name']} ↔ {scene[b]['name']} · 包围盒相交 {details}")
+            en.append(f"{a} ↔ {b} · Bounding boxes overlap by " + details.replace("重叠中心", "center"))
+        elif error == "bin · size":
+            zh.append("收纳盒的长、宽、高均需大于 2 cm。")
+            en.append("Each bin dimension must exceed 2 cm.")
+        else:
+            zh.append(error)
+            en.append(error.replace("场景无法加载", "Cannot load the scene"))
+    return "\n".join(zh), "\n".join(en)
+
+
 def propose(project, workspace, message, context=None):
     """Offline command interpreter. Nothing in this function changes project data."""
     context = context or {}
@@ -73,9 +90,15 @@ def propose(project, workspace, message, context=None):
             size[0] = round(width, 6)
             changes = {"bin": {"size": size}}
             plan = project.preview(changes, actor="modeler")
-            if plan["conflicts"] or plan["errors"]:
-                reason = "\n".join([*plan["conflicts"], *plan["errors"]])
-                return result("需要人工处理 · " + reason, "Review required · " + reason)
+            if plan["conflicts"]:
+                return result(
+                    f"收纳盒尺寸已手动设置，保留当前宽度 {initial * 100:g} cm。可在属性中修改 X 尺寸。",
+                    f"Keeping the manually set bin size ({initial * 100:g} cm wide). "
+                    "Edit Size X in Properties to adjust it.",
+                )
+            if plan["errors"]:
+                zh, en = _scene_issues(plan["state"]["scene"], plan["errors"])
+                return result("未修改收纳盒。请先检查\n" + zh, "Bin unchanged. Please review\n" + en)
             return result(
                 f"宽度从 {initial * 100:g} cm 改为 {size[0] * 100:g} cm，位置不变。",
                 f"Width {initial * 100:g} → {size[0] * 100:g} cm. Position unchanged.",
@@ -88,8 +111,8 @@ def propose(project, workspace, message, context=None):
 
             problems = validate(scene)
             if problems:
-                details = "\n".join(problems)
-                return result("场景检查发现问题\n" + details, "Scene diagnostics\n" + details)
+                zh, en = _scene_issues(scene, problems)
+                return result("场景检查发现问题\n" + zh, "Scene diagnostics\n" + en)
             key = context.get("key") if context.get("key") in scene else "cube"
             obj = scene[key]
             src = state["sources"][key]
