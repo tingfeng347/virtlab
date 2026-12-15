@@ -33,6 +33,39 @@ def _accept(edit):
 
 
 @pytest.mark.integration
+def test_exit_includes_jobs_from_previously_open_projects(qtbot, tmp_path, monkeypatch):
+    first = Project.create(tmp_path / "first")
+    second = Project.create(tmp_path / "second")
+    config = {"background_training": False, "confirm_exit": False}
+    w = Workbench(first, config, Preferences(tmp_path / "profile"))
+    qtbot.addWidget(w)
+    w.show()
+    prompts = []
+
+    def confirm(_window, _title, note):
+        prompts.append(note)
+        return QMessageBox.No if len(prompts) == 1 else QMessageBox.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    job = jobs.submit(first, "ppo", iterations=12, options={"batch_size": 4})
+    try:
+        w.set_project(second)
+        assert not w.close()
+        assert job in prompts[0] and str(first.root) in prompts[0]
+        # A stale exit prompt must not pause a replacement worker.
+        task = jobs.get_job(first, job)
+        jobs.request(first, job, "pause", expected_worker=(task["pid"] + 1, task["created"]))
+        assert jobs.get_job(first, job)["request"] == "run"
+        assert w.close()
+        qtbot.waitUntil(lambda: jobs.get_job(first, job)["status"] == "paused", timeout=30000)
+        assert not jobs.jobs(second)
+    finally:
+        if jobs.get_job(first, job)["status"] in jobs.ACTIVE:
+            jobs.request(first, job, "stop")
+            qtbot.waitUntil(lambda: jobs.get_job(first, job)["status"] not in jobs.ACTIVE, timeout=30000)
+
+
+@pytest.mark.integration
 def test_exit_pause_reopen_and_distinguish_eval_from_training(qtbot, tmp_path, monkeypatch):
     prefs = Preferences(tmp_path / "profile")
     original = Project.create(tmp_path / "workbench")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from copy import deepcopy
 
@@ -56,6 +57,7 @@ class Workbench(QMainWindow, Actions, Transport):
         self.playing = self.recording = False
         self.mode = "debug"
         self.requests = []
+        self.other_workers = {}
         self.setWindowIcon(icon("brand", "#f78721", 64))
         self.setMinimumSize(820, 570)
         self.resize(1586, 992)
@@ -126,11 +128,16 @@ class Workbench(QMainWindow, Actions, Transport):
                 media.run(ui[key])
         if hasattr(self, "project"):
             self.save()
+            if not same_project:
+                active = self._active_workers(self.project)
+                if active:
+                    self.other_workers[self.project.root] = (self.project, active)
             self.dispose_page()
             self.media.close()
             for future, *_ in self.requests:
                 future.cancel()
             self.requests.clear()
+        self.other_workers.pop(project.root, None)
         self.media = media
         self.picture = self.media.picture
         self.project = project
@@ -624,15 +631,55 @@ class Workbench(QMainWindow, Actions, Transport):
             return True
         return False
 
+    @staticmethod
+    def _active_workers(project):
+        return {
+            row["id"]: (row["pid"], row["created"])
+            for row in jobs.jobs(project)
+            if row["status"] in ("queued", "running")
+        }
+
+    def _exit_workers(self):
+        """Include only the jobs still running since we left each previous project."""
+        tasks = []
+        missing = []
+        for project, known in [*self.other_workers.values(), (self.project, None)]:
+            try:
+                active = self._active_workers(project)
+            except (OSError, sqlite3.Error, ValueError, KeyError):
+                missing.append(str(project.root))
+                continue
+            for job, worker in active.items():
+                if known is None or known.get(job) == worker:
+                    tasks.append((project, job, worker))
+        return tasks, missing
+
     def closeEvent(self, event):
-        tasks = [j["id"] for j in jobs.jobs(self.project) if j["status"] in jobs.ACTIVE]
-        if self.prefs["confirm_exit"] or tasks or self.recording:
+        tasks, missing = self._exit_workers()
+        if self.prefs["confirm_exit"] or tasks or missing or self.recording:
             what = (
                 self.t("后台继续运行", "Continue in background")
                 if self.prefs["background_training"]
                 else self.t("暂停训练", "Pause training")
             )
-            note = ("\n" + what + " · " + ", ".join(tasks)) if tasks else ""
+            note = ""
+            if tasks:
+                note = (
+                    "\n"
+                    + what
+                    + "\n"
+                    + "\n".join(f"{job} · {project.root}" for project, job, _ in tasks)
+                )
+            if missing:
+                note += (
+                    "\n"
+                    + self.t(
+                        "以下项目无法检查，训练可能继续。",
+                        "Cannot check these projects. Jobs may continue.",
+                    )
+                    + "\n"
+                    + "\n".join(missing)
+                )
             if self.recording:
                 note += "\n" + self.t("将保存当前示范。", "This demonstration will be saved.")
             if (
@@ -644,8 +691,17 @@ class Workbench(QMainWindow, Actions, Transport):
         if self.recording:
             self.stop_record()
         if not self.prefs["background_training"]:
-            for job in tasks:
-                jobs.request(self.project, job, "pause")
+            for project, job, worker in tasks:
+                try:
+                    jobs.request(project, job, "pause", expected_worker=worker)
+                except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
+                    QMessageBox.warning(
+                        self,
+                        self.t("无法暂停训练", "Could not pause training"),
+                        f"{job} · {project.root}\n{exc}",
+                    )
+                    event.ignore()
+                    return
         self.clock.stop()
         self.watcher.stop()
         self.saver.stop()

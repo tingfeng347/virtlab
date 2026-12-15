@@ -400,7 +400,7 @@ def submit(
     return job
 
 
-def request(project, job, action):
+def request(project, job, action, *, expected_worker=None):
     if action not in ("pause", "resume", "stop"):
         raise ValueError(action)
     task = get_job(project, job)
@@ -408,7 +408,14 @@ def request(project, job, action):
         compute.validate(task["definition"])
     error = None
     with project.connect(write=True) as db:
-        state = db.execute("select status from jobs where id=?", (job,)).fetchone()[0]
+        row = db.execute("select status, pid, created from jobs where id=?", (job,)).fetchone()
+        # Closing a different project may have taken a while. A replacement
+        # worker (or a newly restored project) was not in the exit prompt.
+        if expected_worker is not None and (
+            row is None or (row["pid"], row["created"]) != expected_worker
+        ):
+            return
+        state = row["status"]
         if action == "resume":
             if state not in ("paused", "interrupted", "failed", "stopped"):
                 raise ValueError(f"Cannot resume {state}")
