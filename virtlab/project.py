@@ -329,7 +329,8 @@ class Project(Store):
         if report:
             report = deepcopy(report)
             path = Path(report["path"]).resolve()
-            report["path"] = str(path.relative_to(self.root))
+            # Cross-platform archives verify the revision hash before restoring assets.
+            report["path"] = path.relative_to(self.root).as_posix()
             child(self.root / "assets", str(path.relative_to(self.root / "assets")))
         if state["robot"] == report:
             return state["revision"]

@@ -217,6 +217,12 @@ def execute(a):
 
 
 def main():
+    if sys.platform == "win32":
+        # Frozen interpreters can ignore PYTHONIOENCODING. Keep redirected
+        # JSON, Agent requests and worker logs independent of the ANSI codepage.
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure") and not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors=stream.errors)
     args = parser().parse_args()
     try:
         result = execute(args)

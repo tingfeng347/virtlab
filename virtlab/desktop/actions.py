@@ -195,7 +195,7 @@ class Actions:
         if topic == "license":
             browser.setPlainText(
                 "\n\n".join(
-                    f"{p.name}\n{p.read_text()}"
+                    f"{p.name}\n{p.read_text(encoding='utf-8')}"
                     for p in [
                         root / "LICENSE.lucide",
                         root.parent / "models/panda/LICENSE",
@@ -207,9 +207,8 @@ class Actions:
                 )
             )
         else:
-            browser.setMarkdown(
-                (root / ("help.en.md" if self.prefs["lang"] == "en" else "help.md")).read_text()
-            )
+            path = root / ("help.en.md" if self.prefs["lang"] == "en" else "help.md")
+            browser.setMarkdown(path.read_text(encoding="utf-8"))
         layout.addWidget(browser)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(dialog.reject)
