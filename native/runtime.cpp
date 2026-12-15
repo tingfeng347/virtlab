@@ -1,27 +1,17 @@
 // VirtLab's fixed-step execution boundary. The host owns mjModel/mjData.
 // Pass functions from the already-loaded MuJoCo wheel rather than loading a
 // second process-global copy of its allocator, plugins and callback registry.
-#include <mujoco/mujoco.h>
+#include "api.h"
+#include "world_engine.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 
-#ifdef _WIN32
-#define VL_API extern "C" __declspec(dllexport)
-#else
-#define VL_API extern "C" __attribute__((visibility("default")))
-#endif
+using virtlab::Engine;
 
 namespace {
-struct Engine {
-    decltype(&mj_step) step;
-    decltype(&mj_forward) forward;
-    decltype(&mj_stateSize) state_size;
-    decltype(&mj_getState) get_state;
-    decltype(&mj_setState) set_state;
-};
 constexpr int kState = mjSTATE_INTEGRATION;
 
 bool valid(const double* values, int length) {
