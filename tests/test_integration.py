@@ -83,6 +83,18 @@ def test_multimodal_export(p, tmp_path):
             with z.open(sample[k]) as f:
                 array = np.load(f, allow_pickle=False)
                 assert array.dtype == dtype and np.ptp(array) > 0
+                if k == "segmentation":
+                    labels = ep["segmentation_labels"]
+                    pairs = np.unique(array.reshape(-1, 2), axis=0)
+                    visible = set()
+                    for obj, kind in pairs:
+                        if obj == -1:
+                            assert kind == -1
+                            continue
+                        assert labels[obj]["object_type"] == kind
+                        assert labels[obj]["object_id"] == obj
+                        visible.add(labels[obj]["body"])
+                    assert {"bin", "table", "cube"}.issubset(visible)
 
 
 def wait(p, jid, accepted, timeout=90):

@@ -87,26 +87,41 @@ def colorize(model, samples):
         out["rgb"] = samples["rgb"]
     if "depth" in samples:
         depth = samples["depth"]
-        near, far = (1.0, 2.22) if depth.min() > 1.0 else (0.25, 1.12)
-        gray = np.uint8(np.clip((far - depth) * 255 / (far - near), 0, 255))
+        # A fixed, monotone display curve per viewing range. The archive
+        # always receives the original metric array, including distant pixels.
+        if depth.min() > 1.0:
+            gray = np.uint8(np.interp(depth, [1.36, 1.82, 2.2, 4, 25], [250, 191, 124, 61, 22]))
+        else:
+            gray = np.uint8(np.interp(depth, [0.04, 0.45, 1.1, 2], [250, 191, 67, 22]))
         out["depth"] = np.repeat(gray[..., None], 3, axis=2)
     if "segmentation" in samples:
         ids = samples["segmentation"][..., 0]
         palette = {
-            "cube": (255, 103, 0),
-            "spare": (0, 206, 155),
-            "bin": (46, 105, 250),
-            "table": (88, 51, 164),
-            "hand": (78, 214, 178),
-            "left_finger": (241, 91, 209),
-            "right_finger": (241, 91, 209),
-            "world": (0, 0, 0),
+            "cube": (231, 161, 64),
+            "spare": (210, 139, 57),
+            "bin": (142, 122, 209),
+            "table": (43, 69, 124),
+            "world": (6, 8, 16),
         }
         lut = np.zeros((model.ngeom + 1, 3), np.uint8)
         for i, idx in enumerate(model.geom_bodyid):
-            lut[i] = palette.get(model.body(idx).name, (44, 194, 121))
+            lut[i] = palette.get(model.body(idx).name, (59, 102, 194))
         out["segmentation"] = lut[np.where((ids < 0) | (ids >= model.ngeom), model.ngeom, ids)]
     return out
+
+
+def segmentation_labels(model):
+    """Geometry IDs are local to the compiled scene. Preserve the lookup per episode."""
+    return [
+        {
+            "object_id": i,
+            "object_type": int(mj.mjtObj.mjOBJ_GEOM),
+            "geometry": model.geom(i).name or None,
+            "body_id": int(body),
+            "body": model.body(body).name or None,
+        }
+        for i, body in enumerate(model.geom_bodyid)
+    ]
 
 
 def export_dataset(project, rids, path, *, image_stride=0, width=640, height=360, camera="camera"):
@@ -119,6 +134,7 @@ def export_dataset(project, rids, path, *, image_stride=0, width=640, height=360
         "format": "virtlab-dataset/1",
         "depth_unit": "m",
         "segmentation": ["object_id", "object_type"],
+        "background": [-1, -1],
         "image_stride": image_stride,
         "episodes": [],
     }
@@ -142,6 +158,7 @@ def export_dataset(project, rids, path, *, image_stride=0, width=640, height=360
                     continue
                 d = row["definition"]
                 world = make_world(project, d["state"], d["seed"])
+                meta["segmentation_labels"] = segmentation_labels(world.model)
                 with Camera(world.model, width, height) as sensor:
                     for k in range(0, len(frames), image_stride):
                         frame = frames[k]
