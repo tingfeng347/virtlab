@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinB
 
 from ..access import Access
 from ..dependencies import MissingModel, restore_builtin
-from ..runs import Episode, nearest, record_robot
+from ..runs import Episode, can_branch_at, nearest, record_robot
 from ..sensors import replay
 
 
@@ -158,6 +158,10 @@ class Transport:
             return self.run_debug(play=True)
         if self.mode == "training":
             return self.page._primary()
+        if self.mode == "datasets" and not self.ui.get("demo"):
+            return self.notice(self.t("请先录制一条示范。", "Record a demonstration first."))
+        if self.mode == "experiments" and not (self.ui.get("original") or self.ui.get("branch")):
+            return self.notice(self.t("请先运行一次仿真。", "Run a simulation first."))
         if not self.playing and self.current_time() >= self.duration() - 0.0001:
             self.seek(0)
         self.set_playing(not self.playing)
@@ -390,10 +394,16 @@ class Transport:
             return
         self.set_playing(False)
         t = self.t
+        checkpoint = max(times)
+        if not can_branch_at(run, checkpoint, manual=True):
+            self.message(
+                t("已到运行终点，请选择更早的保存点。", "Run ended. Select an earlier checkpoint.")
+            )
+            return
         dialog = QDialog(self)
         dialog.setWindowTitle(t("新建调试分支", "New Debug Branch"))
         form = QFormLayout(dialog)
-        form.addRow(QLabel(f"{rid}    ·    {max(times):.2f} s"))
+        form.addRow(QLabel(f"{rid}    ·    {checkpoint:.2f} s"))
         fields = []
         for axis in "XY":
             field = QDoubleSpinBox()
@@ -406,6 +416,12 @@ class Transport:
             form.addRow(t("放置偏移 ", "Placement offset ") + axis, field)
         manual = QCheckBox(t("从保存点手动接管", "Take manual control from this checkpoint"))
         manual.toggled.connect(lambda checked: [field.setDisabled(checked) for field in fields])
+        if not can_branch_at(run, checkpoint, manual=False):
+            manual.setChecked(True)
+            manual.setEnabled(False)
+            manual.setToolTip(
+                t("示范在此结束，只能手动接管。", "Recording ended. Take manual control to continue.")
+            )
         form.addRow(manual)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)

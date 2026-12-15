@@ -58,8 +58,14 @@ def _description(host, record):
                 d.get("task", "robot") + " · " + record["result"].get("reason", ""),
             ]
         )
+    role = {
+        "evaluation": host.t("正式评测", "Formal evaluation"),
+        "branch": host.t("调试分支", "Debug branch"),
+        "debug": host.t("调试", "Debug"),
+        "demo": host.t("示范", "Demonstration"),
+    }[record["kind"]]
     parts = [
-        record["id"] + " · " + record["result"].get("reason", ""),
+        record["id"] + " · " + role + " · " + record["result"].get("reason", ""),
         host.t("随机种子 ", "Seed ") + str(d.get("seed", 0)),
         host.t("评测规则 ", "Protocol ") + f"v{state['protocol']['version']}",
     ]
@@ -499,6 +505,9 @@ class Experiments:
         return center
 
     def _pick(self, index):
+        if not self.rows:
+            self.host.notice(self.t("请先运行一次仿真。", "Run a simulation first."))
+            return
         menu = QMenu(self.host)
         for rid, row in reversed(self.rows.items()):
             label = _title(self.host, rid)
@@ -559,9 +568,11 @@ class Experiments:
         layout.addWidget(row)
         self.details, changes = panel(gap=9, margins=(7, 10, 0, 12))
         self.changes = []
+        self.change_labels = []
         for key in [t("放置偏移 X", "Offset X"), t("放置偏移 Y", "Offset Y"), t("保存点", "Checkpoint")]:
             wrap, fields = panel(horizontal=True)
-            fields.addWidget(line(key))
+            self.change_labels.append(line(key))
+            fields.addWidget(self.change_labels[-1])
             fields.addStretch()
             value = QLineEdit()
             value.setFixedWidth(125)
@@ -612,9 +623,17 @@ class Experiments:
             duration = result.get("completion_time") or result.get("duration")
             self.cells[3][i].setText(f"{duration:.2f} s" if duration is not None else "—")
         d = self.branch["definition"] if self.branch else {}
-        delta = d.get("modification", {}).get("offset", [0, 0]) if marker is not None else [0, 0]
+        change = d.get("modification", {}) if marker is not None else {}
+        delta = change.get("offset", [0, 0])
+        manual = change.get("manual", False)
+        first = self.t("控制方式", "Control") if manual else self.t("放置偏移 X", "Offset X")
+        self.change_labels[0].setText(first)
+        self.changes[0][1].setAccessibleName(first)
         for i, (row, field) in enumerate(self.changes):
-            if i < 2:
+            if manual and i < 2:
+                row.setVisible(i == 0)
+                field.setText(self.t("手动接管", "Manual") if i == 0 else "")
+            elif i < 2:
                 value = delta[i]
                 field.setText(f"{value:+.2f} m" if round(value, 2) == value else f"{value:+.3f} m")
                 row.setVisible(
@@ -670,10 +689,14 @@ class Experiments:
     def refresh(self):
         self.revision = latest_event(self.project)
         host = self.host
+        records = self.project.runs()
+        parents = {r["definition"].get("parent") for r in records if r["kind"] == "branch"}
+        # A demonstration replayed in Debug can itself be the source of a fork.
+        # Keep unrelated training inputs in Datasets.
         self.rows = {
             r["id"]: r
-            for r in self.project.runs()
-            if r["kind"] in ("debug", "evaluation", "branch", "robot")
+            for r in records
+            if r["kind"] in ("debug", "evaluation", "branch", "robot") or r["id"] in parents
         }
         example = self.project.get("example", {})
         original = self.ui.get("original")
