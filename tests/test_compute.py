@@ -83,7 +83,7 @@ def test_backends_use_verified_ordinals_and_exclude_broken_kernels(monkeypatch):
     monkeypatch.setattr(compute, "_check_updates", check)
     report = compute.probe()
     monkeypatch.setattr(compute, "devices", lambda: report)
-    assert [d["device"] for d in report["devices"]] == ["cpu", "rocm:1", "xpu:1"]
+    assert [d["device"] for d in report["devices"]] == ["cpu", "rocm:1", "xpu:1", "torch:cpu"]
     assert compute.select("auto")["device"] == "rocm:1"
     with pytest.raises(ValueError, match="Bad kernel"):
         compute.select("rocm")
@@ -92,6 +92,15 @@ def test_backends_use_verified_ordinals_and_exclude_broken_kernels(monkeypatch):
     torch.version.hip, torch.version.cuda = None, "12.6"
     assert list(compute._candidates(torch, "rocm")) == []
     assert list(compute._candidates(torch, "cuda"))[-1][:2] == ("cuda:1", "GPU 1")
+
+
+def test_auto_prioritizes_nvidia_and_preserves_numpy_baseline(monkeypatch):
+    report = {"devices": [compute.CPU, {"device": "torch:cpu"}], "unavailable": {}}
+    monkeypatch.setattr(compute, "devices", lambda: report)
+    assert compute.select("auto")["engine"] == "numpy"
+    assert compute.select("torch:cpu")["device"] == "torch:cpu"
+    report["devices"].extend([{"device": "xpu:0"}, {"device": "cuda:1"}])
+    assert compute.select("auto")["device"] == "cuda:1"
 
 
 def test_pinned_runtime_and_portable_cpu(monkeypatch):

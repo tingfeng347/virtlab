@@ -11,15 +11,15 @@ from importlib import import_module
 
 def _validate_device(device):
     if not isinstance(device, str) or not re.fullmatch(
-        r"cpu|mps|(?:cuda|rocm|xpu|npu):(?:0|[1-9][0-9]*)", device
+        r"(?:torch:)?cpu|mps|(?:cuda|rocm|xpu|npu):(?:0|[1-9][0-9]*)", device
     ):
-        raise ValueError("Expected training device cpu, mps, cuda:N, rocm:N, xpu:N or npu:N")
+        raise ValueError("Expected training device cpu, torch:cpu, mps, cuda:N, rocm:N, xpu:N or npu:N")
 
 
 def _factory(device):
     """Import only for tensor updates, never when loading a portable policy."""
     _validate_device(device)
-    backend, _, index = device.partition(":")
+    backend, _, index = ("cpu" if device == "torch:cpu" else device).partition(":")
     try:
         torch = import_module("torch")
         if backend == "npu":

@@ -44,6 +44,8 @@ _probes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="training-device"
 
 
 def _device_name(key):
+    if key == "torch:cpu":
+        return "PyTorch CPU"
     family, sep, index = key.partition(":")
     return {"rocm": "ROCm", "npu": "Ascend NPU"}.get(family, family.upper()) + sep + index
 
@@ -54,6 +56,7 @@ def _device_field(host):
     field = QComboBox()
     field.setObjectName("training-device")
     field.addItem("CPU", "cpu")
+    field.activated.connect(lambda: field.setProperty("chosenByUser", True))
     note = t(
         "只用于更新策略参数。物理仿真和评测在 CPU 运行。",
         "Policy updates only. Simulation and evaluation run on CPU.",
@@ -71,14 +74,22 @@ def _device_field(host):
             return
         report = pending.result()
         available = [d for d in report["devices"] if d["device"] != "cpu"]
+        preferred = compute.preferred(report)["device"]
+        if preferred != "cpu":
+            field.addItem(t("自动", "Auto") + " · " + _device_name(preferred), "auto")
         if available:
-            field.addItem(t("自动", "Auto") + " · " + _device_name(available[0]["device"]), "auto")
             for item in available:
                 field.addItem(_device_name(item["device"]), item["device"])
                 field.setItemData(
                     field.count() - 1, item["name"] + " · " + item["precision"], Qt.ToolTipRole
                 )
             field.setToolTip(note + "\n" + "\n".join(d["name"] for d in available))
+            if (
+                preferred.startswith("cuda:")
+                and not field.property("chosenByUser")
+                and not field.view().isVisible()
+            ):
+                field.setCurrentIndex(field.findData(preferred))
         else:
             field.setToolTip(
                 note + "\n" + t("未检测到可用的加速设备。", "No supported accelerator detected.")

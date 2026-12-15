@@ -571,14 +571,30 @@ def test_training_device_picker_uses_verified_devices_only(host, monkeypatch, qt
     assert "ROCm:1" in menu.itemText(1) and "AMD test GPU" in menu.toolTip()
 
 
+def test_training_device_picker_prioritizes_verified_cuda(host, monkeypatch, qtbot):
+    from virtlab import compute
+    from virtlab.desktop.training import _device_field
+
+    devices = [
+        compute.CPU,
+        {"device": "torch:cpu", "name": "PyTorch CPU", "precision": "float32"},
+        {"device": "cuda:1", "name": "NVIDIA test GPU", "precision": "float32"},
+    ]
+    monkeypatch.setattr(compute, "devices", lambda: {"devices": devices})
+    menu = _device_field(host)
+    qtbot.addWidget(menu)
+    qtbot.waitUntil(lambda: menu.count() == 4)
+    assert menu.currentData() == "cuda:1" and menu.itemText(2) == "PyTorch CPU"
+    assert "CUDA:1" in menu.itemText(1)
+
+
 @pytest.mark.integration
 def test_tensor_job_from_the_training_dialog(host, qtbot):
     from virtlab import compute
 
-    devices = [item for item in compute.devices()["devices"] if item["device"] != "cpu"]
-    if not devices:
+    target = compute.preferred(compute.devices())
+    if target["device"] == "cpu":
         pytest.skip("An optional hardware accelerator is required for this test")
-    target = devices[0]
     host.project.configure(protocol={"timeout": 1})
     host.switch("training")
     page = host.page

@@ -17,7 +17,7 @@ def test_canonical_device_selection_keeps_old_cpu_options():
     for algorithm in ("bc", "ppo"):
         assert _options(algorithm, {"device": "cpu"}) == _options(algorithm, None)
         assert "device" not in _options(algorithm, None)
-        for device in ("mps", "cuda:0", "rocm:3", "xpu:1", "npu:12"):
+        for device in ("torch:cpu", "mps", "cuda:0", "rocm:3", "xpu:1", "npu:12"):
             assert _options(algorithm, {"device": device})["device"] == device
         for device in ("", "auto", "cpu:0", "mps:0", "cuda", "rocm:01", "xpu:-1", "npu:１", 0, None):
             with pytest.raises(ValueError, match="device"):
@@ -61,7 +61,7 @@ def test_cuda_and_rocm_are_not_interchangeable():
 
 
 def test_float32_updates_match_numpy_including_optimizer_state(accelerators):
-    for device in ["cpu", *accelerators]:
+    for device in ["torch:cpu", *accelerators]:
         rng = np.random.default_rng(42)
         reference = actual = np.zeros((KNOTS, 5))
         expected_state, state = {}, {}

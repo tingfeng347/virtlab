@@ -98,8 +98,8 @@ def test_worker_without_progress_can_retry_from_start(qtbot, tmp_path, monkeypat
 
 def test_portable_evaluation_survives_unavailable_accelerator(qtbot, tmp_path, monkeypatch):
     pytest.importorskip("torch")
-    gpu = next((d for d in compute.devices()["devices"] if d["device"] != "cpu"), None)
-    if not gpu:
+    gpu = compute.preferred(compute.devices())
+    if gpu["device"] == "cpu":
         pytest.skip("No hardware accelerator available")
     project = Project.create(tmp_path / "pinned")
     project.configure(protocol={"timeout": 1.0})

@@ -82,7 +82,7 @@ def verify(root, device):
     except ValueError:
         canonical = None
     if device in ("cpu", "auto") or canonical != device:
-        raise ValueError("Select mps or an explicit cuda:N, rocm:N, xpu:N or npu:N")
+        raise ValueError("Select torch:cpu, mps or an explicit cuda:N, rocm:N, xpu:N or npu:N")
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise ValueError(f"Expected a new or empty output directory: {root}")
     if device == "mps":

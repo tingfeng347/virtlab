@@ -64,7 +64,7 @@ def parser():
     c.add_argument("--seed", type=int, default=42)
     c.add_argument("--options", type=json.loads)
     c.add_argument(
-        "--device", help="Optimizer: cpu (default), auto, cuda:N, rocm:N, xpu:N, npu:N or mps"
+        "--device", help="Optimizer: cpu (default), torch:cpu, auto, cuda:N, rocm:N, xpu:N, npu:N or mps"
     )
     c.add_argument("--wait", action="store_true")
     for name in ("worker", "metrics", "pause", "resume", "stop"):

@@ -17,16 +17,19 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-BACKENDS = ("cuda", "rocm", "xpu", "mps", "npu")
+ACCELERATORS = ("cuda", "rocm", "xpu", "mps", "npu")
+BACKENDS = (*ACCELERATORS, "torch:cpu")
 CPU = {"device": "cpu", "name": "CPU", "precision": "float64", "engine": "numpy"}
 
 
 def canonical(value):
-    if value in ("cpu", "mps", "auto"):
+    if value in ("cpu", "torch:cpu", "mps", "auto"):
         return value
     if isinstance(value, str) and re.fullmatch(r"(cuda|rocm|xpu|npu)(?::(?:0|[1-9][0-9]{0,2}))?", value):
         return value if ":" in value else value + ":0"
-    raise ValueError("Expected training device cpu, auto, mps, cuda[:N], rocm[:N], xpu[:N] or npu[:N]")
+    raise ValueError(
+        "Expected training device cpu, torch:cpu, auto, mps, cuda[:N], rocm[:N], xpu[:N] or npu[:N]"
+    )
 
 
 def _reason(error):
@@ -51,6 +54,9 @@ def _check_updates(device):
 
 
 def _candidates(torch, backend):
+    if backend == "torch:cpu":
+        yield "torch:cpu", "PyTorch CPU", "CPU"
+        return
     if backend == "mps":
         if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
             yield "mps", "Apple Metal", "MPS"
@@ -173,6 +179,15 @@ def hardware():
     }
 
 
+def preferred(report):
+    """Choose verified accelerators in priority order, retaining the CPU baseline on other hosts."""
+    for backend in ACCELERATORS:
+        for device in report["devices"]:
+            if device["device"].split(":")[0] == backend:
+                return device
+    return CPU
+
+
 def select(requested):
     key = canonical(requested)
     if key == "cpu":
@@ -180,8 +195,7 @@ def select(requested):
     report = devices()
     choices = {item["device"]: item for item in report["devices"]}
     if key == "auto":
-        selected = next((item for name, item in choices.items() if name != "cpu"), CPU)
-        return {**selected, "requested": key}
+        return {**preferred(report), "requested": key}
     if key not in choices:
         reason = report["unavailable"]
         detail = reason.get(key) or reason.get(key.split(":")[0]) or "Device index is unavailable"
