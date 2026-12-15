@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..access import Access
-from ..robots import RobotSession, builtin
+from ..robots import builtin
 from .common import line, panel, tool
 from .scene import button_icon, scroll, title
 
@@ -203,8 +203,10 @@ class ImportDialog(QDialog):
         self.image.clear()
         self.count.clear()
         try:
-            r = self.access.robot(self.path, **self.options())
+            robot = self.access.session(self.path, **self.options())
+            r = robot.report
             self.report = r
+            self.format.setText(r["format"])
             if not r["visible"]:
                 raise ValueError("\n".join(r["errors"]))
             self.name.setText(r["name"])
@@ -215,7 +217,6 @@ class ImportDialog(QDialog):
                 + f"{len(r['actuators'])} "
                 + t("个执行器", "actuators")
             )
-            robot = RobotSession(self.path, **self.options())
             if r["kind"] == "go2" and r["verified"]:
                 robot.step(2.5)
             pix = self.host.media.render(robot.model, robot.frame(), "viewport", 730, 556)
@@ -285,5 +286,9 @@ class ImportDialog(QDialog):
         box.exec()
 
     def commit(self):
-        self.access.robot(self.path, save=True, **self.options())
-        self.accept()
+        try:
+            self.access.robot(self.path, save=True, **self.options())
+        except (ValueError, RuntimeError, OSError) as exc:
+            QMessageBox.warning(self, self.t("导入失败", "Import failed"), str(exc))
+        else:
+            self.accept()
