@@ -238,19 +238,15 @@ class Project(Store):
         state["robot"] = report
         return self._commit(state["revision"], state, "human", {"robot": report and report["digest"]})
 
-    def configure(self, *, simulation=None, protocol=None, reward=None, actor="human"):
+    def configure(self, *, simulation=None, protocol=None, reward=None, actor="human", base=None):
         state = self.state()
+        if base is not None and base != state["revision"]:
+            raise Conflict("Project changed. Reopen the evaluation rules.")
         edit = {}
         if actor not in ("human", "researcher") or (actor != "human" and (simulation or protocol)):
             raise PermissionError("Only a person can confirm a new evaluation protocol")
         if protocol:
-            if protocol.keys() - {"timeout", "stable_time", "observations"}:
-                raise ValueError("Unknown protocol fields")
-            rules = {**state["protocol"], **protocol}
-            if not 0 < rules["stable_time"] < rules["timeout"] <= 120 or set(
-                rules["observations"]
-            ) - set(OBSERVATIONS):
-                raise ValueError("Invalid protocol")
+            rules = self._rules(state["protocol"], protocol)
             rules["version"] += 1
             state["protocol"] = edit["protocol"] = rules
         if reward is not None:
@@ -271,6 +267,27 @@ class Project(Store):
             state["simulation"] = edit["simulation"] = sim
         return self._commit(state["revision"], state, actor, edit)
 
+    @staticmethod
+    def _rules(current, patch):
+        if not isinstance(patch, dict) or patch.keys() - {"timeout", "stable_time", "observations"}:
+            raise ValueError("Unknown protocol fields")
+        rules = {**current, **patch}
+        if (
+            not all(type(rules[k]) in (float, int) for k in ("stable_time", "timeout"))
+            or not 0 < rules["stable_time"] < rules["timeout"] <= 120
+        ):
+            raise ValueError("Require 0 < stability window < time limit ≤ 120 s")
+        obs = rules["observations"]
+        if (
+            not isinstance(obs, list)
+            or not all(v in OBSERVATIONS for v in obs)
+            or len(set(obs)) != len(obs)
+        ):
+            raise ValueError("Invalid observation list")
+        return rules
+
     def propose_protocol(self, patch):
+        self._rules(self.state()["protocol"], patch)
         with self.connect(write=True) as db:
             self.log(db, "researcher", "protocol_proposal", patch)
+            return db.execute("select last_insert_rowid()").fetchone()[0]

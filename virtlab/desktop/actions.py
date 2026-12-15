@@ -158,25 +158,10 @@ class Actions:
             self.run_debug(policy=path, play=True)
 
     def rules(self):
-        t = self.t
-        protocol = self.project.state()["protocol"]
-        stable, ok = QInputDialog.getDouble(
-            self,
-            t("评测规则", "Evaluation Rules"),
-            f"v{protocol['version']}    {protocol['timeout']:g} s\n"
-            + ", ".join(protocol["observations"])
-            + "\n"
-            + t(
-                "双指夹起 ≥5 cm，入盒、松开、无碰沿。\n新版本的稳定时间 (s)",
-                "Lift ≥5 cm, release in bin without rim contact.\nNew stability window (s)",
-            ),
-            protocol["stable_time"],
-            0.02,
-            protocol["timeout"] - 0.02,
-            2,
-        )
-        if ok:
-            self.project.configure(protocol={"stable_time": stable})
+        from .rules import Rules
+
+        if self.modal(Rules(self)) == QDialog.Accepted and not self.recording:
+            self.refresh()
 
     def view_tool(self, action):
         if self.mode in ("scene", "debug"):

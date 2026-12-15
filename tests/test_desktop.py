@@ -237,3 +237,31 @@ def test_checkpoint_takeover_never_changes_the_parent(host, qtbot):
     assert child["frames"][-1]["time"] == pytest.approx(3.88)
     assert host.project.run(before["id"]) == before
     assert not host.ui.get("demo")
+
+
+def test_human_only_protocol_confirmation(host, qtbot):
+    import pytest
+
+    from virtlab.agent import Tools
+    from virtlab.desktop.rules import Rules
+
+    p = host.project
+    prior = p.run(host.ui["debug"])
+    tools = Tools(p, "researcher", writes=True)
+    tools.call(
+        "propose_protocol", {"patch": {"stable_time": 0.75, "observations": ["time", "pick", "place"]}}
+    )
+    with pytest.raises(ValueError):
+        tools.call("propose_protocol", {"patch": {"observations": ["cube"]}})
+    for commit in (False, True):
+        dialog = Rules(host)
+        qtbot.addWidget(dialog)
+        dialog.changes.setCurrentIndex(1)
+        assert dialog.stability.value() == 0.75 and not dialog.keys["ee"].isChecked()
+        assert p.state()["protocol"]["version"] == 1
+        if commit:
+            dialog.accept()
+        else:
+            dialog.reject()
+    assert p.state()["protocol"]["version"] == 2
+    assert p.run(prior["id"]) == prior
