@@ -71,11 +71,11 @@ def notices(include_torch=False):
         )
         for f in dist.files or ():
             if "dist-info" in str(f) and ("license" in f.name.lower() or "copying" in f.name.lower()):
-                rows.append(f.locate().read_text(errors="replace"))
+                rows.append(f.locate().read_text(encoding="utf-8", errors="replace"))
     license_file = Path(os.__file__).parent / "LICENSE.txt"
     if license_file.exists():
-        rows.append(license_file.read_text())
-    path.write_text("\n".join(rows))
+        rows.append(license_file.read_text(encoding="utf-8"))
+    path.write_text("\n".join(rows), encoding="utf-8")
     return path
 
 

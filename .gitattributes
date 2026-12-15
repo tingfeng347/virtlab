@@ -1,0 +1,6 @@
+# Model identities use upstream file bytes, including newlines.
+virtlab/models/** -text
+# Keep reproducibility hashes stable on machines using core.autocrlf.
+*.py text eol=lf
+*.cpp text eol=lf
+uv.lock text eol=lf
