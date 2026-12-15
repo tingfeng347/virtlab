@@ -4,11 +4,21 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from math import ceil
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QComboBox, QFileDialog, QMenu, QMessageBox, QPlainTextEdit, QPushButton
+from PySide6.QtGui import QCursor, QTextOption
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSizePolicy,
+    QTextEdit,
+)
 
 from ..agent import propose
 from ..assistant_bridge import ROLES, ask, public_context
@@ -24,6 +34,43 @@ class Composer(QPlainTextEdit):
             self.submit()
         else:
             super().keyPressEvent(e)
+
+
+class _Message(QTextEdit):
+    """A selectable plain-text block that wraps even unbroken identifiers."""
+
+    def __init__(self, message, colors):
+        super().__init__()
+        self.setReadOnly(True)
+        self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.document().setDocumentMargin(0)
+        self.padding = 20 if message["user"] else 0
+        if message["user"]:
+            self.setStyleSheet(
+                f"border:0;border-radius:8px;background:{colors['hover']};padding:10px 13px"
+            )
+            self.setFixedWidth(
+                min(268, max(56, self.fontMetrics().horizontalAdvance(message["text"]) + 32))
+            )
+        else:
+            self.setStyleSheet("border:0;background:transparent;padding:0")
+        self.document().documentLayout().documentSizeChanged.connect(self._fit)
+        self.setPlainText(message["text"])
+
+    def _fit(self, size):
+        self.setFixedHeight(ceil(size.height()) + self.padding)
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+def _same_reference(a, b):
+    # Labels such as 'Base' and 'Branch' are translated when the language changes.
+    return {k: v for k, v in a.items() if k != "label"} == {k: v for k, v in b.items() if k != "label"}
 
 
 class Chat:
@@ -57,11 +104,21 @@ class Chat:
         row.addWidget(self.change)
         body.addWidget(context)
         self.messages = panel(margins=(0, 16, 0, 16), gap=16)
+        self.rendered = 0
         self.scroller = scroll(self.messages[0])
+        self.restoring_scroll = False
+        self.bar = self.scroller.verticalScrollBar()
+        self.bar.valueChanged.connect(self.remember_scroll)
+        self.bar.rangeChanged.connect(self.restore_scroll)
         body.addWidget(self.scroller, 1)
         self.input = Composer()
         self.input.setObjectName("composer")
         self.input.setPlainText(self.session["draft"])
+        cursor = self.input.textCursor()
+        end = self.input.document().characterCount() - 1
+        cursor.setPosition(min(end, self.session.get("cursor", end)))
+        self.input.setTextCursor(cursor)
+        self.input.cursorPositionChanged.connect(self.remember_cursor)
         self.input.setPlaceholderText(t("输入消息…", "Message…"))
         self.input.setFixedHeight(90)
         self.input.setStyleSheet("padding:8px;border-radius:6px")
@@ -100,6 +157,23 @@ class Chat:
         body.addWidget(footer)
         self.refresh()
         self.render()
+
+    def remember_cursor(self):
+        self.session["cursor"] = self.input.textCursor().position()
+
+    def remember_scroll(self, position):
+        if self.restoring_scroll or not self.scroller.isVisible():
+            return
+        if position == self.bar.maximum():
+            self.session.pop("scroll", None)
+        else:
+            self.session["scroll"] = position
+
+    def restore_scroll(self, *_):
+        # A multi-line message can change the range several times while laying out.
+        self.restoring_scroll = True
+        self.bar.setValue(self.session.get("scroll", self.bar.maximum()))
+        self.restoring_scroll = False
 
     def example(self):
         """Only the bundled tutorial starts with a worked, local example."""
@@ -167,8 +241,11 @@ class Chat:
     def refresh(self):
         now = self.reference()
         current = self.session.get("ref") or now
-        self.ref.setText(current["label"])
-        self.change.setVisible(now != current)
+        stale = not _same_reference(current, now)
+        label = (current if stale else now)["label"]
+        self.ref.setText(label)
+        self.ref.setToolTip(label)
+        self.change.setVisible(stale)
 
     def rebind(self):
         self.session["ref"] = self.reference()
@@ -180,6 +257,7 @@ class Chat:
             self.rebind()
         elif not text:
             self.session.pop("ref", None)
+            self.refresh()
         self.session["draft"] = text
 
     def attach(self):
@@ -197,27 +275,33 @@ class Chat:
     def new(self):
         self.chats.append({"messages": [], "draft": ""})
         self.host.replace_chat()
+        self.host.chat.input.setFocus()
 
     def history(self):
         menu = QMenu(self.widget)
         for i, session in reversed(list(enumerate(self.chats))):
             label = session["messages"][0]["text"] if session["messages"] else session["draft"]
-            menu.addAction(f"{i + 1}    {label[:21] or '…'}", partial(self.restore, i))
+            preview = " ".join(label.split())[:21].replace("&", "&&")
+            menu.addAction(f"{i + 1}    {preview or '…'}", partial(self.restore, i))
         menu.exec(QCursor.pos())
+        menu.deleteLater()
 
     def restore(self, i):
         self.chats.append(self.chats.pop(i))
         self.host.replace_chat()
+        self.host.chat.input.setFocus()
 
     def send(self):
         text = self.input.toPlainText().strip()
         if not text:
             return
         h = self.host
-        ref = self.session.get("ref") or self.reference()
-        if (
-            ref != self.reference()
-            and QMessageBox.question(
+        now = self.reference()
+        ref = self.session.get("ref") or now
+        if _same_reference(ref, now):
+            ref = now
+        elif (
+            QMessageBox.question(
                 h, "Agent", self.t("保留原引用？", "Keep original context?") + "\n" + ref["label"]
             )
             != QMessageBox.Yes
@@ -249,6 +333,7 @@ class Chat:
                 return
         messages = self.session["messages"]
         messages.append({"user": True, "text": text, "ref": ref})
+        self.session.pop("scroll", None)
         self.input.clear()
         self.refresh()
         if remote:
@@ -287,7 +372,7 @@ class Chat:
         if (
             not h.prefs["confirm_tools"]
             and msg.get("tool") == "seek"
-            and msg["ref"] == self.reference()
+            and _same_reference(msg["ref"], self.reference())
             and not self.input.toPlainText()
             and not h.active_dialog
             and not h.recording
@@ -297,10 +382,8 @@ class Chat:
 
     def render(self):
         column_layout = self.messages[1]
-        while column_layout.count():
-            item = column_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        if column_layout.count():
+            column_layout.takeAt(column_layout.count() - 1)  # trailing stretch
         t = self.t
         labels = {
             "edit": ("box", t("预览修改", "Preview Changes")),
@@ -310,20 +393,11 @@ class Chat:
             if self.mode == "experiments"
             else ("play", t("查看片段", "View Segment")),
         }
-        for msg in self.session["messages"]:
-            text = line(msg["text"])
-            text.setWordWrap(True)
-            text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        for msg in self.session["messages"][self.rendered :]:
+            text = _Message(msg, self.host.colors)
             sample = t("示例对话 · ", "Example · ") if msg.get("example") else ""
             text.setToolTip(sample + msg["ref"]["label"])
             if msg["user"]:
-                text.setStyleSheet(
-                    f"border-radius:8px;background:{self.host.colors['hover']};padding:10px 13px"
-                )
-                text.setFixedWidth(
-                    min(268, max(56, text.fontMetrics().horizontalAdvance(msg["text"]) + 32))
-                )
-                text.setMinimumHeight(text.heightForWidth(text.width()))
                 column_layout.addWidget(text, 0, Qt.AlignRight)
             else:
                 column_layout.addWidget(line("Agent", bold=True, size=17))
@@ -334,9 +408,9 @@ class Chat:
                     btn.setFixedHeight(37)
                     btn.clicked.connect(lambda _, m=msg: self.action(m))
                     column_layout.addWidget(btn, 0, Qt.AlignLeft)
+        self.rendered = len(self.session["messages"])
         column_layout.addStretch()
-        bar = self.scroller.verticalScrollBar()
-        QTimer.singleShot(0, self.scroller, lambda: bar.setValue(bar.maximum()))
+        QTimer.singleShot(0, self.scroller, self.restore_scroll)
 
     def action(self, msg):
         h = self.host
@@ -351,11 +425,7 @@ class Chat:
             h.page.compare()
         elif tool_name == "seek":
             h.set_playing(False)
-            if h.mode == "datasets":
-                h.page.select(args["run"])
-            else:
-                h.ui.update(branch=args["run"], original=args.get("original"))
-                h.page.refresh()
+            h.page.select(args["run"])
             h.seek(args["time"])
         elif tool_name == "edit":
             h.preview_edit(args["changes"], args["base"])
