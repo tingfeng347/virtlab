@@ -36,7 +36,7 @@ from ..learning.policy import INTERFACE
 from ..learning.train import DEFAULTS
 from ..project import Conflict
 from ..storage import child
-from .charts import CameraView, Item, Plot, Records, bottom, header, sidebar
+from .charts import CameraView, Item, Plot, Records, bottom, header, latest_event, sidebar
 from .common import icon, line, panel
 
 
@@ -139,7 +139,14 @@ def _preview_definition(host, form, state):
 def _report(host, title, results):
     t = host.t
     times = [row["completion_time"] for row in results if row["success"]]
-    parts = [f"{title}   {len(times)}/{len(results)}   ·   {results[0]['id']} – {results[-1]['id']}"]
+    ids, seeds = results[0]["id"], str(results[0]["seed"])
+    if len(results) > 1:
+        ids += f" – {results[-1]['id']}"
+        seeds += f" – {results[-1]['seed']}"
+    parts = [
+        f"{title}   {len(times)}/{len(results)}   ·   {ids}",
+        t("测试种子 ", "Test seeds ") + seeds,
+    ]
     if times:
         parts.append(t("平均成功用时 ", "Mean success time ") + f"{sum(times) / len(times):.2f} s")
     reasons = Counter(r["reason"] for r in results if not r["success"])
@@ -209,6 +216,8 @@ class Training:
         self.task = None
         self.tasks = []
         self.history = []
+        self._log_revision = None
+        self._evaluations = {}
         self._preview_world = None
         self._preview_key = None
         self._world_job = None
@@ -498,6 +507,48 @@ class Training:
             self._preview_key = None
             self.preview.display(QPixmap(), str(exc))
 
+    def _evaluation_logs(self):
+        # Only formal runs contribute here. In particular, never copy a
+        # learner's batch success rate into the independent evaluation log.
+        revision = latest_event(self.project)
+        if revision != self._log_revision:
+            self._log_revision = revision
+            self._evaluations.clear()
+            t = self.t
+            for run in self.project.runs():
+                if run["kind"] != "evaluation":
+                    continue
+                definition = run["definition"]
+                source = definition.get("source")
+                policy = definition.get("policy")
+                if not isinstance(source, dict) or not isinstance(source.get("job"), str):
+                    continue
+                if not isinstance(policy, dict) or "iteration" not in policy:
+                    continue
+                iteration = policy["iteration"]
+                stage = (
+                    t("训练前", "Initial")
+                    if iteration == 0
+                    else t(f"第 {iteration} 轮", f"Update {iteration}")
+                )
+                result = run["result"]
+                outcome = (
+                    t("成功", "Success")
+                    if result["success"]
+                    else t("失败", "Failure") + f" ({result['reason']})"
+                )
+                text = " · ".join(
+                    [
+                        t("独立评测", "Evaluation"),
+                        stage,
+                        t("测试种子 ", "Test seed ") + str(definition["seed"]),
+                        run["id"],
+                        outcome,
+                    ]
+                )
+                self._evaluations.setdefault(source["job"], []).append((run["created"], text))
+        return self._evaluations.get(self.task["id"], [])
+
     def _log(self):
         t = self.t
         logs = []
@@ -507,11 +558,13 @@ class Training:
                 elapsed = metric.get("seconds")
                 at = f"+{elapsed:.2f} s" if elapsed is not None else "—"
                 logs.append((at, t("已保存检查点 ", "Checkpoint saved ") + _step(metric)))
-            at = datetime.fromisoformat(self.task["updated"]).astimezone().strftime("%H:%M:%S")
             message = _status(self.host, self.task["status"])
             if self.task["error"]:
                 message += " · " + self.task["error"]
-            logs.append((at, message))
+            events = [*self._evaluation_logs(), (self.task["updated"], message)]
+            for date, text in sorted(events, key=lambda event: event[0]):
+                at = datetime.fromisoformat(date).astimezone().strftime("%H:%M:%S")
+                logs.append((at, text))
         self.logs.setRowCount(len(logs))
         for row, (stamp, message) in enumerate(logs):
             for col, text in enumerate((stamp, message)):
@@ -529,6 +582,8 @@ class Training:
             (j["updated"], j["status"]) for j in self.tasks
         ]:
             self.refresh(fresh)
+        elif self.task and latest_event(self.project) != self._log_revision:
+            self._log()
 
     def refresh(self, tasks=None):
         t, c = self.t, self.host.colors
@@ -633,6 +688,8 @@ class Training:
         self._curves()
         self._log()
         self.preview_timer.start(0)
+        if getattr(self.host, "page", None) is self:
+            self.host.status()
         if getattr(self.host, "chat", None):
             self.host.chat.refresh()
 
@@ -873,6 +930,7 @@ class Training:
                     source = {
                         "job": policy_job,
                         "iteration": policy.iteration,
+                        "file": metric["checkpoint"] if metric else "initial.json",
                         "policy_sha256": policy.sha256,
                     }
                     results.extend(
@@ -892,6 +950,8 @@ class Training:
         finally:
             progress.close()
             progress.deleteLater()
+        if completed:
+            self._log()
         if summaries:
             self.host.message("\n\n".join(summaries))
 
