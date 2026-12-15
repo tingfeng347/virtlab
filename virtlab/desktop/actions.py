@@ -460,8 +460,21 @@ class Actions:
         if folder:
             p = archive.unpack(path, folder)
             info = archive.capabilities(p)
+            if info["missing"]:
+                from ..dependencies import restore_builtin
+                from ..access import Access
+
+                for dep in info["missing"]:
+                    try:
+                        restore_builtin(p, dep, Access(p, self.prefs["plugins"]))
+                    except (OSError, ValueError):
+                        continue
+                info = archive.capabilities(p)
             self.message(
-                self.t("缺少依赖", "Missing dependencies")
+                self.t(
+                    "请重新导入以下模型，相关记录暂时不能回放",
+                    "Reimport these models to replay affected recordings",
+                )
                 + "\n"
                 + "\n".join(d["name"] for d in info["missing"])
                 if info["missing"]

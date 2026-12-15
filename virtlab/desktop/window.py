@@ -178,6 +178,14 @@ class Workbench(QMainWindow, Actions, Transport):
         self.grid.setColumnStretch(1, 1)
         v.addWidget(self.area, 1)
         self.footer(v)
+        if self.model_error:
+            self.toast.setText(
+                self.t(
+                    "模型缺失 · 仅预览 Panda，请重新导入机器人",
+                    "Missing model · Preview only. Reimport the robot.",
+                )
+            )
+            self.toast.setToolTip(self.model_error)
         if self.mode in ("scene", "debug"):
             self.page = ScenePage(self)
         elif self.mode == "training":

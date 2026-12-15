@@ -9,6 +9,8 @@ import numpy as np
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel
 
 from .. import jobs
+from ..dependencies import MissingModel, restore_builtin
+from ..access import Access
 from ..runs import Episode, nearest, record_robot
 from ..sensors import replay
 
@@ -58,7 +60,25 @@ class Teleop:
 
 
 class Transport:
+    def bound_world(self, state, seed=0):
+        try:
+            return self.media.world(state, seed)
+        except MissingModel as error:
+            ref = state["robot"]
+            try:
+                if restore_builtin(self.project, ref, Access(self.project, self.prefs["plugins"])):
+                    return self.media.world(state, seed)
+            except (ValueError, OSError):
+                pass
+            self.model_error = str(error)
+            # The stand-in is only for editing the workbench. Never feed it
+            # recorded qpos or use this temporary state for a simulation.
+            self.state = {**self.project.state(), "robot": None}
+            self.ui.update(debug=None, debug_time=0.0)
+            return self.media.world(self.state)
+
     def prepare(self):
+        self.model_error = ""
         if self.mode not in ("scene", "debug"):
             return
         rid = self.ui.get("debug") if self.mode == "debug" else None
@@ -72,12 +92,12 @@ class Transport:
             r = self.media.run(rid)
             d = r["definition"]
             self.state = d["state"]
-            self.world = self.media.world(self.state, d.get("seed", 0))
-            self.frames = r["frames"]
+            self.world = self.bound_world(self.state, d.get("seed", 0))
+            self.frames = [self.world.frame()] if self.model_error else r["frames"]
             self.frame = self.frames[nearest(self.frames, self.current_time())]
         else:
             self.state = self.project.state()
-            self.world = self.media.world(self.state)
+            self.world = self.bound_world(self.state)
             self.frames = [self.world.frame()]
             self.frame = self.frames[0]
         self.scene = self.state["scene"]
@@ -186,6 +206,16 @@ class Transport:
 
     def run_debug(self, *, play=False, policy=None, kind="debug"):
         if self.recording:
+            return
+        if self.model_error:
+            self.message(
+                self.t(
+                    "请重新导入缺失模型，或在场景中选择 Panda。",
+                    "Reimport the missing model or select Panda in Scene.",
+                )
+                + "\n"
+                + self.model_error
+            )
             return
         self.set_playing(False)
         state = self.project.state()

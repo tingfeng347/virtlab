@@ -9,7 +9,8 @@ from PySide6.QtGui import QImage, QPixmap
 from ..robots import RobotSession
 from ..runs import make_world, nearest
 from ..sensors import Camera, colorize
-from ..storage import child, digest
+from ..storage import digest
+from ..dependencies import model_source
 
 
 def pixmap(rgb):
@@ -32,7 +33,7 @@ class Media:
         if key not in self.worlds:
             robot = state["robot"]
             if robot and (robot["kind"] != "panda" or not robot["verified"]):
-                w = RobotSession(child(self.project.root, robot["path"]), **robot["options"])
+                w = RobotSession(model_source(self.project, robot).path, **robot["options"])
                 if robot["kind"] == "go2" and robot["verified"]:
                     w.step(2.5)
             else:

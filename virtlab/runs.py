@@ -13,7 +13,8 @@ import numpy as np
 from . import __version__
 from .physics import expert_action
 from .project import OBSERVATIONS
-from .storage import child, digest
+from .storage import digest
+from .dependencies import model_source
 
 
 def environment():
@@ -33,7 +34,7 @@ def world_config(project, state):
     if robot:
         if robot["kind"] != "panda" or not robot["verified"]:
             raise ValueError("请切换到已匹配的 Panda")
-        config["model_path"] = str(child(project.root, robot["path"]))
+        config["model_path"] = str(model_source(project, robot).path)
     return config
 
 
@@ -271,7 +272,7 @@ def record_robot(project, seconds=4.0, targets=None):
     ref = state["robot"]
     if not ref:
         raise ValueError("请先导入机器人")
-    session = RobotSession(child(project.root, ref["path"]), **ref["options"])
+    session = RobotSession(model_source(project, ref).path, **ref["options"])
     frames = [session.frame()]
     cp = {}
     for i in range(round(seconds * 50)):

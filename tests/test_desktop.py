@@ -147,3 +147,27 @@ def test_compact_docks_resize_and_backup_rotation(host, qtbot):
     w.save(backup=True)
     assert file.read_bytes() == b"outside the rotation"
     assert len(list(root.glob("auto-*.virtlab"))) == 1
+
+
+def test_unbundled_geometry_editing_and_relink(host, qtbot, tmp_path):
+    from virtlab.access import Access
+    from virtlab import archive
+
+    original = Project.create(tmp_path / "model")
+    xml = original.root / "object.xml"
+    xml.write_text('<mujoco><worldbody><geom type="sphere" size="0.1"/></worldbody></mujoco>')
+    Access(original).robot(xml, save=True)
+    lite = archive.unpack(archive.export(original, tmp_path / "no-model"), tmp_path / "remote")
+    host.set_project(lite)
+    host.switch("scene")
+    qtbot.wait(60)
+    assert host.model_error and not host.robot and host.project.state()["robot"]
+    host.edit("cube", {"mass": 0.09})
+    assert lite.state()["scene"]["cube"]["mass"] == 0.09
+    saved = lite.root / xml.name
+    saved.write_text(xml.read_text())
+    Access(lite).robot(saved, save=True)
+    host.after_edit()
+    qtbot.wait(80)
+    assert not host.model_error and host.other_robot
+    assert not archive.capabilities(lite)["missing"]
