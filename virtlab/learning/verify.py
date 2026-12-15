@@ -13,7 +13,7 @@ import numpy as np
 from ..physics import PandaWorld, default_scene, expert_action
 from ..project import DEFAULT_SIM, PROTOCOL
 from ..storage import atomic, child, digest, encode
-from .episodes import Episodes, evaluate
+from .episodes import Episodes, evaluate, randomized_scene
 from .policy import load_policy
 from .storage import read, write
 from .train import train
@@ -58,7 +58,12 @@ def verify(root: Path, cases=32, training_seeds=(7, 42, 113)):
     packages = Path(__file__).resolve().parents[1]
     hashes = {
         str(path.relative_to(packages)): hashlib.sha256(path.read_bytes()).hexdigest()
-        for subdir, pattern in (("physics", "*.py"), ("learning", "*.py"), ("models/panda", "**/*"))
+        for subdir, pattern in (
+            ("physics", "*.py"),
+            ("learning", "*.py"),
+            ("robots", "*.py"),
+            ("models/panda", "**/*"),
+        )
         for path in sorted((packages / subdir).glob(pattern))
         if path.is_file()
     }
@@ -71,6 +76,10 @@ def verify(root: Path, cases=32, training_seeds=(7, 42, 113)):
             "training_seeds": list(training_seeds),
             "test_seeds": seeds,
             "files_sha256": hashes,
+            "build_sha256": {
+                name: hashlib.sha256((packages.parent / name).read_bytes()).hexdigest()
+                for name in ("native/runtime.cpp", "scripts/build_native.py", "uv.lock")
+            },
             "runtime": {
                 "python": platform.python_version(),
                 "mujoco": mujoco.__version__,
@@ -141,22 +150,44 @@ def replay(root: Path):
         trials = data.pop("trials")
         if data != summary or [t["seed"] for t in trials] != report["test_seeds"]:
             raise ValueError(f"Summary mismatch for {key}")
+        if sum(t["score"]["success"] for t in trials) != summary["successes"] or summary["total"] != len(
+            trials
+        ):
+            raise ValueError(f"Incorrect success count for {key}")
+        policy = None
+        if summary["policy_sha256"]:
+            run, stage = key.rsplit("/", 1)
+            filename = "initial.json" if stage == "before" else "policy.json"
+            policy = load_policy(child(root, f"{run}/{filename}"))
+            if policy.sha256 != summary["policy_sha256"]:
+                raise ValueError(f"Policy mismatch for {key}")
         for source in trials:
             path = source["path"]
             raw = child(root, path).read_bytes()
             if hashlib.sha256(raw).hexdigest() != source["sha256"]:
                 raise ValueError(f"Trace checksum mismatch for {path}")
             t = json.loads(gzip.decompress(raw))
-            if digest(t["scene"]) != source["scene_sha256"] or t["seed"] != source["seed"]:
+            if (
+                digest(t["scene"]) != source["scene_sha256"]
+                or t["seed"] != source["seed"]
+                or randomized_scene(default_scene(), t["seed"], split="test") != t["scene"]
+            ):
                 raise ValueError(f"Scene mismatch for {path}")
             if world is None:
                 world = PandaWorld(scene=t["scene"], seed=t["seed"], config=CONFIG)
             else:
                 world.reset(scene=t["scene"], seed=t["seed"])
             for i, f in enumerate(t["frames"]):
-                if world.time != f["time"] or world.data.qpos.tolist() != f["qpos"]:
+                obs = world.observe()
+                if (
+                    world.time != f["time"]
+                    or any(getattr(world.data, k).tolist() != f[k] for k in ("qpos", "qvel", "ctrl"))
+                    or {k: obs[k] for k in summary["observations"]} != f["obs"]
+                ):
                     raise ValueError(f"First replay divergence for {path} at step {i}")
                 if f["action"] is not None:
+                    if policy and list(policy(f["obs"])) != f["action"]:
+                        raise ValueError(f"Policy output mismatch for {path} at step {i}")
                     world.step(f["action"])
             if world.score() != source["score"]:
                 raise ValueError(f"Score mismatch for {path}")
