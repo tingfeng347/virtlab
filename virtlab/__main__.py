@@ -136,7 +136,7 @@ def execute(a):
     from .access import Access, Preferences, default_grants
     from .project import Project
 
-    if c == "inspect":
+    if c == "inspect" and not a.project:
         from .robots import builtin, inspect_robot
 
         return inspect_robot(Path(a.model) if Path(a.model).is_file() else builtin(a.model))
@@ -203,12 +203,12 @@ def execute(a):
         return p.state()
     if c == "edit":
         return p.preview(a.patch) if a.preview else p.edit(a.patch)
-    if c == "import":
+    if c in ("inspect", "import"):
         from .robots import builtin
 
         path = Path(a.model) if Path(a.model).is_file() else builtin(a.model)
         grants = Preferences().read().get("plugins", default_grants())
-        return Access(p, grants).robot(path, save=True)
+        return Access(p, grants).robot(path, save=c == "import")
     if c == "robot":
         return runs.record_robot(p)
     if c in ("run", "branch"):
