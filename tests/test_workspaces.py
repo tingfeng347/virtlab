@@ -665,3 +665,43 @@ def test_agent_edit_rechecks_revision_after_confirmation(host, monkeypatch):
     assert state["revision"] == base + 1
     assert state["scene"]["bin"]["position"] == [0.50, -0.18, 0.05]
     assert state["scene"]["bin"]["size"][0] == 0.24
+
+
+def test_play_and_step_explain_missing_observations(host):
+    host.project.configure(protocol={"observations": ["time", "joints", "grip"]})
+    host.after_edit()
+    for mode in ("scene", "debug"):
+        host.switch(mode)
+        for operation in (host.play, host.step, lambda: host.run_debug(kind="demo")):
+            host.notices.clear()
+            operation()
+            assert "评测规则" in host.notices[-1]
+            assert "pick" in host.notices[-1] and "place" in host.notices[-1]
+            assert not host.playing and not host.project.runs()
+    # Manual teleoperation does not require the automatic controller's measurements.
+    host.start_record()
+    assert host.recording
+    host.stop_record()
+
+
+def test_recording_in_project_without_its_imported_arm(host, tmp_path):
+    from shutil import copytree
+
+    from virtlab.access import Access
+    from virtlab.robots import builtin
+
+    src = Project.create(tmp_path / "original")
+    packaged = builtin("panda")
+    folder = copytree(packaged.parent, src.root / "panda")
+    path = folder / "custom.xml"
+    path.write_bytes((folder / packaged.name).read_bytes() + b"\n")
+    assert Access(src).robot(path, save=True)["verified"]
+    lite = archive.unpack(archive.export(src, tmp_path / "lite"), tmp_path / "remote")
+    host.set_project(lite)
+    host.switch("scene")
+    assert host.model_error
+    for operation in (host.play, host.step, host.start_record):
+        host.notices.clear()
+        operation()
+        assert "重新导入" in host.notices[-1] and "custom.xml" in host.notices[-1]
+        assert not host.recording and not host.playing and not lite.runs()

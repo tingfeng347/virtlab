@@ -181,8 +181,12 @@ class Transport:
                 idx = history.index(self.page._metric()) + direction
                 self.page._graph_selected(history[max(0, min(len(history) - 1, idx))]["steps"])
             return
-        if self.mode == "scene":
+        if self.mode == "scene" or (
+            self.mode == "debug" and not self.ui.get("debug") and not self.recording
+        ):
             self.run_debug()
+            if self.mode != "debug" or not self.ui.get("debug"):
+                return
         self.set_playing(False)
         if self.recording:
             if direction > 0:
@@ -243,18 +247,26 @@ class Transport:
     def interval(self):
         return self.prefs["interval"] if self.prefs["checkpoints"] else 0.0
 
+    def _run_error(self, error):
+        if isinstance(error, MissingModel):
+            text = self.t(
+                "请重新导入缺失模型，或在场景中选择 Panda。",
+                "Reimport the missing model or select Panda in Scene.",
+            )
+        elif isinstance(error, PermissionError) and "observations" in str(error):
+            text = self.t(
+                "当前评测规则未授权控制器所需的观测。请在「仿真 → 评测规则」中核对。",
+                "Check the observations allowed by Sim → Evaluation Rules for this controller.",
+            )
+        else:
+            text = self.t("无法开始运行。", "Could not start the run.")
+        self.message(f"{text}\n{error}")
+
     def run_debug(self, *, play=False, policy=None, kind="debug"):
         if self.recording:
             return
         if self.model_error:
-            self.message(
-                self.t(
-                    "请重新导入缺失模型，或在场景中选择 Panda。",
-                    "Reimport the missing model or select Panda in Scene.",
-                )
-                + "\n"
-                + self.model_error
-            )
+            self._run_error(MissingModel(self.model_error))
             return
         self.set_playing(False)
         state = self.project.state()
@@ -276,10 +288,15 @@ class Transport:
                     )
                 )
                 return
-            rid = record_robot(self.project)
-        else:
-            e = Episode(self.project, kind=kind, interval=self.interval(), policy=policy)
-            rid = e.finish()
+        try:
+            if robot and robot["kind"] != "panda":
+                rid = record_robot(self.project)
+            else:
+                e = Episode(self.project, kind=kind, interval=self.interval(), policy=policy)
+                rid = e.finish()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._run_error(exc)
+            return
         self.ui.update(debug=rid, debug_time=0.0)
         if kind == "demo":
             self.ui.update(demo=rid, datasets_time=0.0)
@@ -298,12 +315,16 @@ class Transport:
                 self.t("遥操作示范需要已匹配的 Panda。", "Teleoperation requires a matched Panda.")
             )
             return
-        self.teleop = Teleop(
-            self.project,
-            self.interval(),
-            bool(self.prefs["plugins"]["gamepad"]["enabled"]),
-            episode=episode,
-        )
+        try:
+            self.teleop = Teleop(
+                self.project,
+                self.interval(),
+                bool(self.prefs["plugins"]["gamepad"]["enabled"]),
+                episode=episode,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._run_error(exc)
+            return
         self._before_recording = self.ui.get("debug"), self.ui.get("debug_time", 0.0)
         self.recording = True
         self.ui.update(debug=None, debug_time=self.teleop.episode.world.time)
@@ -430,15 +451,24 @@ class Transport:
         if dialog.exec() != QDialog.Accepted:
             return
         if manual.isChecked():
-            self.start_record(episode=Episode.branch(self.project, rid, at, manual=True))
+            try:
+                episode = Episode.branch(self.project, rid, at, manual=True)
+            except (OSError, ValueError, RuntimeError, KeyError) as exc:
+                self._run_error(exc)
+                return
+            self.start_record(episode=episode)
         else:
             self.create_branch(rid, at, [f.value() / 100 for f in fields])
 
     def create_branch(self, rid, at, offset):
         if not self.can_change_project():
             return
-        obj = Episode.branch(self.project, rid, at, offset=offset)
-        new = obj.finish()
+        try:
+            obj = Episode.branch(self.project, rid, at, offset=offset)
+            new = obj.finish()
+        except (OSError, ValueError, RuntimeError, KeyError) as exc:
+            self._run_error(exc)
+            return
         self.ui.update(original=rid, branch=new, experiments_time=obj.definition["at"])
         self.switch("experiments")
         return new
