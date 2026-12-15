@@ -7,7 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import mujoco
-from PySide6.QtCore import QLocale, QPoint, QSize, Qt, QTimer, qVersion
+from PySide6.QtCore import QLocale, QPoint, QRect, QSize, Qt, QTimer, qVersion
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -526,14 +526,22 @@ class Settings(QDialog, AdvancedPages):
         origin = self.hex.mapToGlobal(
             QPoint(self.hex.width() - picker.width() + 52, self.hex.height() + 9)
         )
-        screen = self.screen().availableGeometry()
-        if origin.y() + picker.height() > screen.bottom():
-            origin.setY(self.hex.mapToGlobal(QPoint(0, 0)).y() - picker.height() - 5)
-        origin.setX(min(screen.right() - picker.width(), max(screen.left(), origin.x())))
+        # The popup belongs to the workbench, even when the desktop spans multiple screens.
+        bounds = QRect(self.host.mapToGlobal(QPoint()), self.host.size())
+        bottom = min(bounds.bottom() + 1, self.apply_button.mapToGlobal(QPoint()).y() - 10)
+        if origin.y() + picker.height() > bottom:
+            above = self.hex.mapToGlobal(QPoint()).y() - picker.height() - 5
+            origin.setY(max(bounds.top(), above))
+        origin.setX(min(bounds.right() + 1 - picker.width(), max(bounds.left(), origin.x())))
         picker.move(origin)
         picker.show()
+        self._highlight_color()
         picker.field.setFocus()
         picker.field.selectAll()
+
+    def _highlight_color(self):
+        editing = self._picker and self._picker.isVisible()
+        self.hex.setStyleSheet(f"border:1px solid {self.colors['active']}" if editing else "")
 
     def _set_color(self, value, write=True):
         self.draft["accent"] = value.upper()
@@ -541,6 +549,7 @@ class Settings(QDialog, AdvancedPages):
             self.hex.setText(value.upper())
             self.hex_error.hide()
         self._style()
+        self._highlight_color()
         for circle in self.swatches:
             circle.setChecked(value.upper() == circle.color)
         for widget in [*self.tiles.values(), *self.findChildren(Toggle)]:
