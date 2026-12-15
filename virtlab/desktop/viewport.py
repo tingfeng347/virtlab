@@ -251,9 +251,13 @@ class Viewport(QWidget):
         self._labels()
         self._request_draw()
 
+    def _initial_view(self):
+        r = self.renderer
+        return default_view(r.model, r.data, tabletop=r.panda and self.mode in ("scene", "debug"))
+
     def reset_view(self):
         if self.renderer:
-            self._change(**default_view(self.renderer.model, self.renderer.data))
+            self._change(**self._initial_view())
             self.view.pop("camera", None)
             self._labels()
 
@@ -270,7 +274,7 @@ class Viewport(QWidget):
                 self.renderer.update(frame)
                 family = "table" if self.renderer.panda else "robot"
                 key = f"{self.mode}_{family}_view"
-                self.view = self.host.ui.setdefault(key, default_view(model, self.renderer.data))
+                self.view = self.host.ui.setdefault(key, self._initial_view())
                 self._labels()
                 self.measurements.clear()
                 self.drag = self.preview = None
@@ -467,13 +471,14 @@ class Viewport(QWidget):
             return
         p = self.renderer.projection
         start = p.point(cube)
-        goal = self._pivot("bin")
+        bin_body = self.renderer.data.body("bin")
+        height = self.host.scene["bin"]["size"][2]
+        goal = bin_body.xpos + bin_body.xmat.reshape(3, 3)[:, 2] * (height * 0.38)
         end = p.point(goal)
         if start is None or end is None or _length(end - start) < 40:
             return
         sign = 1 if end.x() >= start.x() else -1
         start += QPointF(sign * 22, 0)
-        end -= QPointF(0, 8)
         path = QPainterPath(start)
         path.cubicTo(
             start + QPointF(0.48 * (end.x() - start.x()), -2),
@@ -508,6 +513,7 @@ class Viewport(QWidget):
             q.drawText(box, Qt.AlignCenter, f"{distance:.4f} m")
 
     def _handle(self, pos):
+        pos = QPointF(pos)
         for i, (start, end) in self.handles.items():
             delta = end - start
             t = QPointF.dotProduct(pos - start, delta) / max(1.0, _length(delta) ** 2)

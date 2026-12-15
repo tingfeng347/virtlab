@@ -291,3 +291,61 @@ def test_outline_does_not_wrap_across_viewport_edges(show, panda):
     renderer.outline(pixels, "bin", (255, 120, 10))
     assert pixels[3, 2, 0] == 255 and pixels[3, 3, 0] == 255
     assert not pixels[:, -1].any()
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_axis_drag_and_rotated_bin_preview_match_committed_geometry(show, axis):
+    host = Host()
+    host.scene["bin"]["rotation"] = [0.0, 0.0, -16.0]
+    world = PandaWorld(scene=host.scene)
+    view = show(world, host=host)
+    start, end = view.handles[axis]
+    point = (start + (end - start) * 0.85).toPoint()
+    assert view._handle(point) == axis
+    view.tool("move")
+    _drag(view, point, point + ((end - start) * 0.26).toPoint())
+    change = np.subtract(host.edits[-1][1]["position"], host.scene["bin"]["position"])
+    assert change[axis] > 0 and np.count_nonzero(change) == 1
+    view.tool("rotate")
+    QTest.mousePress(view, Qt.LeftButton, pos=point)
+    QTest.mouseMove(view, point + QPoint(14, -4))
+    view._draw()
+    assert not view.error
+    rotation = view.preview[2]["rotation"]
+    assert rotation[axis] == host.scene["bin"]["rotation"][axis] + 9.0
+    updated = {**host.scene, "bin": {**host.scene["bin"], "rotation": rotation}}
+    committed = PandaWorld(scene=updated)
+    r = view.renderer
+    for g in r.scene.geoms[: r.scene.ngeom]:
+        if g.objid >= 0 and r.keys[g.objid] == "bin":
+            np.testing.assert_allclose(g.pos, committed.data.geom_xpos[g.objid], atol=1e-6)
+            np.testing.assert_allclose(g.mat.ravel(), committed.data.geom_xmat[g.objid], atol=1e-6)
+    QTest.mouseRelease(view, Qt.LeftButton, pos=point + QPoint(14, -4))
+    assert host.edits[-1] == ("bin", {"rotation": rotation})
+
+
+def test_default_tabletop_framing_keeps_grasp_and_controls_clear(show):
+    world = PandaWorld()
+    view = show(world, mode="debug")
+    for n in (0, 210):
+        for _ in range(n - world.cycle):
+            world.step(world.expert())
+        view.display(world.model, world.frame())
+        view._draw()
+        assert not view.error
+        r = view.renderer
+        assert r.pick(_point(view, "cube"))[0] == "cube"
+        segment = r.segments()
+
+        def pixels(key):
+            return np.where(np.isin(segment, [i for i, k in r.segment_keys.items() if key == k]))
+
+        assert np.ptp(pixels("table")[1]) > view.width() * 0.88
+        assert len(pixels("cube")[0]) > 560
+        y, x = pixels("arm")
+        assert y.min() > 5
+        for widget in [view.strip, *view.menus]:
+            box = widget.geometry()
+            assert not np.any(
+                (x >= box.left()) & (x <= box.right()) & (y >= box.top()) & (y <= box.bottom())
+            )
