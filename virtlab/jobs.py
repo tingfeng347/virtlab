@@ -7,7 +7,6 @@ import math
 import os
 import re
 import subprocess
-import sys
 import time
 import traceback
 from pathlib import Path
@@ -177,10 +176,7 @@ def evaluate(project, job, seeds, *, initial=False, iteration=None):
 def _spawn(project, job):
     directory = folder(project, job)
     directory.mkdir(exist_ok=True, parents=True)
-    cmd = [sys.executable]
-    if not getattr(sys, "frozen", False):
-        cmd.extend(["-m", "virtlab"])
-    cmd.extend(["--project", str(project.root), "worker", job])
+    cmd = compute.cli_command("--project", str(project.root), "worker", job)
     kwargs = (
         {"start_new_session": True}
         if os.name != "nt"

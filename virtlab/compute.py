@@ -111,11 +111,21 @@ def probe():
     return report
 
 
+def cli_command(*args):
+    """Windowed Windows launchers do not provide Python standard streams."""
+    executable = Path(sys.executable)
+    frozen = getattr(sys, "frozen", False)
+    if sys.platform == "win32":
+        if frozen:
+            executable = executable.with_name("VirtLab-CLI.exe")
+        elif executable.name.lower() == "pythonw.exe":
+            executable = executable.with_name("python.exe")
+    prefix = [str(executable)] if frozen else [str(executable), "-m", "virtlab"]
+    return [*prefix, *args]
+
+
 def _isolated(component):
-    cmd = [sys.executable]
-    if not getattr(sys, "frozen", False):
-        cmd.extend(["-m", "virtlab"])
-    cmd.extend(["hardware", "--probe", component])
+    cmd = cli_command("hardware", "--probe", component)
     env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1", "PYTHONIOENCODING": "utf-8"}
     try:
         result = subprocess.run(

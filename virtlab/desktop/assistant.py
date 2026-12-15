@@ -268,7 +268,7 @@ class Chat:
             try:
                 if Path(path).stat().st_size > 32768:
                     raise ValueError("Maximum 32 KiB")
-                self.input.insertPlainText("\n" + Path(path).read_text())
+                self.input.insertPlainText("\n" + Path(path).read_text(encoding="utf-8-sig"))
             except (ValueError, OSError) as exc:
                 self.host.message(str(exc))
 
