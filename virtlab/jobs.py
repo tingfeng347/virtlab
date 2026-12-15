@@ -12,6 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
+from . import compute
 from .project import Conflict, Project
 from .storage import child, encode, now
 
@@ -307,7 +308,13 @@ def submit(
     state = project.state()
     observations(state["protocol"], INTERFACE["observations"])
     world_config(project, state)  # Validate imported Panda and its source digest.
-    options = _training_options(algorithm, options, state["reward"])
+    if options is not None and not isinstance(options, dict):
+        raise ValueError("Expected an options object")
+    config = dict(options or {})
+    device = compute.select(config.pop("device", "cpu"))
+    if device["device"] != "cpu":
+        config["device"] = device["device"]
+    options = _training_options(algorithm, config, state["reward"])
     with project.connect(write=True) as db:
         demos = _selected(db, INTERFACE["observations"]) if algorithm == "bc" else []
         revision = db.execute("select max(id) from revisions").fetchone()[0]
@@ -325,6 +332,7 @@ def submit(
             seed=seed,
             iterations=iterations,
             options=options,
+            compute=device,
             actor=actor,
             demos=demos,
             budget=budget,
@@ -356,7 +364,9 @@ def submit(
 def request(project, job, action):
     if action not in ("pause", "resume", "stop"):
         raise ValueError(action)
-    get_job(project, job)
+    task = get_job(project, job)
+    if action == "resume":
+        compute.validate(task["definition"])
     error = None
     with project.connect(write=True) as db:
         state = db.execute("select status from jobs where id=?", (job,)).fetchone()[0]
@@ -413,6 +423,7 @@ def worker(project: Project, job: str):
         from .runs import world_config
 
         args = json.loads(item["definition"])
+        compute.validate(args)
         directory = folder(project, job)
         directory.mkdir(exist_ok=True, parents=True)
         demos = []

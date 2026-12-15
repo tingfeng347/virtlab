@@ -16,6 +16,8 @@ def parser():
     p.add_argument("-p", "--project", type=Path, default=None)
     commands = p.add_subparsers(dest="command")
     commands.add_parser("gui")
+    c = commands.add_parser("hardware", help="Test OpenGL and optional training devices")
+    c.add_argument("--probe", choices=["compute", "graphics"], help=argparse.SUPPRESS)
     c = commands.add_parser("review", help="Render an isolated copy for visual review")
     c.add_argument("out", type=Path)
     c.add_argument("--size", nargs=2, type=int, default=[1586, 992])
@@ -61,6 +63,9 @@ def parser():
     c.add_argument("--iterations", type=int)
     c.add_argument("--seed", type=int, default=42)
     c.add_argument("--options", type=json.loads)
+    c.add_argument(
+        "--device", help="Optimizer: cpu (default), auto, cuda:N, rocm:N, xpu:N, npu:N or mps"
+    )
     c.add_argument("--wait", action="store_true")
     for name in ("worker", "metrics", "pause", "resume", "stop"):
         commands.add_parser(name).add_argument("job")
@@ -91,6 +96,20 @@ def parser():
 
 def execute(a):
     c = a.command
+    if c == "hardware":
+        from . import compute
+
+        if not a.probe:
+            return compute.hardware()
+        if a.probe == "graphics":
+            from . import graphics
+
+            graphics.configure()
+            result = graphics.probe()
+        else:
+            result = compute.probe()
+        print("VIRTLAB_PROBE=" + json.dumps(result), flush=True)
+        return None
     if c == "review":
         from .desktop.review import review
 
@@ -123,7 +142,13 @@ def execute(a):
         return {
             "name": p.name,
             "revision": p.state()["revision"],
-            "jobs": [{k: t[k] for k in ("id", "status", "progress", "error")} for t in jobs.jobs(p)],
+            "jobs": [
+                {
+                    **{k: t[k] for k in ("id", "status", "progress", "error")},
+                    "compute": t["definition"].get("compute", {"device": "cpu"}),
+                }
+                for t in jobs.jobs(p)
+            ],
             "runs": [{k: r[k] for k in ("id", "kind", "result", "labels")} for r in p.runs()],
         }
     if c == "scene":
@@ -164,6 +189,10 @@ def execute(a):
         export_dataset(p, a.runs, a.out, image_stride=a.stride)
         return a.out
     if c == "train":
+        if a.device is not None:
+            if a.options is not None and (not isinstance(a.options, dict) or "device" in a.options):
+                raise ValueError("Pass device once, with --device or within the options object")
+            a.options = {**(a.options or {}), "device": a.device}
         return jobs.submit(
             p, a.algorithm, seed=a.seed, iterations=a.iterations, options=a.options, detached=not a.wait
         )
