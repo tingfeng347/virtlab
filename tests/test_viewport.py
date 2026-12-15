@@ -1,0 +1,208 @@
+"""Offscreen Qt rendering and interaction against physical, not drawn, poses."""
+
+import json
+import os
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QMenu
+
+from virtlab.desktop.common import theme
+from virtlab.desktop.viewport import Viewport
+from virtlab.physics import PandaWorld, default_scene
+from virtlab.robots import RobotSession, builtin
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+class Host:
+    def __init__(self):
+        self.scene = default_scene()
+        self.ui = {"scene_selection": "bin", "debug_selection": "cube", "hidden": []}
+        self.prefs = {"theme": "dark", "resolution": 100, "msaa": 4}
+        self.colors = theme(self.prefs)
+        self.recording = False
+        self.edits = []
+        self.teleop = []
+        self.selected = []
+        self.english = False
+
+    def t(self, zh, en):
+        return en if self.english else zh
+
+    def select(self, key):
+        self.selected.append(key)
+
+    def edit(self, key, patch):
+        self.edits.append((key, patch))
+
+    def teleop_target(self, *args):
+        self.teleop.append(args)
+
+
+@pytest.fixture(scope="module")
+def panda():
+    return PandaWorld()
+
+
+@pytest.fixture
+def show(qtbot):
+    created = []
+
+    def load(world, mode="scene", host=None):
+        host = host or Host()
+        widget = Viewport(host, mode)
+        created.append(widget)
+        qtbot.addWidget(widget)
+        widget.resize(977, 683)
+        widget.display(world.model, world.frame())
+        widget.show()
+        qtbot.waitUntil(lambda: not widget.image.isNull() or bool(widget.error))
+        assert not widget.error
+        widget.grab()
+        return widget
+
+    yield load
+    for widget in created:
+        widget.dispose()
+
+
+def _point(view, name):
+    point = view.renderer.projection.point(view.renderer.data.body(name).xpos)
+    return point.toPoint()
+
+
+def _drag(view, start, end, button=Qt.LeftButton, modifier=Qt.NoModifier):
+    QTest.mousePress(view, button, modifier, start)
+    QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, button, modifier, end)
+
+
+def test_transform_preview_and_picking_are_separate_from_simulation(show, panda, qtbot):
+    scene = show(panda)
+    original = panda.snapshot()
+    block = _point(scene, "cube")
+    assert scene.renderer.pick(block)[0] == "cube"
+    QTest.mouseClick(scene, Qt.LeftButton, pos=block)
+    assert scene.host.selected[-1] == "cube"
+    start = _point(scene, "bin")
+    assert scene.renderer.pick(start)[0] == "bin"
+    for tool, field in (("move", "position"), ("rotate", "rotation"), ("scale", "size")):
+        if tool == "scale":
+            scene.tool(tool)
+        else:
+            QTest.mouseClick(scene.buttons[tool], Qt.LeftButton)
+        assert scene.active == tool
+        before = scene.image.copy()
+        QTest.mousePress(scene, Qt.LeftButton, pos=start)
+        QTest.mouseMove(scene, start + QPoint(21, -7))
+        qtbot.waitUntil(lambda: before != scene.image or bool(scene.error))
+        assert not scene.error
+        assert scene.preview[2][field] != scene.host.scene["bin"][field]
+        assert panda.snapshot() == original
+        QTest.mouseRelease(scene, Qt.LeftButton, pos=start + QPoint(21, -7))
+        assert scene.host.edits[-1][0] == "bin"
+        assert field in scene.host.edits[-1][1]
+        qtbot.waitUntil(lambda: not scene._draw_timer.isActive())
+        assert not scene.error and not scene.preview
+        src = np.frombuffer(before.constBits(), dtype=np.uint8).reshape((before.height(), -1))
+        dst = np.frombuffer(scene.image.constBits(), dtype=np.uint8).reshape((before.height(), -1))
+        diff = src[:, : before.width() * 3] != dst[:, : scene.image.width() * 3]
+        # GPU MSAA may differ at a handful of edges on subsequent passes.
+        assert diff.mean() < 0.005
+        np.testing.assert_allclose(scene.renderer.data.body("bin").xpos, panda.data.body("bin").xpos)
+    assert len(scene.host.edits) == 3
+    QTest.mousePress(scene, Qt.LeftButton, pos=start)
+    QTest.mouseMove(scene, start + QPoint(32, 32))
+    QTest.keyClick(scene, Qt.Key_Escape)
+    QTest.mouseRelease(scene, Qt.LeftButton, pos=start + QPoint(32, 32))
+    assert len(scene.host.edits) == 3
+    assert panda.snapshot() == original
+
+
+def test_view_and_camera_persist_through_theme_and_language(show, panda, qtbot):
+    view = show(panda)
+    start = QPoint(680, 230)
+    default = view.view.copy()
+    _drag(view, start, start + QPoint(44, 8), Qt.RightButton)
+    assert view.view["azimuth"] != default["azimuth"]
+    _drag(view, start, start + QPoint(48, 14), Qt.MiddleButton)
+    assert view.view["target"] != default["target"]
+    view.tool("focus")
+    assert view.view["target"] == view.host.scene["bin"]["position"]
+    saved = json.loads(json.dumps(view.view))
+    view.dispose()
+    host = view.host
+    host.english = True
+    host.prefs["theme"] = "light"
+    host.colors = theme(host.prefs)
+    other = show(panda, host=host)
+    assert other.view == saved
+    assert other.menus[0].text().startswith("Perspective")
+    QTest.mouseClick(other.menus[0], Qt.LeftButton)
+    menu = next(menu for menu in other.findChildren(QMenu) if menu.isVisible())
+    menu.actions()[1].trigger()
+    menu.close()
+    qtbot.waitUntil(lambda: other.renderer.projection.ortho)
+    assert other.view["ortho"]
+    assert other.renderer.pick(_point(other, "bin"))[0] == "bin"
+    other.reset_view()
+    qtbot.waitUntil(lambda: not other.renderer.projection.ortho)
+    assert other.view == default
+
+
+def test_measure_visibility_and_render_controls(show, panda, qtbot):
+    view = show(panda)
+    cube = _point(view, "cube")
+    spare = _point(view, "spare")
+    QTest.mouseClick(view.buttons["measure"], Qt.LeftButton)
+    for pos in (cube, spare):
+        QTest.mouseClick(view, Qt.LeftButton, pos=pos)
+    assert len(view.measurements) == 2
+    view.grab()
+    distance = np.linalg.norm(np.subtract(*view.measurements))
+    assert 0.26 < distance < 0.39
+    view.host.ui["hidden"] = ["cube", "arm"]
+    view.display(panda.model, panda.frame())
+    qtbot.waitUntil(lambda: "cube" not in view.renderer.segment_keys.values())
+    assert view.renderer.pick(cube)[0] != "cube"
+    assert "arm" not in view.renderer.segment_keys.values()
+    for style in ("wire", "collision", "joint", "solid"):
+        view._change(style=style)
+        view._draw()
+        assert not view.error
+    view._toggle("grid", False)
+    view._toggle("ao", True)
+    view._toggle("shadows", False)
+    view._change(camera="wrist")
+    view._draw()
+    assert not view.error
+    assert np.allclose(view.renderer.projection.position, view.renderer.data.camera("wrist").xpos)
+    view.resize(322, 221)
+    qtbot.waitUntil(lambda: view.image.width() == 322)
+    assert view.image.height() == 221
+
+
+def test_mouse_teleop_only_when_recording_and_never_on_go2(show, panda, qtbot):
+    view = show(panda, mode="debug")
+    target = _point(view, "cube")
+    _drag(view, target, target + QPoint(9, 7))
+    assert not view.host.teleop and not view.host.edits
+    view.host.recording = True
+    _drag(view, target, target + QPoint(22, 4))
+    assert len(view.host.teleop) >= 2
+    assert all(t[2] == pytest.approx(panda.frame()["ee"][2]) for t in view.host.teleop)
+    view.host.recording = False
+    go2 = RobotSession(builtin("go2"))
+    frame = go2.step(2.5)
+    old = view.renderer
+    view.display(go2.model, frame)
+    assert old.gl is None
+    qtbot.waitUntil(lambda: view.renderer.projection is not None)
+    assert not view.error and not view.renderer.panda
+    assert "FR_hip_joint" in view.renderer.segment_keys.values()
+    assert view.renderer.pick(_point(view, "base_link"))[0] == "robot"
+    view.dispose()
+    assert view.renderer is None
