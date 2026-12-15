@@ -149,3 +149,19 @@ def test_reject_invalid_or_unbounded_archives(tmp_path):
         path.write_bytes(invalid)
         with pytest.raises(ValueError):
             load_weights(path)
+
+
+def test_gripper_learns_from_both_physical_stops():
+    raw = np.zeros((KNOTS, 5))
+    raw[-1, 4] = 0.08
+    module = from_policy(Policy("bc", raw))
+    observations = torch.zeros(2, 7)
+    observations[1, 0] = 10
+    aperture = module(observations)[:, 3]
+    assert aperture.tolist() == [0.0, 0.08]
+    (aperture - 0.04).square().sum().backward()
+    assert module.weights.grad[0, 4] < 0 < module.weights.grad[-1, 4]
+    times = torch.tensor([[0.0, 5.0], [9.9, 10.0]])
+    assert module.bc_components(times).shape == (2, 2, 5)
+    with pytest.raises(ValueError, match="Only BC"):
+        from_policy(_source("ppo")).bc_components(times)

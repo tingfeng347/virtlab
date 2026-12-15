@@ -51,6 +51,23 @@ class TorchPolicy(nn.Module):
             return Policy(self.algorithm, weights, self.duration)
         return policy
 
+    def bc_components(self, times: torch.Tensor) -> torch.Tensor:
+        """Interpolate progress, spatial residual and raw aperture at times in seconds.
+
+        These pre-clamp outputs allow training the gripper at its physical stops.
+        Input shape [...] gives output shape [..., 5].
+        """
+        if self.algorithm != "bc":
+            raise ValueError("Only BC has time-knot components")
+        if not isinstance(times, torch.Tensor) or not times.is_floating_point():
+            raise ValueError("Expected floating-point times")
+        if times.device != self.weights.device:
+            raise ValueError("Times and policy must be on the same device")
+        u = (times.to(dtype=self.weights.dtype) / self.duration).clamp(0, 1) * (KNOTS - 1)
+        i = u.long().clamp(0, KNOTS - 2)
+        r = (u - i).unsqueeze(-1)
+        return (1 - r) * self.weights[i] + r * self.weights[i + 1]
+
     def forward(self, observation: torch.Tensor) -> torch.Tensor:
         """Map [..., time + pick_xyz + place_xyz] to [..., tool_xyz + finger_gap]."""
         if (
@@ -67,12 +84,13 @@ class TorchPolicy(nn.Module):
             raise ValueError("Expected finite observations")
         t, pick, place = x[..., :1], x[..., 1:4], x[..., 4:]
         if self.algorithm == "bc":
-            u = (t / self.duration).clamp(0, 1) * (KNOTS - 1)
-            i = u.squeeze(-1).long().clamp_max(KNOTS - 2)
-            r = u - i.unsqueeze(-1)
-            knots = (1 - r) * self.weights[i] + r * self.weights[i + 1]
+            knots = self.bc_components(t.squeeze(-1))
             xyz = pick + knots[..., :1] * (place - pick) + knots[..., 1:4]
-            return torch.cat((xyz, knots[..., 4:].clamp(0, 0.08)), dim=-1)
+            # Choose the inward subgradient at a physical stop so that a closed
+            # gripper can learn to open from an all-zero initialization.
+            gap = knots[..., 4:]
+            gap = torch.where((gap >= 0) & (gap <= 0.08), gap, gap.clamp(0, 0.08))
+            return torch.cat((xyz, gap), dim=-1)
 
         width = (0.047 + 0.026 * self.weights[0]).clamp(0, 0.075)
         clearance = (0.117 + 0.054 * self.weights[1]).clamp(0.056, 0.224)
