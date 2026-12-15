@@ -196,6 +196,51 @@ def exercise(tmp, source, encoder):
         w.close()
 
 
+def chapter_track(movie, result):
+    """Use the captured UI events as exact chapter boundaries without re-encoding."""
+    chapters = result["chapters"]
+    ends = [*list(chapters.values())[1:], result["seconds"]]
+    items = [";FFMETADATA1", "title=VirtLab · 桌面抓放"]
+    for (title, start), end in zip(chapters.items(), ends, strict=True):
+        items += [
+            "[CHAPTER]",
+            "TIMEBASE=1/1000",
+            f"START={round(start * 1000)}",
+            f"END={round(end * 1000)}",
+            f"title={title}",
+        ]
+    metadata = movie.with_suffix(".ffmeta")
+    metadata.write_text("\n".join(items) + "\n", encoding="utf-8")
+    dest = movie.with_name("chapters.mp4")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            movie,
+            "-f",
+            "ffmetadata",
+            "-i",
+            metadata,
+            "-map",
+            "0:v:0",
+            "-map_metadata",
+            "1",
+            "-map_chapters",
+            "1",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            dest,
+        ],
+        check=True,
+    )
+    os.replace(dest, movie)
+
+
 def main():
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise SystemExit("This optional capture uses local ffmpeg and ffprobe executables")
@@ -248,6 +293,7 @@ def main():
             result = exercise(home, source, encoder)
         if encoder.returncode:
             raise RuntimeError("Video encoding failed")
+        chapter_track(movie, result)
         probe = json.loads(
             subprocess.check_output(
                 [
@@ -255,8 +301,10 @@ def main():
                     "-v",
                     "error",
                     "-count_frames",
+                    "-select_streams",
+                    "v:0",
                     "-show_entries",
-                    "stream=nb_read_frames,width,height,duration",
+                    "stream=nb_read_frames,width,height,duration:chapter=start_time,end_time:chapter_tags=title",
                     "-of",
                     "json",
                     movie,
@@ -264,6 +312,10 @@ def main():
             )
         )
         [stream] = probe["streams"]
+        assert {c["tags"]["title"]: float(c["start_time"]) for c in probe["chapters"]} == result[
+            "chapters"
+        ]
+        assert abs(float(probe["chapters"][-1]["end_time"]) - result["seconds"]) < 0.01
         assert int(stream["nb_read_frames"]) == result["frames"]
         assert [stream["width"], stream["height"]] == list(SIZE)
         assert abs(float(stream["duration"]) - result["seconds"]) < 0.01
