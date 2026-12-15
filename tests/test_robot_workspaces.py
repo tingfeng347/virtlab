@@ -2,6 +2,7 @@ import csv
 import json
 
 import pytest
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication
 
 from virtlab.access import Access, Preferences
@@ -10,6 +11,69 @@ from virtlab.desktop.window import Workbench
 from virtlab.project import Project
 from virtlab.robots import builtin
 from virtlab.runs import _stand_result, record_robot
+
+
+@pytest.mark.parametrize("asset", ["go2", "go2_menagerie", "panda"])
+def test_joint_preview_follows_playhead_without_changing_record_or_cached_world(qtbot, tmp_path, asset):
+    project = Project.create(tmp_path / "lab")
+    Access(project).robot(builtin(asset), save=True)
+    panda = asset == "panda"
+    names = ("joint1", "joint2") if panda else ("FR_hip_joint", "FR_thigh_joint")
+    targets = {"gripper": 0.02} if panda else {"FR_hip_joint": 0.07}
+    rid = record_robot(project, seconds=3, targets=targets)
+    source = project.run(rid)["frames"]
+    project.put("layout", {"mode": "debug", "debug": rid, "debug_time": 0.0})
+    w = Workbench(project, {"confirm_exit": False}, Preferences(tmp_path / "cfg"))
+    qtbot.addWidget(w)
+    w.show()
+    w.activateWindow()
+    qtbot.waitUntil(w.isActiveWindow)
+    cached = w.world.snapshot()
+
+    def bump(name):
+        if w.selection != name:
+            w.select(name)
+        addr = w.world.model.joint(name).qposadr[0]
+        spin = w.page.inspector.fields["joint", addr]
+        qtbot.waitUntil(spin.isVisible)
+        spin.setFocus()
+        before = w.frame
+        assert spin.value() == pytest.approx(before["qpos"][addr], abs=0.000051)
+        qtbot.keyClick(spin, Qt.Key_Up)
+        expected = before["qpos"].copy()
+        expected[addr] = spin.value()
+        assert expected[addr] == pytest.approx(before["qpos"][addr] + spin.singleStep(), abs=0.000051)
+        assert w.frame["qpos"] == expected == w.page.center.renderer.data.qpos.tolist()
+        assert w.frame["joints"][name] == spin.value()
+        assert w.frame["time"] == w.current_time() == before["time"]
+        for field in ("qvel", "ctrl", "targets"):
+            assert w.frame[field] == before[field]
+        assert w.world.snapshot() == cached
+        return spin
+
+    bump(names[0])
+    spin = bump(names[1])
+    # Redrawing the same frame must not erase a partial numeric edit.
+    spin.selectAll()
+    qtbot.keyClicks(spin, "0")
+    assert spin.lineEdit().text() == "0"
+    w.page.draw()
+    assert spin.lineEdit().text() == "0"
+
+    # Clicking the time ruler can leave the old spin box focused.
+    bar = w.page.timeline
+    x, end = bar.bounds()
+    qtbot.mouseClick(bar, Qt.LeftButton, pos=QPoint((x + end) // 2, 6))
+    assert w.current_time() == pytest.approx(1.5, abs=0.02)
+    bump(names[1])
+    preview = w.frame
+    with pytest.raises(ValueError):
+        w.pose(names[1], float("nan"))
+    assert w.frame is preview and w.world.snapshot() == cached
+    w.seek(0)
+    assert w.frame == source[0]
+    assert w.frames == w.media.run(rid)["frames"] == project.run(rid)["frames"] == source
+    w.close()
 
 
 @pytest.mark.integration

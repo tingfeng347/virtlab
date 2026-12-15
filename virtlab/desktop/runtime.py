@@ -383,7 +383,17 @@ class Transport:
             return
         world = self.world
         if self.other_robot:
-            self.frame = world.pose({name: value})
+            # The cached session can be at the standing preview, not the
+            # playhead. Validate on this frame and leave its live state intact.
+            saved = world.snapshot()
+            try:
+                world.replay(self.frame)
+                pose = world.pose({name: value})
+                # pose() zeroes velocity for static inspection. Recompute the
+                # sensors with the recorded motion, controls and targets.
+                self.frame = world.replay({**self.frame, "qpos": pose["qpos"]})
+            finally:
+                world.restore(saved)
         else:
             model = world.model
             data = mj.MjData(model)

@@ -378,6 +378,7 @@ class Inspector:
         self.widget, column_layout = panel(name="dock")
         t = host.t
         self.fields = {}
+        self._joint_frame = None
         self.key = key = host.selection
         self.folded = host.ui.setdefault(f"{host.mode}_{key}_fold", [])
         self.camera = None
@@ -708,10 +709,13 @@ class Inspector:
             else:
                 self.camera.setPixmap(image)
                 self.camera.setToolTip("")
+        # Scrubbing can leave the spin box focused. Preserve a partial entry
+        # only for redraws of that same frame, never for a different pose.
         for (field, i), w in self.fields.items():
-            if field == "joint" and (host.playing or not w.hasFocus()):
+            if field == "joint" and (self._joint_frame is not frame or not w.hasFocus()):
                 with QSignalBlocker(w):
                     w.setValue(frame["qpos"][i])
+        self._joint_frame = frame
         if (
             host.mode == "debug"
             and ("position", 0) in self.fields
