@@ -205,12 +205,14 @@ class Project(Store):
             self.log(db, author, "revision", {"revision": base + 1, "changes": changes})
         return base + 1
 
-    def preview(self, changes, *, actor="human"):
+    def preview(self, changes, *, actor="human", base=None):
         if actor not in ("human", "modeler"):
             raise PermissionError(actor)
         if not isinstance(changes, dict):
             raise ValueError("Expected an object of scene edits")
         state = self.state()
+        if base is not None and base != state["revision"]:
+            raise Conflict("场景已更新，请重新预览")
         scene = state["scene"]
         locked = set(state["protected"])
         conflicts, diffs = [], []
@@ -265,9 +267,7 @@ class Project(Store):
         return dict(base=state["revision"], state=state, conflicts=conflicts, diff=diffs, errors=errors)
 
     def edit(self, changes, *, actor="human", base=None, allow_overlap=False):
-        plan = self.preview(changes, actor=actor)
-        if base is not None and base != plan["base"]:
-            raise Conflict("场景已更新，请重新预览")
+        plan = self.preview(changes, actor=actor, base=base)
         if plan["conflicts"]:
             raise Conflict("保留人工修改 · " + ", ".join(plan["conflicts"]))
         errors = plan["errors"]

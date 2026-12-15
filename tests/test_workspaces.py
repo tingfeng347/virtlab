@@ -647,3 +647,21 @@ def test_pytorch_export_selected_version_and_load_in_debug(host, monkeypatch, tm
     host.load_policy()
     assert "PyTorch" in host.notices[-1]
     assert host.ui["debug"] == record["id"]
+
+
+def test_agent_edit_rechecks_revision_after_confirmation(host, monkeypatch):
+    host.switch("scene")
+    change = {"bin": {"size": [0.28, 0.18, 0.1]}}
+    base = host.project.state()["revision"]
+
+    def external_edit(*_args):
+        host.project.edit({"bin": {"position": [0.50, -0.18, 0.05]}})
+        return QMessageBox.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", external_edit)
+    host.preview_edit(change, base)
+    assert "场景已更新" in host.notices[-1]
+    state = host.project.state()
+    assert state["revision"] == base + 1
+    assert state["scene"]["bin"]["position"] == [0.50, -0.18, 0.05]
+    assert state["scene"]["bin"]["size"][0] == 0.24

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from .. import archive, jobs
 from ..agent import propose
 from ..learning import SkillLibrary
-from ..project import Project
+from ..project import Conflict, Project
 
 
 def popup(parent, items, pos=None):
@@ -329,11 +329,16 @@ class Actions:
             self.edit(self.selection, None)
 
     def preview_edit(self, changes, base):
-        plan = self.project.preview(changes, actor="modeler")
-        if base != plan["base"]:
-            self.message(
-                self.t("场景已更新，请重新生成建议。", "Scene changed. Request a fresh proposal.")
-            )
+        stale = self.t("场景已更新，请重新生成建议。", "Scene changed. Request a fresh proposal.")
+        try:
+            if type(base) is not int:
+                raise Conflict(stale)
+            plan = self.project.preview(changes, actor="modeler", base=base)
+        except Conflict:
+            self.message(stale)
+            return
+        except (ValueError, TypeError, KeyError) as exc:
+            self.message(str(exc))
             return
         if self.mode != "scene" or self.other_robot:
             self.message(self.t("请先返回 Panda 实验台。", "Return to the Panda bench first."))
@@ -360,7 +365,12 @@ class Actions:
             self.scene = original_scene
             self.page.draw()
         if commit == QMessageBox.Yes:
-            self.project.edit(changes, actor="modeler", base=base)
+            try:
+                self.project.edit(changes, actor="modeler", base=base)
+            except Conflict:
+                self.message(stale)
+                self.refresh()
+                return
             self.after_edit()
 
     def edit(self, key, patch):
