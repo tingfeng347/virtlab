@@ -1,0 +1,187 @@
+"""Headless VirtLab CLI. Desktop imports remain completely optional at runtime."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import __version__
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="virtlab", description="VirtLab · 具身智能仿真平台")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("-p", "--project", type=Path, default=None)
+    commands = p.add_subparsers(dest="command")
+    commands.add_parser("gui")
+    c = commands.add_parser("init")
+    c.add_argument("--name", default="桌面抓放")
+    c.add_argument("--examples", action="store_true")
+    c.add_argument("--training", action="store_true")
+    commands.add_parser("status")
+    commands.add_parser("scene")
+    c = commands.add_parser("edit")
+    c.add_argument("patch", type=json.loads)
+    c.add_argument("--preview", action="store_true")
+    for name in ("inspect", "import"):
+        c = commands.add_parser(name)
+        c.add_argument("model", help="go2, go2_menagerie, panda, mjx_panda or path")
+    commands.add_parser("robot")
+    c = commands.add_parser("run")
+    c.add_argument("--kind", choices=["demo", "debug", "evaluation"], default="debug")
+    c.add_argument("--seed", type=int, default=0)
+    c.add_argument("--place", type=float, nargs=2, default=(0.0, 0.0))
+    c.add_argument("--policy", type=Path)
+    c.add_argument("--interval", type=float, default=1.0)
+    c.add_argument("--idle", action="store_true")
+    c = commands.add_parser("branch")
+    c.add_argument("run")
+    c.add_argument("time", type=float)
+    c.add_argument("--offset", type=float, nargs=2, default=(0.0, 0.0))
+    c = commands.add_parser("label")
+    c.add_argument("run")
+    c.add_argument("--selected", action=argparse.BooleanOptionalAction, default=None)
+    c.add_argument("--outcome", choices=["success", "failure", "unknown"])
+    c.add_argument("--note")
+    c.add_argument("--segments", type=json.loads)
+    c = commands.add_parser("dataset")
+    c.add_argument("out")
+    c.add_argument("runs", nargs="+")
+    c.add_argument("--stride", type=int, default=0)
+    c = commands.add_parser("train")
+    c.add_argument("algorithm", choices=["bc", "ppo"])
+    c.add_argument("--iterations", type=int)
+    c.add_argument("--seed", type=int, default=42)
+    c.add_argument("--options", type=json.loads)
+    c.add_argument("--wait", action="store_true")
+    for name in ("worker", "metrics", "pause", "resume", "stop"):
+        commands.add_parser(name).add_argument("job")
+    c = commands.add_parser("evaluate")
+    c.add_argument("job")
+    c.add_argument("--initial", action="store_true")
+    c.add_argument("--seeds", type=int, nargs="+", default=[101, 102, 103])
+    c = commands.add_parser("agent")
+    c.add_argument("role", choices=["modeler", "robot", "researcher"])
+    c.add_argument("--write", action="store_true")
+    c.add_argument("--iterations", type=int, default=0)
+    c.add_argument("--seconds", type=int, default=600)
+    c = commands.add_parser("pack")
+    c.add_argument("out")
+    c.add_argument("--run")
+    c.add_argument("--job")
+    c.add_argument("--include-assets", action="store_true")
+    commands.add_parser("unpack").add_argument("file")
+    return p
+
+
+def execute(a):
+    c = a.command
+    if c in (None, "gui"):
+        from .desktop import launch
+
+        return launch(a.project)
+    from . import archive, jobs, runs
+    from .access import Access, Preferences, default_grants
+    from .project import Project
+
+    if c == "inspect":
+        from .robots import builtin, inspect_robot
+
+        return inspect_robot(Path(a.model) if Path(a.model).is_file() else builtin(a.model))
+    if not a.project:
+        raise ValueError("需要 --project 项目路径")
+    if c == "init":
+        p = Project.create(a.project, a.name)
+        if a.examples or a.training:
+            from .example import populate
+
+            return populate(p, training=a.training)
+        return str(p.db)
+    if c == "unpack":
+        return archive.capabilities(archive.unpack(a.file, a.project))
+    p = Project(a.project)
+    if c == "status":
+        return {
+            "name": p.name,
+            "revision": p.state()["revision"],
+            "jobs": [{k: t[k] for k in ("id", "status", "progress", "error")} for t in jobs.jobs(p)],
+            "runs": [{k: r[k] for k in ("id", "kind", "result", "labels")} for r in p.runs()],
+        }
+    if c == "scene":
+        return p.state()
+    if c == "edit":
+        return p.preview(a.patch) if a.preview else p.edit(a.patch)
+    if c == "import":
+        from .robots import builtin
+
+        path = Path(a.model) if Path(a.model).is_file() else builtin(a.model)
+        grants = Preferences().read().get("plugins", default_grants())
+        return Access(p, grants).robot(path, save=True)
+    if c == "robot":
+        return runs.record_robot(p)
+    if c in ("run", "branch"):
+        if c == "run":
+            episode = runs.Episode(
+                p,
+                kind=a.kind,
+                seed=a.seed,
+                policy=a.policy,
+                place_offset=a.place,
+                interval=a.interval,
+                action_source="idle" if a.idle else "expert",
+            )
+        else:
+            episode = runs.Episode.branch(p, a.run, a.time, offset=a.offset)
+        rid = episode.finish()
+        return {"id": rid, **p.runs(rid)[0]["result"]}
+    if c == "label":
+        return p.annotate(
+            a.run, selected=a.selected, outcome=a.outcome, note=a.note, segments=a.segments
+        )
+    if c == "dataset":
+        from .sensors import export_dataset
+
+        Access(p, Preferences().read().get("plugins", default_grants())).require("export", "files", p.db)
+        export_dataset(p, a.runs, a.out, image_stride=a.stride)
+        return a.out
+    if c == "train":
+        return jobs.submit(
+            p, a.algorithm, seed=a.seed, iterations=a.iterations, options=a.options, detached=not a.wait
+        )
+    if c == "worker":
+        return jobs.worker(p, a.job)
+    if c == "metrics":
+        return jobs.metrics(p, a.job)
+    if c in ("pause", "resume", "stop"):
+        return jobs.request(p, a.job, c)
+    if c == "evaluate":
+        key = "initial.json" if a.initial else "policy.json"
+        state = jobs.get_job(p, a.job)["definition"]["state"]
+        return runs.evaluate(
+            p, jobs.folder(p, a.job) / key, a.seeds, state=state, source={"job": a.job, "file": key}
+        )
+    if c == "agent":
+        from .agent import Tools
+
+        return Tools(p, a.role, writes=a.write, iterations=a.iterations, seconds=a.seconds).serve()
+    if c == "pack":
+        return str(archive.export(p, a.out, run=a.run, job=a.job, include_assets=a.include_assets))
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        result = execute(args)
+        if result is not None and sys.stdout is not None:
+            print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    except (ValueError, RuntimeError, KeyError, OSError) as exc:
+        if sys.stderr is not None:
+            print(f"VirtLab · {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
