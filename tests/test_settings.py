@@ -109,7 +109,7 @@ def test_picker_escape_invalid_hex_apply_and_cancel(host, prefs, qtbot):
     assert picker.isVisible()
     picker.field.selectAll()
     qtbot.keyClicks(picker.field, "#1234")
-    assert not picker.confirm.isEnabled()
+    assert not picker.confirm.isEnabled() and picker.error.isVisible()
     assert d.draft["accent"] == original["accent"]
     qtbot.keyClicks(picker.field, "56")
     qtbot.waitUntil(lambda: host.prefs["accent"] == "#123456")
@@ -122,7 +122,8 @@ def test_picker_escape_invalid_hex_apply_and_cancel(host, prefs, qtbot):
     assert picker.value != original["accent"]
     qtbot.mouseClick(picker.plane, Qt.LeftButton, pos=QPoint(80, 70))
     picker.field.selectAll()
-    qtbot.keyClicks(picker.field, "#3978e8")
+    qtbot.keyClicks(picker.field, "3978e8")
+    assert not picker.error.isVisible()
     qtbot.mouseClick(picker.confirm, Qt.LeftButton)
     assert d.hex.text() == "#3978E8"
     assert d.swatches[4].isChecked()
@@ -338,6 +339,61 @@ def test_changing_service_does_not_forward_credentials(prefs, host, monkeypatch)
     assert not d._key
     d.cancel()
     assert not host.api_key
+
+
+def test_plugin_names_keep_controls_reachable_and_searchable(host, qtbot):
+    host.resize(820, 570)
+    name = "本地扩展 & plugin " * 40 + "target"
+    host.prefs["extensions"]["long_name"] = {"name": name}
+    host.prefs["plugins"]["long_name"] = {**host.prefs["plugins"]["gamepad"]}
+    d = Settings(host, "plugins")
+    qtbot.addWidget(d)
+    d.show()
+    d.findChild(QLineEdit, "search_plugins").setText("target")
+    QApplication.processEvents()
+    assert d._selected_plugin == "long_name"
+    assert d.scroll.horizontalScrollBar().maximum() == 0
+    button = d.findChild(QPushButton, "plugin_long_name")
+    assert button.toolTip() == name and "…" in button.text()
+    qtbot.mouseClick(d.findChild(Toggle, "enabled_long_name"), Qt.LeftButton)
+    assert d.draft["plugins"]["long_name"]["enabled"]
+    d.cancel()
+
+
+def test_discovery_discards_stale_responses_and_never_prints_keys(prefs, qtbot, monkeypatch):
+    d = prefs
+    d.select("agent")
+    address = d.findChild(QLineEdit, "endpoint")
+    field = d.findChild(QLineEdit, "serviceCredential")
+    secret = "only-for-this-request"
+
+    def probe(endpoint, key, timeout):
+        if "failure" in endpoint:
+            raise OSError("failed with " + key)
+        return ["suggestion", "suggestion", key]
+
+    monkeypatch.setattr("virtlab.desktop.prefs_pages.model_request", probe)
+    address.setText("https://first.invalid/v1")
+    field.setText(secret)
+    d.test_button.click()
+    address.setText("https://next.invalid/v1")
+    qtbot.waitUntil(lambda: d._testing is None)
+    assert not d._models and not d._service_result.text()
+    field.setText(secret)
+    d.test_button.click()
+    qtbot.waitUntil(lambda: d._testing is None)
+    assert d._models == ["suggestion"]
+    assert all(c.findData("suggestion") >= 0 for c in d.model_inputs)
+    custom = d.model_inputs[1].lineEdit()
+    custom.selectAll()
+    qtbot.keyClicks(custom, "typed-model")
+    address.setText("https://failure.invalid/v1")
+    assert all(c.findData("suggestion") == -1 for c in d.model_inputs)
+    assert d.model_inputs[1].currentText() == "typed-model"
+    field.setText(secret)
+    d.test_button.click()
+    qtbot.waitUntil(lambda: d._testing is None)
+    assert "连接失败" in d._service_result.text() and secret not in d._service_result.text()
 
 
 def test_modal_round_trip_preserves_debug_state_and_chat_draft(qtbot, tmp_path):

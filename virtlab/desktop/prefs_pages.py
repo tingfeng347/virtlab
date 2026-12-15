@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
@@ -203,6 +203,34 @@ class AdvancedPages:
         assignments[name] = sequence
         self.select("shortcuts")
 
+    def _model_choices(self, role):
+        t = self.t
+        options = [
+            ("general", t("通用模型", "General")),
+            ("vision", t("视觉模型", "Vision")),
+            ("reasoning", t("推理模型", "Reasoning")),
+        ]
+        current = self.draft["models"][role]
+        options.extend(
+            (value, value)
+            for value in dict.fromkeys([*self._models, current])
+            if value and value not in ("general", "vision", "reasoning")
+        )
+        return options
+
+    def _discovered_models(self, values):
+        """Forget other endpoints' suggestions without discarding typed model IDs."""
+        self._models = list(dict.fromkeys(values))
+        if self.category != "agent":
+            return
+        for combo in self.model_inputs:
+            role = combo.objectName()
+            with QSignalBlocker(combo):
+                combo.clear()
+                for value, label in self._model_choices(role):
+                    combo.addItem(label, value)
+                combo.setCurrentIndex(combo.findData(self.draft["models"][role]))
+
     def _agent(self):
         t = self.t
         side = 30 if self.width() >= 870 else 16
@@ -262,6 +290,8 @@ class AdvancedPages:
 
         def edit_key(text):
             self._key = text
+            if self._models:
+                self._discovered_models([])
             self._service_result.clear()
 
         key.textChanged.connect(edit_key)
@@ -272,7 +302,8 @@ class AdvancedPages:
                 # Never carry a secret over to a different endpoint.
                 self.draft["endpoint"] = value
                 key.clear()
-                self._models = []
+                if self._models:
+                    self._discovered_models([])
                 self._service_result.clear()
 
         address.textChanged.connect(change_address)
@@ -292,21 +323,12 @@ class AdvancedPages:
             ("robot", "机器人 Agent", "Robot Agent"),
             ("researcher", "研究 Agent", "Research Agent"),
         ):
-            options = [
-                ("general", t("通用模型", "General")),
-                ("vision", t("视觉模型", "Vision")),
-                ("reasoning", t("推理模型", "Reasoning")),
-            ]
-            options.extend(
-                (value, value)
-                for value in self._models
-                if value not in ("general", "vision", "reasoning")
+            box = self.combo(
+                role, self._model_choices(role), store=self.draft["models"], width=342, height=33
             )
-            current = self.draft["models"][role]
-            if current and current not in {k for k, _ in options}:
-                options.append((current, current))
-            box = self.combo(role, options, store=self.draft["models"], width=342, height=33)
             box.setEditable(True)
+            if not self.draft["models"][role]:
+                box.clearEditText()
             box.setCompleter(None)
             box.setInsertPolicy(box.InsertPolicy.NoInsert)
             box.lineEdit().textEdited.connect(
@@ -405,16 +427,12 @@ class AdvancedPages:
                 return
             try:
                 models = result.result()
-                self._models = [
+                self._discovered_models(
                     m
                     for m in models
                     if isinstance(m, str) and 0 < len(m) < 256 and not (key and key in m)
-                ]
+                )
                 if self.category == "agent":
-                    for combo in self.model_inputs:
-                        for model in self._models:
-                            if combo.findData(model) < 0:
-                                combo.addItem(model, model)
                     self._service_result.setText(
                         self.t("连接成功", "Connected")
                         + f" · {len(self._models)} "
@@ -430,6 +448,11 @@ class AdvancedPages:
 
         timer.timeout.connect(check)
         timer.start(70)
+
+    def _plugin_label(self, name):
+        return self.fontMetrics().elidedText(
+            " ".join(name.splitlines()), Qt.ElideRight, self.width() - self.nav.width() - 210
+        )
 
     def _plugins(self):
         t = self.t
@@ -456,14 +479,18 @@ class AdvancedPages:
             if key not in plugins:
                 continue
             symbol, zh, en = _PLUGINS.get(key, ("puzzle", key, key))
-            title = t(zh, en) if key in _PLUGINS else self.draft["extensions"][key]["name"]
+            title = (
+                t(zh, en) if key in _PLUGINS else self.draft["extensions"][key]["name"].strip() or key
+            )
             self.plugin_names[key] = title
             row, v = panel()
             body, h = panel(horizontal=True, margins=(5, 0, 14, 0))
             body.setFixedHeight(49)
+            text = self._plugin_label(title).replace("&", "&&")
             select = self.button(
-                "    " + title, lambda k=key: self._choose_plugin(k), None, 48, "plugin_" + key
+                "    " + text, lambda k=key: self._choose_plugin(k), None, 48, "plugin_" + key
             )
+            select.setAccessibleName(title)
             select.setIcon(icon(symbol, self.colors["text"], 28))
             select.setIconSize(QSize(28, 28))
             select.setProperty("flatrow", True)
@@ -509,7 +536,8 @@ class AdvancedPages:
             widget.setParent(None)
             widget.deleteLater()
         t = self.t
-        label = line(self.plugin_names[key] + t(" · 权限", " · Permissions"))
+        label = line(self._plugin_label(self.plugin_names[key]) + t(" · 权限", " · Permissions"))
+        label.setToolTip(self.plugin_names[key])
         label.setFixedHeight(45)
         layout.addWidget(label)
         files = [
