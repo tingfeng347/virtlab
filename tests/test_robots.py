@@ -14,6 +14,7 @@ def test_go2_addresses_stand_and_hold(name, front_right):
     report = session.report
     json.dumps(report, allow_nan=False)
     assert report["kind"] == "go2"
+    assert session.model.camera("viewport").id >= 0
     assert report["visible"] and report["simulatable"] and report["verified"]
     assert len(report["joints"]) == len(report["actuators"]) == 12
     assert report["mapping"]["FR_hip_joint"] == front_right
