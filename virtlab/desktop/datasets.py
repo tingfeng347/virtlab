@@ -27,7 +27,18 @@ from PySide6.QtWidgets import (
 
 from ..access import Access
 from ..sensors import export_dataset
-from .charts import CameraView, Item, PlaybackBar, Records, _font, _text, bottom, header, search
+from .charts import (
+    CameraView,
+    Item,
+    PlaybackBar,
+    Records,
+    _font,
+    _text,
+    bottom,
+    header,
+    latest_event,
+    search,
+)
 from .common import icon, line, panel, tool
 from .training import _buttons
 
@@ -81,7 +92,7 @@ class _Strip(PlaybackBar):
             return
         t = self.duration * (len(self.images) + 0.5) / 14
         try:
-            image = self.host.picture(self.rid, t, "rgb", 160, 112)
+            image = self.host.picture(self.rid, t, "viewport", 160, 112)
         except (RuntimeError, ValueError, KeyError, OSError):
             image = QPixmap()
         self.images.append(image)
@@ -234,14 +245,18 @@ class _AnnotationDialog(QDialog):
 
 
 class _Export(QThread):
-    def __init__(self, project, rids, path, stride):
+    def __init__(self, project, rids, path, stride, camera):
         super().__init__()
         self.project, self.rids, self.path, self.stride = project, rids, path, stride
-        self.error = None
+        self.camera = camera
+        self.error = "Export interrupted"
 
     def run(self):
         try:
-            export_dataset(self.project, self.rids, self.path, image_stride=self.stride)
+            export_dataset(
+                self.project, self.rids, self.path, image_stride=self.stride, camera=self.camera
+            )
+            self.error = None
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, PermissionError) as exc:
             self.error = str(exc)
 
@@ -337,16 +352,21 @@ class Datasets:
     def _center(self):
         host, t = self.host, self.t
         self.channels = {
+            "viewport": t("全景相机 · RGB", "Studio camera · RGB"),
+            "viewport_depth": t("深度", "Depth"),
+            "viewport_segmentation": t("分割", "Segmentation"),
             "rgb": t("相机_01 · RGB", "Camera_01 · RGB"),
-            "depth": t("深度", "Depth"),
-            "segmentation": t("分割", "Segmentation"),
+            "depth": t("相机_01 · 深度", "Camera_01 · Depth"),
+            "segmentation": t("相机_01 · 分割", "Camera_01 · Segmentation"),
             "wrist": t("腕部相机", "Wrist camera"),
             "overhead": t("顶视相机", "Overhead camera"),
         }
         center, layout = panel(gap=5)
         lower, row = panel(horizontal=True, gap=5)
         self.views, self.titles = [], []
-        self.channel_order = self.ui.setdefault("dataset_channels", ["rgb", "depth", "segmentation"])
+        self.channel_order = self.ui.setdefault(
+            "dataset_channels", ["viewport", "viewport_depth", "viewport_segmentation"]
+        )
         for i in range(3):
             dock, box = panel(name="dock")
             bar, title = panel(horizontal=True, name="header", margins=(12, 0, 5, 0))
@@ -468,6 +488,7 @@ class Datasets:
             self.refresh()
 
     def refresh(self):
+        self.revision = latest_event(self.project)
         self.rows = {r["id"]: r for r in self.project.runs() if r["kind"] == "demo"}
         example = self.project.get("example", {})
         rid = self.ui.get("demo") or example.get("demo")
@@ -535,7 +556,8 @@ class Datasets:
             self.host.chat.refresh()
 
     def tick(self):
-        pass
+        if latest_event(self.project) != self.revision:
+            self.refresh()
 
     def seek(self, t):
         rid = self.ui.get("demo")
@@ -593,7 +615,15 @@ class Datasets:
         stride.setEnabled(False)
         stride.setSuffix(t(" 帧", " frames"))
         include.toggled.connect(stride.setEnabled)
+        camera = QComboBox()
+        for name in ("viewport", "camera", "wrist", "overhead"):
+            camera.addItem(self.channels.get(name, self.channels["rgb"]), name)
+        top = self.channel_order[0]
+        camera.setCurrentIndex(0 if top.startswith("viewport") else max(1, camera.findData(top)))
+        camera.setEnabled(False)
+        include.toggled.connect(camera.setEnabled)
         form.addRow(include)
+        form.addRow(t("相机", "Camera"), camera)
         form.addRow(t("图像间隔", "Image interval"), stride)
         buttons, _ = _buttons(host, dialog, t("导出", "Export"))
         form.addRow(buttons)
@@ -612,7 +642,11 @@ class Datasets:
         progress.setWindowModality(Qt.ApplicationModal)
         progress.setCancelButton(None)
         task = _Export(
-            self.project, scope.currentData(), path, stride.value() if include.isChecked() else 0
+            self.project,
+            scope.currentData(),
+            path,
+            stride.value() if include.isChecked() else 0,
+            camera.currentData(),
         )
         task.finished.connect(progress.accept)
         task.start()

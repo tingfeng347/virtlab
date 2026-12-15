@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
@@ -56,6 +57,27 @@ def _integers(lo, hi, value):
 def _step(metric):
     count = metric["steps"]
     return f"step_{count // 1000:03d}k" if count and count % 1000 == 0 else f"step_{count:06d}"
+
+
+def _samples(history, field):
+    """Use a trailing four-episode mean where exact per-rollout data exists.
+
+    Older checkpoints and BC log a single update mean. Never interpolate
+    episodes for those rows. The x-axis is the actual number of controls.
+    """
+    recent = deque(maxlen=4)
+    key = "success" if field == "success_rate" else "reward"
+    for metric in history:
+        batch = metric.get("rollouts")
+        if not batch:
+            yield metric["steps"], metric[field]
+            recent.clear()
+            continue
+        step = metric["steps"] - sum(row["steps"] for row in batch)
+        for row in batch:
+            step += row["steps"]
+            recent.append(row[key])
+            yield step, sum(recent) / len(recent)
 
 
 def _status(host, state):
@@ -333,9 +355,12 @@ class Training:
             (self.reward, "reward", "accent"),
             (self.success, "success_rate", "blue"),
         ):
-            values = [(m["steps"], m[field]) for m in self.history]
+            values = list(_samples(self.history, field))
+            caption = chart.title
+            if self.history and self.history[-1].get("rollouts"):
+                caption += self.t("（最近 4 回合均值）", " (trailing 4 episodes)")
             chart.curves(
-                [(chart.title, self.host.colors[color], values)] if values else [],
+                [(caption, self.host.colors[color], values)] if values else [],
                 values[-1][0] if values else 1,
                 marker,
             )
