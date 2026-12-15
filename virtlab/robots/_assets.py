@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import stat
 import tempfile
@@ -219,7 +220,7 @@ class Source:
             world = self.root.find("worldbody")
             has_floor = any(g.get("type") == "plane" for g in self.root.findall("./worldbody/geom"))
             if world is not None and "FR_calf_joint" in joints and not has_floor:
-                ET.SubElement(
+                floor = ET.SubElement(
                     world,
                     "geom",
                     type="plane",
@@ -227,6 +228,15 @@ class Source:
                     friction="1 0.02 0.01",
                     rgba="0.73 0.75 0.8 1",
                 )
+                # Keep user-authored materials. Only known distribution XMLs receive
+                # the workbench studio, including byte-for-byte project copies.
+                hashes = json.loads((_MODELS / "sources.json").read_text(encoding="utf-8"))
+                if hashlib.sha256(self.files[self.path.name]).hexdigest() in {
+                    hashes[f"go2/{name}"]["sha256"] for name in ("go2.xml", "menagerie_go2.xml")
+                }:
+                    from ._studio import go2_studio
+
+                    go2_studio(self.root, floor)
         return mj.MjModel.from_xml_string(ET.tostring(self.root, encoding="unicode"), assets=self.vfs)
 
     def pack(self, directory: str | Path) -> Path:
