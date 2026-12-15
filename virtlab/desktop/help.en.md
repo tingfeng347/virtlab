@@ -28,9 +28,17 @@ External MJCF and URDF models must use metres and Z-up, with referenced assets i
 - When the gamepad plug-in is enabled, a compatible controller can use the left stick for horizontal motion, the right stick for height and A/B to grip and release. Use the keyboard if a controller is unavailable. All actions stay in simulation.
 - Choose Sim → Record Reference Demo for a scripted example. In Datasets, click the outcome or double-click a segment to edit labels, notes and training selection. On EP_006, select Place to jump to 6.50 s.
 - Choose New in Training. BC learns trajectories from selected demonstrations. PPO learns grip and clearance from rewards with a built-in movement prior. A separate worker saves policy, optimiser and random state at completed iterations. Reopen the same project to reconnect to a background job.
-- Use Sim → Evaluate to compare the initial policy, selected checkpoint or compatible jobs. Publish Skill saves a version in this project. Run it on a compatible scene from Skill Library. Only approved observations reach policies. Measurements use simulated noisy marker projections. This example tests small placement changes on a tabletop.
+- Training samples in the log describe learning progress. Use Sim → Evaluate to compare the initial policy, selected checkpoint or compatible jobs. Publish Skill saves a version in this project. Run it on a compatible scene from Skill Library. Only approved observations reach policies. Measurements use simulated noisy marker projections. This example tests small placement changes on a tabletop.
+
+## Devices
+
+In Settings → Rendering, hover over the automatic device to inspect the OpenGL driver. For smoother playback on integrated graphics or a software renderer, try 75% resolution and reduce shadows or anti-aliasing. These settings only affect the observer viewport.
+
+New training jobs default to CPU. After detection, you can choose a verified accelerator or Auto. Auto uses the CPU if no accelerator passes the checks. Only the optimizer runs on the accelerator. Simulation and evaluation stay on CPU. Small training batches may take longer with acceleration. Resuming requires the original backend, device index and runtime versions. Saved policies remain usable for CPU evaluation.
 
 ## Evaluation and comparison
+
+New projects require the robot to lift the block at least 5 cm with both fingers, release it fully inside the bin and settle it on the floor for 0.5 seconds without any rim contact. An early release fails even if the block lands in the bin. A new grasp and lift can correct the mistake before the time limit.
 
 Open Sim → Evaluation Rules to inspect the time limit, stability window and observations shared with the policy. Select a researcher proposal if one is available. Only Confirm new version saves a change. Historical scores and training jobs keep their original rules. The reference, BC and PPO policies require time and both measured targets.
 
@@ -38,11 +46,11 @@ To compare two Go2 variants, import and run each, then select the two recordings
 
 ## Files, controls and privacy
 
-Each project keeps scene revisions and recordings in project.virtlab. Save Project also stores layout and can make a database backup. Use project bundles for transfers. Lightweight bundles include scene history and skills. Experiment bundles include the chosen record, its inputs and available checkpoints. Only include models you may share. To recover missing assets, import the identical source model.
+Each project keeps scene revisions and recordings in project.virtlab. Save Project also stores layout and can make a database backup. Use project bundles for transfers. Lightweight bundles include scene history and skills. A run bundle includes its parent records and available training inputs. A training job bundle includes its demonstrations, available checkpoints and formal evaluations. The import summary identifies jobs that cannot resume. Only include models you may share. To recover missing assets, import the identical source model.
 
-Datasets can export timed actions, labels and sampled RGB, metric depth and object ID/type arrays. Use each episode’s segmentation_labels to associate geometry IDs with bodies. Viewer shading, accent and display resolution do not affect observations.
+Datasets can export timed actions, labels and sampled RGB, metric depth and object ID/type arrays. Image sampling always includes the final frame. Use each episode’s segmentation_labels to associate geometry IDs with bodies. Viewer shading, accent and display resolution do not affect observations.
 
-F focuses, G moves, R rotates and S scales. During recording S is a movement key. Use ⌘J to toggle Agent, ⌘S to save and ⌘Z to undo on macOS. Other systems use Ctrl. Shortcuts are configurable. Escape closes a picker before dismissing Settings. Cancel restores the original appearance.
+F focuses, G moves, R rotates and S scales. During recording S is a movement key. Use ⌘J to toggle Agent, ⌘S to save, ⌘Z to undo and ⌘⇧Z to redo on macOS. Other systems use Ctrl. Shortcuts are configurable. Escape closes a picker before dismissing Settings. Cancel restores the original appearance.
 
 The offline assistant supports a limited set of workspace commands. Leave the service URL empty for offline use. Check the destination, message and listed workspace data before sending to an external service. Attachments are inserted as text. Drafts and conversations are saved with the local layout. Keep secrets out of messages and labels. The service key stays in memory for this session.
 
