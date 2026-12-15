@@ -16,6 +16,12 @@ def parser():
     p.add_argument("-p", "--project", type=Path, default=None)
     commands = p.add_subparsers(dest="command")
     commands.add_parser("gui")
+    c = commands.add_parser("review", help="Render an isolated copy for visual review")
+    c.add_argument("out", type=Path)
+    c.add_argument("--size", nargs=2, type=int, default=[1586, 992])
+    c.add_argument("--lang", choices=["zh", "en"], default="zh")
+    c.add_argument("--scale", type=int, choices=[75, 90, 100, 110, 125, 150], default=100)
+    c.add_argument("--pages", nargs="+")
     c = commands.add_parser("init")
     c.add_argument("--name", default="桌面抓放")
     c.add_argument("--examples", action="store_true")
@@ -78,6 +84,10 @@ def parser():
 
 def execute(a):
     c = a.command
+    if c == "review":
+        from .desktop.review import review
+
+        return review(a.out, a.project, size=a.size, lang=a.lang, scale=a.scale, pages=a.pages)
     if c in (None, "gui"):
         from .desktop import launch
 
