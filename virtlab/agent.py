@@ -6,11 +6,14 @@ import json
 import math
 import re
 import sys
+from threading import Lock
 from urllib import parse, request
 
 from . import jobs
 from .project import OBSERVATIONS
 from .storage import encode
+
+_TRAINING_BYTES = 128 * 1024 * 1024
 
 
 def _requested_width(text, current):
@@ -317,6 +320,23 @@ class Tools:
         self.writes = writes
         self.remaining = iterations
         self.seconds = seconds
+        self._submitted = set()
+        self._train_lock = Lock()
+
+    def _train(self, args):
+        # Only the launching session grants resources. Serialize the check and
+        # submission even for clients that call Tools directly from threads.
+        with self._train_lock:
+            n = args["iterations"]
+            if type(n) is not int or not 0 < n <= self.remaining:
+                raise PermissionError("Iteration budget exceeded")
+            budget = jobs.research_budget(self.project, self._submitted, self.seconds, _TRAINING_BYTES)
+            job = jobs.submit(
+                self.project, args["algorithm"], iterations=n, actor="researcher", budget=budget
+            )
+            self.remaining -= n
+            self._submitted.add(job)
+            return job
 
     def call(self, method, args):
         project = self.project
@@ -357,18 +377,7 @@ class Tools:
                 if method == "propose_protocol":
                     return project.propose_protocol(args["patch"])
                 if method == "train":
-                    n = int(args["iterations"])
-                    if not 0 < n <= self.remaining:
-                        raise PermissionError("Iteration budget exceeded")
-                    j = jobs.submit(
-                        project,
-                        args["algorithm"],
-                        iterations=n,
-                        actor="researcher",
-                        budget={"seconds": self.seconds, "bytes": 128 * 1024 * 1024},
-                    )
-                    self.remaining -= n
-                    return j
+                    return self._train(args)
         raise PermissionError(method)
 
     def serve(self, stdin=sys.stdin, stdout=sys.stdout):
