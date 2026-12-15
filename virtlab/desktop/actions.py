@@ -225,7 +225,7 @@ class Actions:
         dialog.exec()
 
     def modal(self, dialog):
-        overlay = QWidget(self)
+        self.overlay = overlay = QWidget(self)
         overlay.setStyleSheet("background:rgba(0,0,0,84)")
         overlay.setGeometry(self.rect())
         old = self.focusWidget()
@@ -237,8 +237,14 @@ class Actions:
         finally:
             self.active_dialog = None
             overlay.deleteLater()
-            if old and old.isVisible():
+            self.overlay = None
+            from shiboken6 import isValid
+            if old and isValid(old) and old.isVisible():
                 old.setFocus()
+            elif self.chat:
+                self.chat.input.setFocus()
+            else:
+                self.page.center.setFocus()
             dialog.deleteLater()
 
     def settings(self, category="appearance"):

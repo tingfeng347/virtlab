@@ -47,7 +47,7 @@ class Workbench(QMainWindow, Actions, Transport):
         self.preferences = preferences or Preferences()
         self.prefs = {**defaults(), **(self.preferences.read() if settings is None else settings)}
         self.api_key = ""
-        self.page = self.chat = self.active_dialog = None
+        self.page = self.chat = self.active_dialog = self.overlay = None
         self.playing = self.recording = False
         self.mode = "debug"
         self.redo_stack = []
@@ -89,6 +89,7 @@ class Workbench(QMainWindow, Actions, Transport):
         self.prefs["last_project"] = str(project.root)
         self.setWindowTitle(f"VirtLab   ·   {project.name}")
         self.state = project.state()
+        self.prefs["simulation"] = deepcopy(self.state["simulation"])
         self.scene = self.state["scene"]
         self.robot = self.state["robot"]
         self.other_robot = False
@@ -198,6 +199,8 @@ class Workbench(QMainWindow, Actions, Transport):
         self.layout_docks()
         self.status()
         root.show()
+        if self.overlay:
+            self.overlay.raise_()
 
     def header(self, v):
         c, t = self.colors, self.t
@@ -456,7 +459,8 @@ class Workbench(QMainWindow, Actions, Transport):
 
     def save(self, *, backup=False, notify=False):
         self.project.put("layout", self.ui)
-        self.preferences.save(self.prefs)
+        if not self.active_dialog:
+            self.preferences.save(self.prefs)
         if backup and self.prefs["backups"] > 0:
             root = self.project.root / "backups"
             self.project.backup(root / f"{time.time_ns()}.virtlab")
