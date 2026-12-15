@@ -1,6 +1,8 @@
 """An independent, checkpointable Panda task backed by MuJoCo."""
+
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 from pathlib import Path
 
@@ -8,13 +10,20 @@ import mujoco as mj
 import numpy as np
 
 from .control import PandaDrive, expert_action
-from .model import compile_model, PANDA, BIN_FLOOR
+from .model import BIN_FLOOR, PANDA, compile_model
 from .native import Runtime
 from .scene import default_scene
 from .scoring import Evaluation, contact_flags, location
 
-DEFAULT_CONFIG = dict(timestep=0.002, frequency=50, gravity=-9.81, stable_time=0.5, timeout=10.0,
-                      pick_offset=[0, 0], place_offset=[0, 0])
+DEFAULT_CONFIG = dict(
+    timestep=0.002,
+    frequency=50,
+    gravity=-9.81,
+    stable_time=0.5,
+    timeout=10.0,
+    pick_offset=[0, 0],
+    place_offset=[0, 0],
+)
 
 
 def _layout(scene):
@@ -31,15 +40,41 @@ def _centroid(data, body, z, rng):
     p = data.body(body).xpos
     axes = camera.xmat.reshape(3, 3)
     local = axes.T @ (p - camera.xpos)
+    if not np.isfinite(local).all() or local[2] >= -1e-6:
+        raise ValueError(f"Object {body!r} is behind the overhead marker sensor")
     focal = 480.0 / np.tan(np.radians(55.0) / 2)
     pixels = np.rint(focal * local[:2] / -local[2]) + rng.normal(0, 0.23, size=2)
     xy = camera.xpos[:2] + pixels * (camera.xpos[2] - z) / focal
     return [*xy.tolist(), float(z)]
 
 
+def _parameters(config):
+    result = deepcopy({**DEFAULT_CONFIG, **config})
+    timestep, hz = result["timestep"], result["frequency"]
+    if (
+        not all(
+            map(
+                math.isfinite,
+                [timestep, hz, result["gravity"], result["timeout"], result["stable_time"]],
+            )
+        )
+        or timestep <= 0
+        or hz <= 0
+        or not 1e-5 <= timestep * hz <= 1
+        or result["timeout"] <= 0
+        or result["stable_time"] < 0
+    ):
+        raise ValueError("Invalid physics, control or evaluation parameters")
+    for key in ("pick_offset", "place_offset"):
+        if len(result[key]) != 2 or not all(map(math.isfinite, result[key])):
+            raise ValueError("Expected a finite XY offset")
+    return result
+
+
 class PandaWorld:
     def __init__(self, scene=None, seed=0, config=None, model_path=None):
         self.path = Path(model_path or PANDA)
+        self.seed = 0
         self.scene = None
         self.config = deepcopy(DEFAULT_CONFIG)
         self.reset(seed=seed, scene=scene, config=config)
@@ -49,15 +84,17 @@ class PandaWorld:
         return round(self.data.time, 12)
 
     def reset(self, seed=None, scene=None, config=None):
-        new_scene = deepcopy(scene or self.scene or default_scene())
+        next_config = _parameters(config if config is not None else self.config)
+        new_scene = deepcopy(scene if scene is not None else self.scene or default_scene())
+        if not {"table", "panda", "cube", "bin", "camera"}.issubset(new_scene):
+            raise ValueError("Incomplete Panda scene")
         if not self.scene or _layout(new_scene) != _layout(self.scene):
             self.model, self.model_digest = compile_model(new_scene, self.path)
             self.data = mj.MjData(self.model)
             self.drive = PandaDrive(self.model)
             self.runtime = Runtime(self.model, self.data, contact_flags(self.model))
         self.scene = new_scene
-        if config is not None:
-            self.config = deepcopy({**DEFAULT_CONFIG, **config})
+        self.config = next_config
         self.seed = int(seed if seed is not None else self.seed)
         self.rng = np.random.default_rng(self.seed)
         m, d = self.model, self.data
@@ -71,8 +108,8 @@ class PandaWorld:
             position = self.scene[key]["position"]
             m.body(key).pos[:] = position
             if not self.scene[key]["fixed"]:
-                address = m.joint(key+"_joint").qposadr[0]
-                m.qpos0[address:address+3] = position
+                address = m.joint(key + "_joint").qposadr[0]
+                m.qpos0[address : address + 3] = position
         mj.mj_setConst(m, d)
         mj.mj_resetData(m, d)
         mj.mj_forward(m, d)
@@ -90,10 +127,14 @@ class PandaWorld:
         return self.observe()
 
     def observe(self):
-        return dict(time=self.time, joints=self.data.qpos[:9].tolist(),
-                    ee=self.data.site_xpos[self.drive.site].tolist(),
-                    grip=float(self.data.qpos[self.drive.finger_q].sum()),
-                    pick=self.pick.copy(), place=self.place.copy())
+        return dict(
+            time=self.time,
+            joints=self.data.qpos[self.drive.observation_q].tolist(),
+            ee=self.data.site_xpos[self.drive.site].tolist(),
+            grip=float(self.data.qpos[self.drive.finger_q].sum()),
+            pick=self.pick.copy(),
+            place=self.place.copy(),
+        )
 
     def expert(self):
         return expert_action(self.observe(), self.config["pick_offset"], self.config["place_offset"])
@@ -111,11 +152,17 @@ class PandaWorld:
         self.cycle += 1
         inside, error = location(d, self.half_cube, self.half_bin)
         self.evaluation.update(
-            height=float(d.body("cube").xpos[2]), events=self.runtime.events.value,
-            gap=float(d.qpos[self.drive.finger_q].sum()), inside=inside,
-            speed=np.linalg.norm(d.body("cube").cvel[3:]), error=error,
-            work=self.runtime.work.value, dt=ticks*self.model.opt.timestep,
-            time=self.time, stable_time=self.config["stable_time"])
+            height=float(d.body("cube").xpos[2]),
+            events=self.runtime.events.value,
+            gap=float(d.qpos[self.drive.finger_q].sum()),
+            inside=inside,
+            speed=np.linalg.norm(d.body("cube").cvel[3:]),
+            error=error,
+            work=self.runtime.work.value,
+            dt=ticks * self.model.opt.timestep,
+            time=self.time,
+            stable_time=self.config["stable_time"],
+        )
         return self.observe()
 
     def score(self):
@@ -129,28 +176,87 @@ class PandaWorld:
                 continue
             parts = [m.body(m.geom_bodyid[g]).name for g in contact.geom]
             contacts.add(":".join(sorted(parts)))
-        return dict(**self.observe(), qpos=d.qpos.tolist(), qvel=d.qvel.tolist(),
-                    ctrl=d.ctrl.tolist(), cube=d.body("cube").xpos.tolist(),
-                    contacts=sorted(contacts), action=self.action.copy())
+        return dict(
+            **self.observe(),
+            qpos=d.qpos.tolist(),
+            qvel=d.qvel.tolist(),
+            ctrl=d.ctrl.tolist(),
+            cube=d.body("cube").xpos.tolist(),
+            contacts=sorted(contacts),
+            action=self.action.copy(),
+        )
 
     def snapshot(self):
-        return deepcopy(dict(version=1, engine=mj.mj_versionString(), model=self.model_digest,
-                             scene=self.scene, seed=self.seed, config=self.config,
-                             rng=self.rng.bit_generator.state, state=self.runtime.capture(),
-                             cycle=self.cycle, memory=self.drive.memory.tolist(), action=self.action,
-                             pick=self.pick, place=self.place, evaluation=vars(self.evaluation)))
+        return deepcopy(
+            dict(
+                version=1,
+                engine=mj.mj_versionString(),
+                model=self.model_digest,
+                scene=self.scene,
+                seed=self.seed,
+                config=self.config,
+                rng=self.rng.bit_generator.state,
+                state=self.runtime.capture(),
+                cycle=self.cycle,
+                memory=self.drive.memory.tolist(),
+                action=self.action,
+                pick=self.pick,
+                place=self.place,
+                evaluation=vars(self.evaluation),
+            )
+        )
 
     def restore(self, snapshot):
-        snap = deepcopy(snapshot)
-        if (snap.get("version") != 1 or snap.get("engine") != mj.mj_versionString()
-                or snap.get("model") != self.model_digest):
-            raise ValueError("Incompatible model or engine, replay only")
-        self.reset(snap["seed"], snap["scene"], snap["config"])
-        self.runtime.restore(snap["state"])
-        self.rng.bit_generator.state = snap["rng"]
+        """Reject partial or incompatible state without resetting the current run."""
+        try:
+            return self._restore(deepcopy(snapshot))
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError, AttributeError) as exc:
+            raise ValueError(f"Incompatible checkpoint, replay only ({exc})") from exc
+
+    def _restore(self, snap):
+        if (
+            snap["version"] != 1
+            or snap["engine"] != mj.mj_versionString()
+            or snap["model"] != self.model_digest
+        ):
+            raise ValueError("model or engine changed")
+        if not isinstance(snap["cycle"], int) or not 0 <= snap["cycle"] <= 2**45:
+            raise ValueError("invalid clock")
+        for key, length in (("memory", 7), ("pick", 3), ("place", 3), ("action", 4)):
+            vector = np.asarray(snap[key], dtype=float)
+            if vector.shape != (length,) or not np.isfinite(vector).all():
+                raise ValueError(f"invalid {key}")
+        rng = np.random.default_rng(snap["seed"])
+        rng.bit_generator.state = snap["rng"]
+        if snap["evaluation"].keys() != vars(self.evaluation).keys():
+            raise ValueError("missing task state")
+        evaluation = Evaluation(**snap["evaluation"])
+        for key, value in vars(evaluation).items():
+            if key == "completion_time" and value is None:
+                continue
+            if not math.isfinite(value):
+                raise ValueError("invalid task state")
+        config = _parameters(snap["config"])
+        target = self
+        # Recompile only when the frozen task differs from the active task.
+        if snap["scene"] != self.scene or config != self.config:
+            target = PandaWorld(snap["scene"], snap["seed"], config, self.path)
+            if target.model_digest != snap["model"]:
+                raise ValueError("robot asset changed")
+        state = np.asarray(snap["state"], dtype=float)
+        if state.shape != (target.runtime.size,) or not np.isfinite(state).all():
+            raise ValueError("invalid physics state")
+        dt = config["timestep"]
+        ticks = math.floor(snap["cycle"] * (1 / (dt * config["frequency"])) + 0.5)
+        if not math.isclose(state[0], dt * ticks, abs_tol=1e-9):
+            raise ValueError("inconsistent simulation and control clocks")
+        target.runtime.restore(state)
+        if target is not self:
+            self.__dict__.update(vars(target))
+        self.seed, self.rng = snap["seed"], rng
         self.cycle = snap["cycle"]
-        self.drive.memory = np.array(snap["memory"])
+        self.drive.memory = np.array(snap["memory"], dtype=float)
         self.action = snap["action"]
         self.pick, self.place = snap["pick"], snap["place"]
-        self.evaluation = Evaluation(**snap["evaluation"])
+        self.evaluation = evaluation
         return self.observe()
