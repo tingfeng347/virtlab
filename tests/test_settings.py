@@ -98,6 +98,18 @@ def test_all_sheets_fit_both_languages_and_compact_windows(host, qtbot):
             d.select("shortcuts")
             QApplication.processEvents()
             assert d.scroll.verticalScrollBar().value() == 21
+        d.move(host.mapToGlobal(host.rect().center()) - d.rect().center())
+        d.select("appearance")
+        QApplication.processEvents()
+        d.open_picker()
+        QApplication.processEvents()
+        bounds = host.rect().translated(host.mapToGlobal(QPoint()))
+        assert bounds.contains(d._picker.geometry())
+        assert d._picker.geometry().bottom() < d.apply_button.mapToGlobal(QPoint()).y()
+        if width == 1586:
+            density = d.findChild(QPushButton, "density_loose")
+            assert d._picker.x() > density.mapToGlobal(density.rect().topRight()).x()
+        d._picker.reject()
         d.cancel()
 
 
