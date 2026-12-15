@@ -321,7 +321,6 @@ class ColorPicker(QDialog):
         self.patch.setFixedSize(32, 31)
         self.field = QLineEdit(initial)
         self.field.setObjectName("pickerHex")
-        self.field.setMaxLength(7)
         self.field.setFixedHeight(32)
         self.confirm = QPushButton(parent.t("确定", "OK"))
         self.confirm.setObjectName("pickerOk")

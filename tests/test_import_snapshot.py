@@ -101,3 +101,40 @@ def test_linked_assets_folder_is_rejected_before_writing(preview, tmp_path, qtbo
     with pytest.raises(PermissionError, match="assets"):
         restore_builtin(project, robot, access)
     assert not list(other.iterdir())
+
+
+def test_replacing_panda_reveals_only_the_new_arm(qtbot, tmp_path):
+    window = Workbench(
+        Project.create(tmp_path / "project"),
+        {"confirm_exit": False},
+        Preferences(tmp_path / "profile"),
+    )
+    qtbot.addWidget(window)
+    window.show()
+    window.switch("scene")
+
+    def hide(*names):
+        for name in names:
+            qtbot.mouseClick(window.page.tree.rows[name][2], Qt.LeftButton)
+
+    def import_model(model):
+        dialog = ImportDialog(window, model)
+        qtbot.addWidget(dialog)
+        dialog.show()
+        assert dialog.report["verified"]
+        qtbot.mouseClick(dialog.apply_btn, Qt.LeftButton)
+        assert not dialog.isVisible()
+        window.after_edit()
+        assert window.robot["digest"] == dialog.report["digest"]
+
+    hide("cube", "panda", "base", "arm", "gripper")
+    import_model("mjx_panda")
+    assert window.ui["hidden"] == ["cube"]
+    hide("gripper")
+    import_model("mjx_panda")
+    assert window.ui["hidden"] == ["cube", "gripper"]
+    import_model("go2")
+    hide("robot", "FR_hip_joint")
+    import_model("panda")
+    assert window.ui["hidden"] == ["cube"]
+    window.close()
