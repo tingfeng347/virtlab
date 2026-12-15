@@ -7,7 +7,7 @@ import math
 
 import mujoco as mj
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 from PySide6.QtCore import QPointF
 
 from ..sensors import replay
@@ -123,6 +123,73 @@ def _transform(geom, pivot, patch, item):
         geom.mat[:] = matrix @ geom.mat
 
 
+def _bench_lighting(scene):
+    """Soften hard key shadows and keep the white arm legible in the studio."""
+    for light in scene.lights[: scene.nlight]:
+        if light.headlight:
+            light.ambient[:] = (0.345, 0.339, 0.34)
+            light.diffuse[:] = (0.235, 0.229, 0.228)
+        elif light.castshadow:
+            light.diffuse[:] *= 0.42
+        elif light.dir[1] < 0:
+            light.diffuse[:] *= 1.24
+            light.dir[:] = (0.09, -0.79, -0.61)
+        elif light.dir[0] > 0:
+            light.specular[:] *= 1.34
+
+
+def _contact_shadows(rgb, depth, camera, table, boxes):
+    """Approximate soft contact shadows with each box's actual base footprint.
+
+    Only pixels on the receiver plane are shaded. The depth test keeps shadows
+    off the moving arm, the bin walls, and any other foreground objects.
+    """
+    normal = table.mat[:, 2]
+    origin = table.pos + normal * table.size[2]
+    offset = (camera.position - origin) @ normal
+    if offset <= 0:
+        return
+    height, width = depth.shape
+    sx = width / (2 * camera.half.x())
+    sy = height / (2 * camera.half.y())
+    dx = float(camera.right @ normal) / (camera.scale * sx)
+    dy = -float(camera.up @ normal) / (camera.scale * sy)
+    dz = float(camera.forward @ normal)
+    for box in boxes:
+        if box.mat[:, 2] @ normal < 0.98:
+            continue
+        base = box.pos - box.mat[:, 2] * box.size[2]
+        lift = float((base - origin) @ normal)
+        if not -0.002 < lift < 0.035:
+            continue
+        base -= lift * normal
+        ax, ay = (box.mat * box.size).T[:2]
+        corners = [camera.point(base + delta) for delta in (-ax - ay, ax - ay, ax + ay, ay - ax)]
+        if None in corners:
+            continue
+        points = np.array([(pt.x() * sx, pt.y() * sy) for pt in corners])
+        distance = 1.0 if camera.ortho else max(0.01, float((base - camera.position) @ camera.forward))
+        scale = camera.scale * sx / distance
+        radius = min(36.0, max(1.7, scale * (0.006 + 0.3 * max(0, lift))))
+        # Blur only the affected rectangle to keep the editor responsive.
+        x0, y0 = np.maximum(0, np.floor(points.min(0) - 3 * radius)).astype(int)
+        x1, y1 = np.minimum([width, height], np.ceil(points.max(0) + 3 * radius)).astype(int)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        mask = Image.new("L", (x1 - x0, y1 - y0))
+        shade = round(135 * (1 - max(0, lift) / 0.035))
+        ImageDraw.Draw(mask).polygon([(x - x0, y - y0) for x, y in points], fill=shade)
+        alpha = np.asarray(mask.filter(ImageFilter.GaussianBlur(radius)))
+        x = (np.arange(x0, x1, dtype=np.float32) + 0.5 - width * 0.5) * dx
+        y = (np.arange(y0, y1, dtype=np.float32) + 0.5 - height * 0.5) * dy
+        plane = x[None, :] + y[:, None]
+        z = depth[y0:y1, x0:x1]
+        gap = offset + (plane + z * dz if camera.ortho else z * (plane + dz))
+        light = np.where(abs(gap) < 0.001, 255 - alpha, 255)
+        region = rgb[y0:y1, x0:x1]
+        region[:] = (region.astype(np.uint16) * light[..., None] + 127) // 255
+
+
 class ViewRenderer:
     """Keep one offscreen context while the widget is resized or scrubbed."""
 
@@ -143,6 +210,7 @@ class ViewRenderer:
             and mj.mj_name2id(model, mj.mjtObj.mjOBJ_SITE, "tcp") >= 0
         )
         self.keys = [self._key(int(i)) for i in model.geom_bodyid]
+        self.names = [model.geom(i).name for i in range(model.ngeom)]
         samples = int(prefs.get("msaa", 4))
         if model.vis.quality.offsamples != samples:
             self.model = copy.copy(model)
@@ -200,6 +268,10 @@ class ViewRenderer:
         scene.flags[mj.mjtRndFlag.mjRND_WIREFRAME] = view["style"] == "wire"
         scene.flags[mj.mjtRndFlag.mjRND_REFLECTION] = prefs.get("quality", "high") == "high"
         self.segment_keys = {}
+        self.table, self.boxes = None, []
+        studio = self.panda and not view.get("camera") and view["style"] == "solid"
+        if studio:
+            _bench_lighting(scene)
         for g in scene.geoms[: scene.ngeom]:
             if g.objtype != mj.mjtObj.mjOBJ_GEOM:
                 continue
@@ -209,6 +281,30 @@ class ViewRenderer:
                 g.pos[:] = (0, 0, -10000)
                 g.castshadow = 0
                 continue
+            # The editor's fill and finish are applied to transient MjvGeom
+            # records. Never change MJCF, a user material or a sensor pass.
+            if studio:
+                name = self.names[g.objid]
+                if g.type == mj.mjtGeom.mjGEOM_BOX:
+                    if name == "table":
+                        self.table = g
+                    elif name in ("plate", "bin_floor") or name == key:
+                        self.boxes.append(g)
+                if name == "table":
+                    g.emission += 0.096
+                    g.specular *= 0.22
+                elif key == "bin" and "rim" not in name:
+                    g.rgba[:3] *= 0.90
+                    g.specular *= 0.28
+                elif key == "arm":
+                    g.specular *= 1.28
+                elif key == "gripper":
+                    g.specular *= 1.7
+                    g.shininess *= 0.65
+                elif name == "floor":
+                    g.emission += 0.065
+                elif key == name:
+                    g.emission += 0.105
             if not prefs.get("grid", True) and g.type == mj.mjtGeom.mjGEOM_PLANE:
                 g.texid = g.matid = -1
                 g.rgba[:] = (0.52, 0.54, 0.58, 1)
@@ -259,6 +355,8 @@ class ViewRenderer:
             else near * far / (near + (1.0 - depth[::-1]) * (far - near))
         )
         result = np.ascontiguousarray(rgb[::-1])
+        if self.table is not None and prefs.get("shadows", True) and quality == 1:
+            _contact_shadows(result, self.depth, self.projection, self.table, self.boxes)
         if prefs.get("ao", False):
             result = _occlusion(result, self.depth)
         return result
