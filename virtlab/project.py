@@ -57,9 +57,12 @@ def validate(scene):
                     raise ValueError("inertia")
             if item["kind"] in ("box", "bin", "table"):
                 import numpy as np
-                from scipy.spatial.transform import Rotation
+                import mujoco as mj
 
-                axes = Rotation.from_euler("XYZ", item["rotation"], degrees=True).as_matrix()
+                q, matrix = np.empty(4), np.empty(9)
+                mj.mju_euler2Quat(q, np.radians(item["rotation"]), "xyz")
+                mj.mju_quat2Mat(matrix, q)
+                axes = matrix.reshape(3, 3)
                 bounds[key] = np.asarray(item["position"]), abs(axes) @ np.asarray(item["size"]) * 0.5
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             errors.append(f"{key} · {exc}")

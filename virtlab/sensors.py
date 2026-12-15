@@ -87,7 +87,8 @@ def colorize(model, samples):
         out["rgb"] = samples["rgb"]
     if "depth" in samples:
         depth = samples["depth"]
-        gray = np.uint8(np.clip((1.12 - depth) * 310, 0, 255))
+        near, far = (1.0, 2.22) if depth.min() > 1.0 else (0.25, 1.12)
+        gray = np.uint8(np.clip((far - depth) * 255 / (far - near), 0, 255))
         out["depth"] = np.repeat(gray[..., None], 3, axis=2)
     if "segmentation" in samples:
         ids = samples["segmentation"][..., 0]

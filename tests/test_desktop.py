@@ -1,0 +1,123 @@
+"""End-to-end Qt inputs against a real temporary project."""
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QMessageBox
+from virtlab.project import Project
+from virtlab.access import Preferences
+from virtlab.runs import Episode
+from virtlab.desktop.window import Workbench
+from virtlab.desktop.import_dialog import ImportDialog
+
+
+@pytest.fixture
+def host(qtbot, tmp_path):
+    QApplication.instance().setStyle("Fusion")
+    project = Project.create(tmp_path / "project")
+    rid = Episode(project, interval=0.2).finish()
+    project.put("example", {"debug": rid})
+    window = Workbench(project, {"confirm_exit": False}, Preferences(tmp_path / "cfg"))
+    qtbot.addWidget(window)
+    window.show()
+    window.activateWindow()
+    qtbot.wait(120)
+    assert not window.page.center.error
+    yield window
+    if window.recording:
+        window.stop_record()
+    window.close()
+
+
+def test_debug_state(host, qtbot):
+    w = host
+    before = w.page.center.geometry()
+    assert w.current_time() == 4.2 and w.selection == "cube"
+    qtbot.mouseClick(w.agent_button, Qt.LeftButton)
+    qtbot.wait(50)
+    assert w.chat and w.page.center.geometry() == before
+    w.chat.input.setPlainText("草稿")
+    w.toggle_theme()
+    qtbot.wait(100)
+    assert w.chat.input.toPlainText() == "草稿"
+    qtbot.keyClick(w.chat.input, Qt.Key_J, Qt.ControlModifier)
+    qtbot.wait(80)
+    assert not w.chat
+    w.toggle_agent()
+    assert w.chat.input.toPlainText() == "草稿"
+    w.language()
+    assert w.prefs["lang"] == "en"
+    w.seek(3.8)
+    assert w.frame["time"] == pytest.approx(3.8)
+    assert w.chat.session["ref"]["time"] == 4.2
+    w.toggle_agent()
+    w.play()
+    qtbot.wait(160)
+    w.play()
+    assert w.current_time() > 3.8
+
+
+def test_manual_override(host, qtbot, monkeypatch):
+    w = host
+    qtbot.mouseClick(w.tabs[0], Qt.LeftButton)
+    qtbot.wait(100)
+    assert w.selection == "bin"
+    input = w.page.inspector.fields[("position", 0)]
+    input.setFocus()
+    input.selectAll()
+    qtbot.keyClicks(input, "0.510")
+    qtbot.keyClick(input, Qt.Key_Return)
+    qtbot.wait(120)
+    assert w.scene["bin"]["position"][0] == 0.51
+    w.toggle_agent()
+    w.chat.input.setPlainText("把盒子加宽 4 厘米，位置别动。")
+    qtbot.keyClick(w.chat.input, Qt.Key_Return)
+    assert w.scene["bin"]["size"][0] == 0.24
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.Yes)
+    w.chat.action(w.chat.session["messages"][-1])
+    assert w.scene["bin"]["size"][0] == 0.28 and w.scene["bin"]["position"][0] == 0.51
+    w.undo()
+    assert w.scene["bin"]["size"][0] == 0.24
+    w.redo()
+    assert w.scene["bin"]["size"][0] == 0.28
+
+
+def test_teleop_record_and_play(host, qtbot):
+    w = host
+    w.start_record()
+    qtbot.wait(90)
+    assert w.recording and not w.playing
+    central = w.page.center
+    qtbot.keyClick(central, Qt.Key_C)
+    qtbot.keyPress(central, Qt.Key_D)
+    for i in range(4):
+        w.step()
+    qtbot.keyRelease(central, Qt.Key_D)
+    qtbot.keyClick(central, Qt.Key_V)
+    w.step()
+    qtbot.keyClick(central, Qt.Key_Return)
+    qtbot.wait(35)
+    assert not w.recording
+    r = w.project.run(w.ui["demo"])
+    assert len(r["frames"]) == 6
+    assert r["frames"][0]["action"][3] == 0.0
+    assert r["frames"][-2]["action"][3] == 0.075
+    assert r["frames"][3]["action"][0] > r["frames"][0]["action"][0]
+    assert r["frames"][1]["time"] == r["frames"][0]["effective"]
+
+
+def test_import_and_control(host, qtbot):
+    w = host
+    w.switch("scene")
+    dialog = ImportDialog(w)
+    qtbot.addWidget(dialog)
+    assert dialog.report["verified"] and len(dialog.report["joints"]) == 12
+    dialog.commit()
+    w.after_edit()
+    qtbot.wait(100)
+    assert w.other_robot and w.robot["kind"] == "go2"
+    w.run_debug()
+    w.seek(3.0)
+    assert w.frame["height"] > 0.26
+    w.switch("scene")
+    w.asset("panda")
+    assert w.scene["panda"]["name"] == "Panda" and not w.other_robot
