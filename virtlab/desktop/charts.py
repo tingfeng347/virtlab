@@ -24,18 +24,7 @@ from .scene import scroll
 
 
 def sidebar(host, inner):
-    area = scroll(inner)
-    key = host.mode + "_right_scroll"
-    bar = area.verticalScrollBar()
-    value = host.ui.get(key, 0)
-
-    def remember(position):
-        if area.isVisible():
-            host.ui[key] = position
-
-    bar.valueChanged.connect(remember)
-    QTimer.singleShot(0, area, lambda: bar.setValue(value))
-    return area
+    return scroll(inner, ui=host.ui, key=host.mode + "_right_scroll")
 
 
 def latest_event(project):
@@ -232,6 +221,7 @@ class Records(QListWidget):
 
 def search(host, name, update):
     field = QLineEdit()
+    field.setObjectName(name)
     field.setPlaceholderText(host.t("搜索…", "Search…"))
     field.setClearButtonEnabled(True)
     field.setFixedHeight(30)
