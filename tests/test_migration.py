@@ -33,7 +33,10 @@ def test_lineage_model_closure_and_relink(tmp_path):
     assert restore_builtin(no_files, robot, Access(no_files))
     assert archive.capabilities(no_files)["playback"]
     assert model_source(no_files, robot).digest == robot["digest"]
+    licenses = {p: p.read_bytes() for p in path.parent.glob("LICENSE*")}
     full = archive.export(work, tmp_path / "full", run=run, include_assets=True)
+    assert full == tmp_path / "full" and full.is_file()
+    assert licenses and all(p.read_bytes() == content for p, content in licenses.items())
     with ZipFile(full) as z:
         names = z.namelist()
         assert not any(n.endswith("unreferenced.xml") for n in names)

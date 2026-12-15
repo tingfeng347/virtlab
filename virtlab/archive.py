@@ -123,9 +123,11 @@ def export(project, path, *, run=None, job=None, include_assets=False):
             source = model_source(project, robot)
             exported = source.files.copy()
             for name in ("LICENSE", "LICENSE.menagerie"):
-                path = source.path.parent / name
-                if name in robot.get("files", []) and path.is_file() and not path.is_symlink():
-                    exported[name] = path.read_bytes()
+                license_path = source.path.parent / name
+                if name in robot.get("files", []):
+                    if not license_path.is_file() or license_path.is_symlink():
+                        raise ValueError(f"Missing model license: {name}")
+                    exported[name] = license_path.read_bytes()
             for relative, content in exported.items():
                 key = (Path(robot["path"]).parent / relative).as_posix()
                 if not ASSET_FILE.fullmatch(key):
