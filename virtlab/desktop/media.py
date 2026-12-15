@@ -75,7 +75,7 @@ class Media:
         key = rid, i, channel, width, height
         if key not in self.cache:
             d = data["definition"]
-            world = self.world(d["state"], d.get("seed", 0))
+            world = self.world(d["state"], d.get("seed", 0), standalone=data["kind"] == "robot")
             if len(self.cache) >= 50:
                 self.cache.popitem(last=False)
             self.cache[key] = self.render(world.model, data["frames"][i], channel, width, height)

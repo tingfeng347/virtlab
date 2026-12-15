@@ -115,6 +115,8 @@ def propose(project, workspace, message, context=None):
         def explain(score):
             return {
                 "success": ("方块已稳定放入盒内", "the block settled inside the bin"),
+                "standing": ("四足支撑并稳定站立", "stood steadily on four feet"),
+                "not_standing": ("未达到四足稳定站立要求", "failed the four-foot stand check"),
                 "rim_collision": ("碰到了盒沿", "there was rim contact"),
                 "no_grasp": ("双指没有同时夹到方块", "the fingers did not grasp the block"),
                 "not_lifted": ("未夹起到要求的高度", "the lift was too low"),

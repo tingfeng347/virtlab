@@ -55,11 +55,13 @@ class Timeline(QWidget):
         font = p.font()
         font.setPixelSize(14)
         p.setFont(font)
-        major = 1 if length / duration > 62 else (2 if length / duration > 32 else 5)
+        t = host.current_time()
+        px = x + length * min(t / duration, 1)
+        major = next((step for step in (1, 2, 5, 10, 15, 30, 60) if step * length / duration >= 63), 60)
         for n in range(int(10 * duration / major) + 1):
             xx = round(x + n * major * 0.1 / duration * length)
             p.drawLine(xx, tick - 1, xx, tick - (13 if n % 10 == 0 else 7 if n % 5 == 0 else 5))
-            if n % 10 == 0:
+            if n % 10 == 0 and abs(xx - px) > 46:
                 p.drawText(
                     QRectF(xx - 33, max(0, tick - 40), 66, 20), Qt.AlignCenter, f"{n // 10 * major} s"
                 )
@@ -68,7 +70,12 @@ class Timeline(QWidget):
             ("trending-up", host.t("末端轨迹", "Tool height"), "ee", c["blue"]),
             ("gripper", host.t("夹爪开合", "Grip width"), "grip", c["muted"]),
         ]
-        if robot:
+        if robot and data and "hand" in data[0]:
+            tracks = [
+                ("trending-up", host.t("末端轨迹", "Hand height"), "hand", c["blue"]),
+                ("gripper", host.t("夹爪开合", "Grip width"), "gripper", c["muted"]),
+            ]
+        elif robot:
             tracks = [
                 ("activity", host.t("机身高度", "Body height"), "height", c["blue"]),
                 ("waves", host.t("关节位置", "Joint angle"), "axis", c["muted"]),
@@ -84,10 +91,18 @@ class Timeline(QWidget):
             p.drawText(QRectF(start, y, x - start - 2, row), Qt.AlignVCenter | Qt.AlignLeft, title)
             if not data:
                 continue
-            if key == "ee":
-                values = [f.get("ee", [0, 0, 0])[2] for f in data]
+            if key in ("ee", "hand"):
+                values = [f.get(key, [0, 0, 0])[2] for f in data]
             elif key == "axis":
-                values = [f["qpos"][7 if len(f["qpos"]) > 7 else 0] if f["qpos"] else 0 for f in data]
+                index = next(
+                    (j["qpos"] for j in host.robot["joints"] if j["name"] == host.selection), None
+                )
+                values = [
+                    f["qpos"][index if index is not None else 7 if len(f["qpos"]) > 7 else 0]
+                    if f["qpos"]
+                    else 0
+                    for f in data
+                ]
             else:
                 values = [f.get(key, 0) for f in data]
             low, high = min(values), max(values)
@@ -121,14 +136,12 @@ class Timeline(QWidget):
                         ]
                     )
                 )
-        t = host.current_time()
-        px = x + length * min(t / duration, 1)
         p.setPen(QPen(QColor(active), 1.8))
         p.drawLine(QPointF(px, 18), QPointF(px, tick + 2 * row))
         p.setBrush(QColor(active))
         p.drawEllipse(QPointF(px, tick - 6), 3.5, 3.5)
         p.setPen(Qt.NoPen)
-        rect = QRectF(px - 27, 1, 54, 19)
+        rect = QRectF(px - 32, 1, 64, 19) if t >= 100 else QRectF(px - 27, 1, 54, 19)
         p.drawRoundedRect(rect, 4, 4)
         font.setPixelSize(13)
         font.setBold(True)

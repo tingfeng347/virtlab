@@ -49,6 +49,15 @@ def _description(host, record):
     d = record["definition"]
     state = d["state"]
     src = d.get("source")
+    if record["kind"] == "robot":
+        robot = state["robot"]
+        return "\n".join(
+            [
+                record["id"] + " · " + robot["name"],
+                robot["digest"][:12],
+                d.get("task", "robot") + " · " + record["result"].get("reason", ""),
+            ]
+        )
     parts = [
         record["id"] + " · " + record["result"].get("reason", ""),
         host.t("随机种子 ", "Seed ") + str(d.get("seed", 0)),
@@ -75,7 +84,15 @@ def _result(host, record):
 
 
 def _series(row):
-    return [(f["time"], f["ee"][2]) for f in row["frames"] if "ee" in f] if row else []
+    points = []
+    for f in row["frames"] if row else []:
+        if "ee" in f:
+            points.append((f["time"], f["ee"][2]))
+        elif "height" in f:
+            points.append((f["time"], f["height"]))
+        elif "hand" in f:
+            points.append((f["time"], f["hand"][2]))
+    return points
 
 
 def _checkpoints(row):
@@ -103,9 +120,9 @@ def export_comparison(path, original, branch):
                         d.get("at", ""),
                         time,
                         height,
-                        r["success"],
-                        int(r["collision"]),
-                        r["reason"],
+                        r.get("success", ""),
+                        int(r["collision"]) if "collision" in r else "",
+                        r.get("reason", ""),
                     ]
                 )
         data = buf.getvalue().encode("utf-8-sig")
@@ -125,7 +142,9 @@ def export_comparison(path, original, branch):
                     "scene_sha256": d.get("scene_sha256"),
                     "policy_sha256": d.get("policy_sha256"),
                     "seed": d.get("seed"),
-                    "protocol": d["state"]["protocol"],
+                    "protocol": d["state"]["protocol"] if row["kind"] != "robot" else None,
+                    "task": d.get("task"),
+                    "model_sha256": (d["state"]["robot"] or {}).get("digest"),
                     "checkpoints_s": _checkpoints(row),
                     "height_time_series_m": _series(row),
                 }
@@ -178,7 +197,9 @@ class _Replay(Viewport):
         if record:
             d = record["definition"]
             try:
-                self.world = self.host.media.world(d["state"], d.get("seed", 0))
+                self.world = self.host.media.world(
+                    d["state"], d.get("seed", 0), standalone=record["kind"] == "robot"
+                )
             except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
                 self._failed(exc)
         else:
@@ -297,10 +318,10 @@ class Experiments:
         self.ui.setdefault(
             "experiments_table_view",
             {
-                "target": [0.32, -0.07, 0.21],
+                "target": [0.32, -0.08, 0.225],
                 "distance": 1.78,
-                "azimuth": 103.0,
-                "elevation": -48.0,
+                "azimuth": 104.0,
+                "elevation": -29.0,
                 "ortho": False,
                 "style": "solid",
             },
@@ -645,7 +666,9 @@ class Experiments:
         self.revision = latest_event(self.project)
         host = self.host
         self.rows = {
-            r["id"]: r for r in self.project.runs() if r["kind"] in ("debug", "evaluation", "branch")
+            r["id"]: r
+            for r in self.project.runs()
+            if r["kind"] in ("debug", "evaluation", "branch", "robot")
         }
         example = self.project.get("example", {})
         original = self.ui.get("original")
@@ -695,6 +718,15 @@ class Experiments:
             self.panes[i].set_record(row)
             if row:
                 curves.append((self.headers[i].text(), host.colors[color], _series(row)))
+        records = [r for r in (self.original, self.branch) if r]
+        if any(r["kind"] == "robot" for r in records):
+            go2 = all((r["definition"]["state"]["robot"] or {}).get("kind") == "go2" for r in records)
+            self.chart.title = (
+                self.t("机身高度 (m)", "Body height (m)") if go2 else self.t("高度 (m)", "Height (m)")
+            )
+        else:
+            self.chart.title = self.t("夹爪高度 (m)", "Gripper height (m)")
+        self.chart.setAccessibleName(self.chart.title)
         self.chart.curves(curves, self.bar.duration, marker)
         at = max(0.0, min(self.bar.duration, self.ui.get("experiments_time", 8.2)))
         self.ui["experiments_time"] = at

@@ -289,6 +289,27 @@ class Episode:
         return obj
 
 
+def _stand_result(frames):
+    """Apply the model check's four-leg hold criteria to the end of this actual run."""
+    last = frames[-1]["time"]
+    window = [f for f in frames if f["time"] >= last - 0.5 - 1e-8]
+    height = [f["height"] for f in window]
+    support = set.intersection(*(set(f["feet"]) for f in window))
+    passed = (
+        min(height) > max(0.26, frames[0]["height"] + 0.10)
+        and max(height) - min(height) < 0.01
+        and all(abs(f["qpos"][3]) > 0.97 for f in window)
+        and len(support) == 4
+    )
+    return {
+        "success": passed,
+        "reason": "standing" if passed else "not_standing",
+        "support": sorted(support),
+        "end_height": height[-1],
+        "height_span": max(height) - min(height),
+    }
+
+
 def record_robot(project, seconds=4.0, targets=None):
     from .robots import RobotSession
 
@@ -297,6 +318,8 @@ def record_robot(project, seconds=4.0, targets=None):
     if not ref:
         raise ValueError("请先导入机器人")
     session = RobotSession(model_source(project, ref).path, **ref["options"])
+    if not 0.02 <= seconds <= 60:
+        raise ValueError("Robot runs require a duration of 0.02 to 60 seconds")
     frames = [session.frame()]
     cp = {}
     for i in range(round(seconds * 50)):
@@ -308,10 +331,15 @@ def record_robot(project, seconds=4.0, targets=None):
             }
         session.step(0.02, targets=targets)
         frames.append(session.frame())
+    definition = dict(state=state, env=environment(), targets=targets, task="robot")
+    result = {"duration": frames[-1]["time"], "controller": ref["controller"]}
+    if ref["kind"] == "go2" and ref["verified"] and frames[-1]["time"] >= 2.5 - 1e-8:
+        definition["task"] = "go2-stand-v1"
+        result.update(_stand_result(frames))
     return project.record(
         "robot",
-        dict(state=state, env=environment(), targets=targets),
-        {"duration": frames[-1]["time"], "controller": ref["controller"]},
+        definition,
+        result,
         frames,
         cp,
     )

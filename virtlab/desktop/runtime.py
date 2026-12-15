@@ -385,6 +385,14 @@ class Transport:
         if not rid:
             return
         run = self.media.run(rid)
+        if run["kind"] == "robot":
+            self.message(
+                self.t(
+                    "独立机器人记录仅支持回放和对比。",
+                    "Standalone robot runs support replay and comparison only.",
+                )
+            )
+            return
         times = [v["time"] for v in run["checkpoints"].values() if v["time"] <= at + 1e-6]
         if not times:
             self.message(self.t("该时间之前没有保存点。", "No checkpoint before this time."))
