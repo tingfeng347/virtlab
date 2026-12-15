@@ -265,6 +265,11 @@ class Workbench(QMainWindow, Actions, Transport):
                     x.addWidget(b)
                 self.project_label = line(self.project.name, size=17)
                 self.project_label.setMaximumWidth(300)
+                self.project_label.setToolTip(self.project.name)
+                self.project_label.setAccessibleName(self.project.name)
+                self.project_label.setText(
+                    self.project_label.fontMetrics().elidedText(self.project.name, Qt.ElideMiddle, 298)
+                )
                 z.addWidget(self.project_label)
                 y.addWidget(
                     tool(
@@ -544,6 +549,13 @@ class Workbench(QMainWindow, Actions, Transport):
             return True
         if et not in (QEvent.KeyPress, QEvent.KeyRelease):
             return False
+        # Modifiers may change between a press and its release. Always release
+        # the physical motion key, even when the chord or focus has changed.
+        if self.recording and et == QEvent.KeyRelease and not event.isAutoRepeat():
+            bare = QKeySequence(event.key()).toString()
+            if bare in self.teleop.held:
+                self.teleop.held.discard(bare)
+                return True
         if (
             not self.isActiveWindow()
             or QApplication.activeModalWidget()
@@ -562,8 +574,8 @@ class Workbench(QMainWindow, Actions, Transport):
             if event.isAutoRepeat():
                 return True
             if et == QEvent.KeyRelease:
-                self.teleop.held.discard(code)
-            elif code in ("Return", "Enter"):
+                return True
+            if code in ("Return", "Enter"):
                 self.stop_record()
             elif code in ("C", "V"):
                 self.teleop.command[3] = 0 if code == "C" else 0.075

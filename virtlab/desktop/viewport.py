@@ -575,7 +575,12 @@ class Viewport(QWidget):
                 self.drag.update(kind="orbit", key=key)
         event.accept()
 
-    def _teleop(self, pos):
+    def _teleop(self, pos, height_delta=0.0):
+        # Pointer motion sets XY. Use the latest keyboard/gamepad target as
+        # the plane height, not the lagging measured pose at mouse-down.
+        target = getattr(self.host.teleop, "command", None)
+        height = target[2] if target is not None else self.drag["z"]
+        self.drag["z"] = float(np.clip(height + height_delta, 0.008, 0.9))
         point = self.renderer.projection.on_plane(pos, self.drag["z"])
         if point is not None:
             self.host.teleop_target(*point.tolist())
@@ -659,8 +664,7 @@ class Viewport(QWidget):
             return
         amount = event.angleDelta().y() / 120 or event.pixelDelta().y() / 45
         if self.drag and self.drag["kind"] == "teleop":
-            self.drag["z"] = float(np.clip(self.drag["z"] + amount * 0.012, 0.01, 0.75))
-            self._teleop(event.position())
+            self._teleop(event.position(), amount * 0.012)
         else:
             self._change(distance=max(0.05, min(20.0, self.view["distance"] * math.exp(-0.12 * amount))))
         event.accept()

@@ -66,3 +66,20 @@ def test_standalone_robots_share_replay_and_comparison(qtbot, tmp_path, monkeypa
     assert rows[0]["model_sha256"] != rows[1]["model_sha256"]
     assert all(row["protocol"] is None and row["task"] == "go2-stand-v1" for row in rows)
     w.close()
+
+
+def test_project_root_selection_survives_language_and_theme_changes(tmp_path, qtbot):
+    title = "精细调试工作台 " + "对照实验" * 16 + " run 02"
+    project = Project.create(tmp_path / "lab", name=title)
+    Access(project).robot(builtin("go2"), save=True)
+    w = Workbench(project, {"confirm_exit": False}, Preferences(tmp_path / "cfg"))
+    qtbot.addWidget(w)
+    w.show()
+    w.switch("scene")
+    w.select("project")
+    w.language()
+    w.toggle_theme()
+    assert w.selection == "project" and w.page.inspector.key == "project"
+    assert w.project_label.toolTip() == w.project_label.accessibleName() == title
+    assert w.project_label.text() != title and w.project_label.text().endswith("02")
+    w.close()

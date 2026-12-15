@@ -113,7 +113,7 @@ class Transport:
         )
         k = self.mode + "_selection"
         if self.other_robot:
-            if self.ui.get(k) not in ["robot", *[j["name"] for j in self.robot["joints"]]]:
+            if self.ui.get(k) not in ["project", "robot", *[j["name"] for j in self.robot["joints"]]]:
                 self.ui[k] = "robot"
         elif self.ui.get(k) not in [*self.scene, "arm", "base", "gripper", "project"]:
             self.ui[k] = "bin" if self.mode == "scene" else "cube"
