@@ -1,0 +1,77 @@
+"""Thin bindings to the C++20 control clock, MuJoCo stepping and state API."""
+from __future__ import annotations
+
+import ctypes as c
+from functools import lru_cache
+from pathlib import Path
+import platform
+
+import mujoco as mj
+import numpy as np
+
+
+class _Engine(c.Structure):
+    _fields_ = [(symbol, c.c_void_p) for symbol in
+                ("mj_step", "mj_forward", "mj_stateSize", "mj_getState", "mj_setState")]
+
+
+@lru_cache(maxsize=1)
+def _load():
+    suffix = {"Windows": ".dll", "Darwin": ".dylib"}.get(platform.system(), ".so")
+    binary = Path(__file__).with_name("virtlab_runtime" + suffix)
+    if not binary.is_file():
+        raise RuntimeError("Missing VirtLab runtime. Run python scripts/build_native.py")
+    runtime = c.CDLL(str(binary))
+    if runtime.vl_version() != mj.mj_version():
+        raise RuntimeError("MuJoCo ABI changed. Rebuild with python scripts/build_native.py")
+    library = next(Path(mj.__file__).parent.glob(f"*mujoco*{suffix}*"))
+    backend = c.CDLL(str(library))
+    functions = _Engine(*(c.cast(getattr(backend, key), c.c_void_p) for key, _ in _Engine._fields_))
+    ptr = c.c_void_p
+    runtime.vl_state_size.argtypes = [ptr, ptr]
+    runtime.vl_capture.argtypes = runtime.vl_restore.argtypes = [ptr, ptr, ptr, ptr, c.c_int]
+    runtime.vl_advance.argtypes = [
+        ptr, ptr, ptr, ptr, c.c_int, c.c_int64, c.c_double, ptr, c.c_int, ptr, ptr
+    ]
+    return runtime, backend, functions
+
+
+def _checked(result: int) -> int:
+    if result < 0:
+        raise ValueError({
+            -1: "Incompatible control, contact or state dimensions",
+            -2: "Non-finite state or control input",
+            -3: "Control frequency must not exceed physics frequency",
+            -4: "MuJoCo integration became unstable",
+        }[result])
+    return result
+
+
+class Runtime:
+    """One independent model/data pair and command clock. No GUI dependency."""
+
+    def __init__(self, model: mj.MjModel, data: mj.MjData, flags=None):
+        self.library, self._backend, self._functions = _load()
+        self.model = model
+        self.data = data
+        self._args = (c.byref(self._functions), model._address, data._address)
+        self.size = self.library.vl_state_size(*self._args[:2])
+        self.flags = np.ascontiguousarray([] if flags is None else flags, dtype=np.uint8)
+        self.events = c.c_uint8()
+        self.work = c.c_double()
+
+    def step(self, controls, cycle: int, frequency: float) -> int:
+        controls = np.ascontiguousarray(controls, dtype=np.float64)
+        return _checked(self.library.vl_advance(
+            *self._args, controls.ctypes.data, controls.size, cycle, frequency,
+            self.flags.ctypes.data if self.flags.size else None, self.flags.size,
+            c.byref(self.events), c.byref(self.work)))
+
+    def capture(self) -> list[float]:
+        dest = np.empty(self.size, dtype=np.float64)
+        _checked(self.library.vl_capture(*self._args, dest.ctypes.data, dest.size))
+        return dest.tolist()
+
+    def restore(self, state):
+        state = np.ascontiguousarray(state, dtype=np.float64)
+        _checked(self.library.vl_restore(*self._args, state.ctypes.data, state.size))
