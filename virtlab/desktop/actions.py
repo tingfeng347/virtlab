@@ -183,11 +183,18 @@ class Actions:
             self.page.center.tool(action)
 
     def toggle_dock(self, key):
-        self.ui[key + "_hidden"] = not self.ui.get(key + "_hidden", False)
-        self.layout_docks()
+        target = getattr(self.page, key)
+        self.ui[key + "_hidden"] = not target.isHidden()
+        self.ui["active_dock"] = key
+        if self.chat and (key == "right" or self.width() < 1020):
+            self.toggle_agent()
+        else:
+            self.layout_docks()
 
     def reset_layout(self):
-        self.ui.update(left_hidden=False, right_hidden=False, hidden=[], agent=False)
+        for key in ("left_hidden", "right_hidden", "active_dock", "assets_fold"):
+            self.ui.pop(key, None)
+        self.ui.update(hidden=[], agent=False)
         self.rebuild()
 
     def help(self, topic):
@@ -225,7 +232,7 @@ class Actions:
         dialog.exec()
 
     def modal(self, dialog):
-        overlay = QWidget(self)
+        self.overlay = overlay = QWidget(self)
         overlay.setStyleSheet("background:rgba(0,0,0,84)")
         overlay.setGeometry(self.rect())
         old = self.focusWidget()
@@ -237,8 +244,15 @@ class Actions:
         finally:
             self.active_dialog = None
             overlay.deleteLater()
-            if old and old.isVisible():
+            self.overlay = None
+            from shiboken6 import isValid
+
+            if old and isValid(old) and old.isVisible():
                 old.setFocus()
+            elif self.chat:
+                self.chat.input.setFocus()
+            else:
+                self.page.center.setFocus()
             dialog.deleteLater()
 
     def settings(self, category="appearance"):
@@ -446,8 +460,21 @@ class Actions:
         if folder:
             p = archive.unpack(path, folder)
             info = archive.capabilities(p)
+            if info["missing"]:
+                from ..dependencies import restore_builtin
+                from ..access import Access
+
+                for dep in info["missing"]:
+                    try:
+                        restore_builtin(p, dep, Access(p, self.prefs["plugins"]))
+                    except (OSError, ValueError):
+                        continue
+                info = archive.capabilities(p)
             self.message(
-                self.t("缺少依赖", "Missing dependencies")
+                self.t(
+                    "请重新导入以下模型，相关记录暂时不能回放",
+                    "Reimport these models to replay affected recordings",
+                )
                 + "\n"
                 + "\n".join(d["name"] for d in info["missing"])
                 if info["missing"]

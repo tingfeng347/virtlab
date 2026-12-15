@@ -22,6 +22,11 @@ from PySide6.QtWidgets import (
 from .common import icon, line, mix, panel, tool
 
 
+def latest_event(project):
+    events = project.events(limit=1)
+    return events[0]["id"] if events else 0
+
+
 def header(host, title, *buttons, height=37):
     bar, row = panel(horizontal=True, name="header", margins=(14, 0, 3, 0), gap=4)
     bar.setFixedHeight(height)
@@ -279,7 +284,10 @@ class CameraView(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.reload_timer.start(0)
+        if self.reflow:
+            self.reflow()
+        else:
+            self.reload_timer.start(0)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -467,7 +475,8 @@ class Plot(QWidget):
             x = xmap(self.marker)
             p.setPen(QPen(QColor(c["text"]), 1.5, Qt.DashLine))
             p.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
-            _text(p, x - 35, rect.bottom() + 5, 70, 20, f"{self.marker:.2f} s")
+            label = number(self.marker) if self.training else f"{self.marker:.2f} s"
+            _text(p, min(x, self.width() - 35) - 35, rect.bottom() + 5, 70, 20, label)
         if self.hover is not None:
             p.setPen(QPen(QColor(c["muted"]), 1, Qt.DotLine))
             p.drawLine(QPointF(xmap(self.hover), rect.top()), QPointF(xmap(self.hover), rect.bottom()))
