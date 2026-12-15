@@ -79,6 +79,21 @@ def test_workspace_and_project_keep_separate_conversations(workspace, qtbot, tmp
         assert w.chat.session["messages"][0]["text"] == mode + "\nquestion"
 
 
+def test_user_bubbles_share_the_right_edge_at_any_length(workspace, qtbot):
+    w = workspace
+    for message in ("好", "帮我标出放置动作。", "What changed in this run? " * 5):
+        send(w, qtbot, message)
+    for width, height in ((820, 570), (1586, 992)):
+        w.resize(width, height)
+        qtbot.wait(50)
+        content = w.chat.messages[0]
+        blocks = content.findChildren(QTextEdit)
+        assert len(blocks) == 6
+        assert all(block.geometry().right() == content.rect().right() for block in blocks[::2])
+        assert all(block.geometry().left() == 0 for block in blocks[1::2])
+        assert w.chat.scroller.horizontalScrollBar().maximum() == 0
+
+
 def test_long_messages_scroll_draft_and_history_survive_rebuilds(workspace, qtbot):
     w = workspace
     chinese = "长中文消息，所有的字都要保留。" * 25
