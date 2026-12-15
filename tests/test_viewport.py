@@ -185,6 +185,39 @@ def test_measure_visibility_and_render_controls(show, panda, qtbot):
     assert view.image.height() == 221
 
 
+def test_scene_visibility_does_not_hide_imports_or_experiment_records(qtbot):
+    from virtlab.desktop.experiments import _Replay
+    from virtlab.desktop.import_dialog import ImportView
+
+    host = Host()
+    host.prefs["grid"] = True
+    host.ui["hidden"] = ["robot", "FR_hip_joint"]
+    go2 = RobotSession(builtin("go2"))
+    for view in (
+        ImportView(host),
+        _Replay(host, first=True),
+        Viewport(host, "scene"),
+        Viewport(host, "debug"),
+    ):
+        qtbot.addWidget(view)
+        try:
+            if isinstance(view, ImportView):
+                view.show_robot(go2)
+            else:
+                view.display(go2.model, go2.frame())
+            view._draw()
+            assert not view.error
+            visible = view.renderer.segment_keys.values()
+            if view.mode in ("scene", "debug"):
+                assert "robot" not in visible and "FR_hip_joint" not in visible
+            else:
+                assert "robot" in visible and "FR_hip_joint" in visible
+                assert view.renderer.pick(_point(view, "base_link"))[0] == "robot"
+            assert host.ui["hidden"] == ["robot", "FR_hip_joint"]
+        finally:
+            view.dispose()
+
+
 def test_mouse_teleop_only_when_recording_and_never_on_go2(show, panda, qtbot):
     view = show(panda, mode="debug")
     target = _point(view, "cube")

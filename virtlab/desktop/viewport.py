@@ -299,7 +299,9 @@ class Viewport(QWidget):
             return
         try:
             r, key = self.renderer, self.selected
-            hidden = self.host.ui.get("hidden", [])
+            # Only the scene and debug pages have a visibility tree. Import
+            # previews and replay records may refer to entirely different worlds.
+            hidden = self.host.ui.get("hidden", []) if self.mode in ("scene", "debug") else []
             pixels = r.draw(
                 (max(1, self.width()), max(1, self.height())),
                 self.view,
