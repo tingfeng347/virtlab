@@ -121,3 +121,29 @@ def test_import_and_control(host, qtbot):
     w.switch("scene")
     w.asset("panda")
     assert w.scene["panda"]["name"] == "Panda" and not w.other_robot
+
+
+def test_compact_docks_resize_and_backup_rotation(host, qtbot):
+    w = host
+    w.resize(850, 600)
+    qtbot.wait(60)
+    assert w.page.left.isHidden() and w.page.right.isHidden()
+    w.toggle_dock("left")
+    qtbot.wait(40)
+    assert not w.page.left.isHidden() and w.page.tree.categories.isHidden()
+    w.toggle_dock("right")
+    qtbot.wait(40)
+    assert not w.page.right.isHidden() and w.page.left.isHidden()
+    w.resize(1586, 992)
+    qtbot.wait(60)
+    assert w.page.inspector.camera.height() == 252
+    assert w.page.tree.categories.isVisible()
+    root = w.project.root / "backups"
+    root.mkdir()
+    file = root / "2025.virtlab"
+    file.write_bytes(b"outside the rotation")
+    w.prefs["backups"] = 1
+    w.save(backup=True)
+    w.save(backup=True)
+    assert file.read_bytes() == b"outside the rotation"
+    assert len(list(root.glob("auto-*.virtlab"))) == 1

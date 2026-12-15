@@ -153,13 +153,13 @@ class ObjectTree:
         l.addWidget(self.scroller, 1)
         self.show_matching()
         self.update()
-        if host.mode == "debug":
-            res, r = panel(name="dock")
-            res.setFixedHeight(176 if host.height() >= 850 else 135)
+        if host.mode in ("scene", "debug"):
+            self.resources, r = panel(name="dock")
             h, hl = title(t("资源", "Assets"))
-            hl.addWidget(tool("chevron-down", lambda: inner.setVisible(not inner.isVisible())))
+            self.arrow = tool("chevron-down", self.fold_resources)
+            hl.addWidget(self.arrow)
             r.addWidget(h)
-            inner, items = panel()
+            self.categories, items = panel()
             for label, fn in [
                 (t("机器人", "Robots"), host.import_dialog),
                 (t("场景", "Scenes"), lambda: host.switch("scene")),
@@ -168,10 +168,21 @@ class ObjectTree:
                 b = tool("folder", fn, text=" " + label, w=0, h=31, size=19)
                 b.setStyleSheet("text-align:left;padding-left:35px")
                 items.addWidget(b)
-            r.addWidget(inner)
+            r.addWidget(self.categories)
             r.addStretch()
             l.addSpacing(4)
-            l.addWidget(res)
+            l.addWidget(self.resources)
+            self.size_resources(host.height() - 340)
+
+    def fold_resources(self):
+        self.host.ui["assets_fold"] = not self.host.ui.get("assets_fold", self.host.height() < 760)
+        self.size_resources(self.widget.height())
+
+    def size_resources(self, height):
+        small = self.host.ui.get("assets_fold", self.host.height() < 760)
+        self.categories.setVisible(not small)
+        self.resources.setFixedHeight(37 if small else min(176, max(134, height - 505)))
+        self.arrow.setIcon(icon("chevron-right" if small else "chevron-down", self.host.colors["text"]))
 
     def collapsed(self):
         return self.host.ui.setdefault(self.host.mode + "_fold", [])

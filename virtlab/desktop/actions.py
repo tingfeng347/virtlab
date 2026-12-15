@@ -183,11 +183,18 @@ class Actions:
             self.page.center.tool(action)
 
     def toggle_dock(self, key):
-        self.ui[key + "_hidden"] = not self.ui.get(key + "_hidden", False)
-        self.layout_docks()
+        target = getattr(self.page, key)
+        self.ui[key + "_hidden"] = not target.isHidden()
+        self.ui["active_dock"] = key
+        if self.chat and (key == "right" or self.width() < 1020):
+            self.toggle_agent()
+        else:
+            self.layout_docks()
 
     def reset_layout(self):
-        self.ui.update(left_hidden=False, right_hidden=False, hidden=[], agent=False)
+        for key in ("left_hidden", "right_hidden", "active_dock", "assets_fold"):
+            self.ui.pop(key, None)
+        self.ui.update(hidden=[], agent=False)
         self.rebuild()
 
     def help(self, topic):
@@ -239,6 +246,7 @@ class Actions:
             overlay.deleteLater()
             self.overlay = None
             from shiboken6 import isValid
+
             if old and isValid(old) and old.isVisible():
                 old.setFocus()
             elif self.chat:
