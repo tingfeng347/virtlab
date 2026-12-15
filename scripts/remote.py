@@ -13,6 +13,11 @@ import tempfile
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from virtlab import bundle_limits
+
 PROJECT = "/tmp/virtlab-project"
 LABEL = "org.virtlab.remote"
 # Request only the fields we need. In particular, never retrieve image environment variables.
@@ -166,12 +171,8 @@ def upload(command, path):
             # Match the importer's size limits and reject unrelated ZIP payloads locally.
             entries = bundle.infolist()
             names = bundle.namelist()
-            if (
-                names.count("manifest.json") != 1
-                or len(entries) > 10000
-                or sum(item.file_size for item in entries) > 1024**3
-                or any(item.flag_bits & 1 for item in entries)
-            ):
+            bundle_limits.check(len(entries), sum(item.file_size for item in entries))
+            if names.count("manifest.json") != 1 or any(item.flag_bits & 1 for item in entries):
                 raise ValueError("Expected an unencrypted VirtLab bundle within import limits")
             manifest = json.loads(bundle.read("manifest.json"))
             if (

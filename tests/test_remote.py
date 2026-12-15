@@ -152,6 +152,19 @@ def test_invalid_uploads_and_existing_downloads_never_connect(tmp_path, transpor
     assert not transport.calls
 
 
+def test_remote_respects_the_same_uncompressed_budget_as_unpack(tmp_path, transport, monkeypatch):
+    from virtlab import bundle_limits
+
+    bundle = archive.export(Project.create(tmp_path / "local"), tmp_path / "sample.vlab")
+    with ZipFile(bundle) as reader:
+        limit = sum(entry.file_size for entry in reader.infolist())
+    monkeypatch.setattr(bundle_limits, "MAX_BYTES", limit - 1)
+    assert invoke("upload", bundle) == 1
+    assert not transport.calls
+    with pytest.raises(ValueError, match="Bundle exceeds"):
+        archive.unpack(bundle, tmp_path / "restored")
+
+
 def test_checksum_and_publication_never_replace_a_racing_file(tmp_path):
     args = remote.parser().parse_args([*TARGET, "download", "--job", "PPO_001", "out.vlab"])
     saved = tmp_path / "out.vlab"

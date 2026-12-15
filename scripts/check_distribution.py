@@ -167,6 +167,9 @@ class Check:
         pack = self.tmp / "实验.vlab"
         clone = self.tmp / "迁移副本"
         self.cli("pack", pack, "--run", runs[0]["id"])
+        # Match the desktop folder picker, including Windows where a directory
+        # cannot be renamed over an existing empty directory.
+        clone.mkdir()
         cap = self.cli("unpack", pack, project=clone)
         require(cap["playback"] and not cap["missing"], "Experiment import failed")
         linked = [r["id"] for r in cap["runs"] if r.get("training_job") == job]

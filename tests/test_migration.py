@@ -16,6 +16,84 @@ from virtlab.runs import Episode, record_robot
 from virtlab.storage import encode, run_digest
 
 
+def test_archive_budget_allows_full_training_history_and_includes_manifest(tmp_path, monkeypatch):
+    from virtlab import bundle_limits
+
+    # Up to one checkpoint per iteration plus policy, initial and manifest.
+    bundle_limits.check(100_003, 300_000_000)
+    work = Project.create(tmp_path / "source")
+    path = archive.export(work, tmp_path / "experiment.vlab")
+    original = path.read_bytes()
+    with ZipFile(path) as z:
+        size = z.getinfo("manifest.json").file_size
+        assert size == sum(m.file_size for m in z.infolist())
+    destination = tmp_path / "导入"
+    destination.mkdir()
+    for limit, value in (("MAX_ENTRIES", 0), ("MAX_BYTES", size - 1)):
+        with monkeypatch.context() as patch:
+            patch.setattr(bundle_limits, limit, value)
+            with pytest.raises(ValueError, match="Bundle exceeds"):
+                archive.export(work, path)
+            with pytest.raises(ValueError, match="Bundle exceeds"):
+                archive.unpack(path, destination)
+            assert path.read_bytes() == original
+            assert not list(destination.iterdir())
+    monkeypatch.setattr(bundle_limits, "MAX_BYTES", size)
+    assert archive.unpack(path, destination).state() == work.state()
+
+
+def test_selected_empty_folder_is_retained_on_windows(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    work = Project.create(tmp_path / "source")
+    run = Episode(work).finish()
+    path = archive.export(work, tmp_path / "work.vlab", run=run)
+    destination = tmp_path / "空 目录"
+    destination.mkdir()
+    before = destination.stat()
+    monkeypatch.setattr(archive, "_WINDOWS", True)
+    rename = Path.rename
+
+    def no_directory_replacement(src, dst):
+        if dst.exists():
+            raise FileExistsError(dst)
+        return rename(src, dst)
+
+    monkeypatch.setattr(Path, "rename", no_directory_replacement)
+    restored = archive.unpack(path, destination)
+    assert destination.stat().st_ino == before.st_ino
+    assert restored.run(run) == work.run(run)
+    with pytest.raises(FileExistsError):
+        archive.unpack(path, destination)
+    assert restored.run(run) == work.run(run)
+
+
+def test_windows_publication_rolls_back_when_the_database_is_locked(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    staged, selected = tmp_path / "staged", tmp_path / "selected"
+    selected.mkdir()
+    (staged / "jobs").mkdir(parents=True)
+    (staged / "jobs" / "sample").write_text("checkpoint")
+    database = staged / "project.virtlab"
+    database.write_text("database")
+    rename = Path.rename
+
+    def deny_database(src, dst):
+        if src == database:
+            assert (selected / "jobs" / "sample").read_text() == "checkpoint"
+            raise PermissionError(dst)
+        return rename(src, dst)
+
+    monkeypatch.setattr(Path, "rename", deny_database)
+    monkeypatch.setattr(archive, "_WINDOWS", True)
+    with pytest.raises(PermissionError):
+        archive._publish(staged, selected)
+    assert not list(selected.iterdir())
+    assert (staged / "jobs" / "sample").read_text() == "checkpoint"
+    assert database.read_text() == "database"
+
+
 def test_lineage_model_closure_and_relink(tmp_path):
     work = Project.create(tmp_path / "p")
     arm = Episode(work, interval=1).finish()

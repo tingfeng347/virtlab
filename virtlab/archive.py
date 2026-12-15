@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import compute
+from . import bundle_limits, compute
 from .dependencies import MissingModel, asset_path, model_source
 from .jobs import ACTIVE, folder, jobs, metrics, verified_policy, verify_initial
 from .project import Project
@@ -20,6 +20,7 @@ from .runs import environment
 from .storage import atomic, child, digest, encode, export_path, now, verify_run
 
 FORMAT = "virtlab/1"
+_WINDOWS = os.name == "nt"
 SECRET = re.compile(r"api[_ -]?key|token|password|secret|authorization|credential", re.I)
 JOB_FILE = re.compile(r"jobs/(?:BC|PPO)_\d+/(?:checkpoints/step_\d{6}|initial|policy)\.json$")
 SKILL_FILE = re.compile(r"skills/[0-9a-f]{64}/(?:active|[0-9a-f]{64})\.json$")
@@ -239,9 +240,9 @@ def export(project, path, *, run=None, job=None, include_assets=False):
             key = p.relative_to(project.root).as_posix()
             if not JOB_FILE.fullmatch(key) or p.is_symlink():
                 continue
-            content = child(project.root, key).read_bytes()
-            _check(json.loads(content))
-            files[key] = content
+            # Stream checkpoints into the temporary ZIP one at a time. A long
+            # training run can contain up to 100,000 separate checkpoints.
+            files[key] = child(project.root, key)
     _check_lineage(data)
     # Do not leak unrelated episode labels or worker messages into a scoped bundle.
     data["events"] = [
@@ -289,29 +290,65 @@ def export(project, path, *, run=None, job=None, include_assets=False):
                 if key.lower().endswith((".xml", ".mjcf", ".urdf")):
                     _check(content.decode("utf-8-sig"))
                 files[key] = content
-    data["files"] = {k: hashlib.sha256(b).hexdigest() for k, b in files.items()}
     data["type"] = "experiment" if job or run else "project"
     _check(data)
+    count = len(files) + 1
+    bundle_limits.check(count, 0)
     path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as staging:
         tmp = Path(staging) / "bundle"
         with ZipFile(tmp, "w", compression=ZIP_DEFLATED, compresslevel=3) as z:
-            z.writestr("manifest.json", encode(data))
-            for key, blob in files.items():
+            size = 0
+            for key, source in files.items():
+                if isinstance(source, Path):
+                    bundle_limits.check(count, size + source.stat().st_size)
+                    blob = source.read_bytes()
+                    _check(json.loads(blob))
+                else:
+                    blob = source
+                size += len(blob)
+                bundle_limits.check(count, size)
+                data["files"][key] = hashlib.sha256(blob).hexdigest()
                 z.writestr(key, blob)
+            manifest = encode(data)
+            bundle_limits.check(count, size + len(manifest))
+            z.writestr("manifest.json", manifest)
         os.replace(tmp, path)
     return path
 
 
+def _publish(staged, destination):
+    if not _WINDOWS or not destination.exists():
+        staged.rename(destination)
+        return
+    # MoveFileEx cannot replace an existing directory, even an empty one.
+    # Retain the folder selected in the Windows picker and its permissions.
+    # Windows rename refuses to overwrite a racing file. Reveal the database
+    # last so an interrupted copy is never presented as a complete project.
+    if destination.is_symlink() or destination.is_junction() or any(destination.iterdir()):
+        raise FileExistsError(destination)
+    moved = []
+    try:
+        for path in sorted(staged.iterdir(), key=lambda p: p.name == "project.virtlab"):
+            moved.append(path.rename(destination / path.name))
+    except OSError:
+        for path in reversed(moved):
+            path.rename(staged / path.name)
+        raise
+
+
 def unpack(path, destination):
     destination = Path(destination).expanduser().absolute()
-    if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+    if (
+        destination.is_symlink()
+        or destination.is_junction()
+        or (destination.exists() and (not destination.is_dir() or any(destination.iterdir())))
+    ):
         raise FileExistsError(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as staging, ZipFile(path) as z:
         tmp = Path(staging) / "restore"
-        if len(z.infolist()) > 10000 or sum(i.file_size for i in z.infolist()) > 1024**3:
-            raise ValueError("Bundle exceeds import limits")
+        bundle_limits.check(len(z.infolist()), sum(i.file_size for i in z.infolist()))
         data = json.loads(z.read("manifest.json"))
         if data["format"] != FORMAT or not data["revisions"]:
             raise ValueError("Unsupported bundle")
@@ -406,7 +443,7 @@ def unpack(path, destination):
                     )
         if layout := _focus(data):
             obj.put("layout", layout)
-        os.replace(tmp, destination)
+        _publish(tmp, destination)
     return Project(destination)
 
 
