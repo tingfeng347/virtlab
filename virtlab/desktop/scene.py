@@ -399,7 +399,18 @@ class Inspector:
             ):
                 w = self.number(field, obj[field], digits=2, unit=unit)
                 estimated = self.host.state["sources"][self.key][field] == "estimated"
-                w.setToolTip(t("估算参数", "Estimated") if estimated else t("手动输入", "Manual"))
+                tip = t("估算参数", "Estimated") if estimated else t("手动输入", "Manual")
+                if field == "mass":
+                    source = self.host.state["sources"][self.key]["inertia"]
+                    if obj.get("inertia"):
+                        values = ", ".join(f"{value:.6g}" for value in obj["inertia"])
+                        label = t("手动输入", "Manual") if source == "manual" else t("估算", "Estimated")
+                        tip += "\n" + t("主惯量", "Principal inertia") + f" ({label}) · {values} kg·m²"
+                    else:
+                        tip += "\n" + t(
+                            "惯量由 MuJoCo 按几何估算", "MuJoCo infers inertia from geometry"
+                        )
+                w.setToolTip(tip)
                 pair(body, name, w)
             pair(body, t("碰撞", "Collision"), collision())
         if self.host.mode == "scene":

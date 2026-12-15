@@ -240,6 +240,8 @@ class Tools:
         if self.role == "modeler":
             if method == "scene":
                 return project.state()["scene"]
+            if method == "sources":
+                return project.state()["sources"]
             if method == "repair":
                 from .project import repair, validate
 

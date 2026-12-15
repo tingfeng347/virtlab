@@ -14,8 +14,20 @@ from .storage import Store, child, digest, encode, now
 OBSERVATIONS = ("time", "joints", "ee", "grip", "pick", "place")
 PROTOCOL = dict(version=1, observations=list(OBSERVATIONS), timeout=10.0, stable_time=0.5)
 DEFAULT_SIM = dict(timestep=0.002, frequency=50, gravity=-9.81)
-FIELDS = {"name", "position", "rotation", "size", "color", "mass", "friction", "roughness", "fixed"}
+FIELDS = {
+    "name",
+    "position",
+    "rotation",
+    "size",
+    "color",
+    "mass",
+    "inertia",
+    "friction",
+    "roughness",
+    "fixed",
+}
 SOURCES = ("mass", "friction", "inertia")
+RESERVED = {"project", "arm", "base", "gripper", "robot", "world", "floor"}
 
 
 def simulation_defaults(values=None):
@@ -42,7 +54,7 @@ def validate(scene):
     bounds = {}
     for key, item in scene.items():
         try:
-            if not re.fullmatch(r"[a-zA-Z][a-zA-Z_0-9]{0,63}", key):
+            if key in RESERVED or not re.fullmatch(r"[a-zA-Z][a-zA-Z_0-9]{0,63}", key):
                 raise ValueError("id")
             if not item["name"].strip() or item["kind"] not in (
                 "table",
@@ -56,20 +68,27 @@ def validate(scene):
                 raise ValueError("color / fixed")
             for field in ("size", "position", "rotation"):
                 vector = item[field]
-                if len(vector) != 3 or not all(math.isfinite(x) and abs(x) < 10000 for x in vector):
+                if (
+                    not isinstance(vector, (list, tuple))
+                    or len(vector) != 3
+                    or not all(type(x) in (float, int) and abs(x) < 10000 for x in vector)
+                ):
                     raise ValueError(field)
             if min(item["size"]) < 1e-4 or (item["kind"] == "bin" and min(item["size"]) <= 0.02):
                 raise ValueError("size")
             if not (
-                0 < item["mass"] <= 1e6 and 0 <= item["friction"] < 100 and 0 <= item["roughness"] <= 1
+                all(type(item[field]) in (int, float) for field in ("mass", "friction", "roughness"))
+                and 0 < item["mass"] <= 1e6
+                and 0 <= item["friction"] < 100
+                and 0 <= item["roughness"] <= 1
             ):
                 raise ValueError("mass / friction / roughness")
             if "inertia" in item:
                 i = item["inertia"]
                 if (
-                    not i
+                    not isinstance(i, (list, tuple))
                     or len(i) != 3
-                    or not all(math.isfinite(v) and v > 0 for v in i)
+                    or not all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in i)
                     or 2 * max(i) > sum(i)
                 ):
                     raise ValueError("inertia")
@@ -82,7 +101,7 @@ def validate(scene):
                 mj.mju_quat2Mat(matrix, q)
                 axes = matrix.reshape(3, 3)
                 bounds[key] = np.asarray(item["position"]), abs(axes) @ np.asarray(item["size"]) * 0.5
-        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
             errors.append(f"{key} · {exc}")
     for key, (pos, half) in bounds.items():
         for other, (p, h) in bounds.items():
@@ -187,11 +206,15 @@ class Project(Store):
     def preview(self, changes, *, actor="human"):
         if actor not in ("human", "modeler"):
             raise PermissionError(actor)
+        if not isinstance(changes, dict):
+            raise ValueError("Expected an object of scene edits")
         state = self.state()
         scene = state["scene"]
         locked = set(state["protected"])
         conflicts, diffs = [], []
         for key, patch in changes.items():
+            if not isinstance(key, str) or (patch is not None and not isinstance(patch, dict)):
+                raise ValueError("Invalid object patch")
             if key not in scene:
                 if not isinstance(patch, dict) or patch.get("kind") != "box":
                     raise ValueError("Only box primitives can be added")
@@ -205,12 +228,13 @@ class Project(Store):
                     conflicts.append(key)
                 diffs.append([key, scene.pop(key), None])
                 state["sources"].pop(key, None)
+                locked = {k for k in locked if not k.startswith(key + ".")}
                 continue
             for field, value in patch.items():
                 if field not in FIELDS:
                     raise ValueError(field)
                 old = scene[key].get(field)
-                if old == value:
+                if field in scene[key] and old == value:
                     continue
                 path = key + "." + field
                 if actor == "human":
@@ -222,9 +246,21 @@ class Project(Store):
                 if field in SOURCES:
                     state["sources"][key][field] = "manual" if actor == "human" else "estimated"
         state["protected"] = sorted(locked)
-        return dict(
-            base=state["revision"], state=state, conflicts=conflicts, diff=diffs, errors=validate(scene)
-        )
+        errors = validate(scene)
+        if diffs and not conflicts and all("包围盒相交" in msg for msg in errors):
+            # Check the composed model before making a change durable. A
+            # well-formed box can still conflict with a joint, mesh or camera.
+            from .runs import make_world
+
+            try:
+                robot = state["robot"]
+                if robot and (robot["kind"] != "panda" or not robot["verified"]):
+                    make_world(self, {**state, "robot": None})
+                else:
+                    make_world(self, state)
+            except (ValueError, KeyError, RuntimeError, OSError, TypeError, AttributeError) as exc:
+                errors.append(f"场景无法加载 · {exc}")
+        return dict(base=state["revision"], state=state, conflicts=conflicts, diff=diffs, errors=errors)
 
     def edit(self, changes, *, actor="human", base=None, allow_overlap=False):
         plan = self.preview(changes, actor=actor)

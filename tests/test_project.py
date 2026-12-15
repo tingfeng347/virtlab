@@ -48,3 +48,57 @@ def test_rights_and_separation(p):
     assert p.annotate(d, selected=True)["selected"]
     with pytest.raises(ValueError):
         p.annotate(d, segments=[{"label": "移动", "start": 0.65, "end": 1.1}])
+
+
+def test_estimated_inertia_roundtrip_preserves_manual_override(p):
+    from virtlab.agent import Tools
+    from virtlab.runs import make_world
+
+    modeler = Tools(p, "modeler", writes=True)
+    scene = modeler.call("scene", {})
+    scene["cube"].update(mass=None, inertia=None, friction=None)
+    proposal = modeler.call("repair", {"scene": scene})
+    assert not proposal["errors"]
+    estimates = proposal["estimates"]
+    assert set(estimates["cube"]) == {"inertia", "mass", "friction"}
+    plan = modeler.call("preview", {"changes": estimates})
+    version = modeler.call("apply", {"changes": estimates, "base": plan["base"]})
+    assert version == 2
+    assert modeler.call("sources", {})["cube"]["inertia"] == "estimated"
+    world = make_world(p, p.state())
+    assert world.model.body("cube").inertia == pytest.approx(estimates["cube"]["inertia"])
+    manual = [0.000020, 0.000021, 0.000022]
+    p.edit({"cube": {"inertia": manual}})
+    assert modeler.call("sources", {})["cube"]["inertia"] == "manual"
+    with pytest.raises(Conflict):
+        modeler.call("apply", {"changes": estimates, "base": 3})
+    assert p.state()["scene"]["cube"]["inertia"] == manual
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"cube": {"position": [0.42, 0, 0.99]}},
+        {"camera": {"position": [0.40, -0.12, 0.058]}},
+        {"table": {"size": [0.03, 0.5, 0.02]}},
+        {"spare": {"inertia": [1, 1, 3]}},
+        {"spare": {"mass": True}},
+        {"bin": {"fixed": None}},
+        {"spare": {"position": [True, 0.2, 0.3]}},
+    ],
+)
+def test_unusable_geometry_does_not_become_a_durable_revision(p, change):
+    assert p.preview(change)["errors"]
+    with pytest.raises(ValueError):
+        p.edit(change, allow_overlap=True)
+    assert p.state()["revision"] == 1
+
+
+@pytest.mark.parametrize("name", ["link0", "project", "floor", "arm", "gripper", "world", "bin_floor"])
+def test_reserved_names_and_compiled_model_collisions(p, name):
+    cube = p.state()["scene"]["cube"]
+    change = {name: {**cube, "position": [0.2, 0.15, 0.02]}}
+    assert p.preview(change)["errors"]
+    with pytest.raises(ValueError):
+        p.edit(change)
+    assert name not in p.state()["scene"]
