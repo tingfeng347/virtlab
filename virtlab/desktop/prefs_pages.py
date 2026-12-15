@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QSize, Qt, QTimer
@@ -360,7 +361,7 @@ class AdvancedPages:
         reason = None
         try:
             parts = urlsplit(url)
-            if not parts.port and parts.port is not None:
+            if parts.port == 0:
                 raise ValueError
             local = parts.hostname in ("127.0.0.1", "localhost", "::1")
             if not (parts.hostname and (parts.scheme == "https" or (local and parts.scheme == "http"))):
@@ -419,7 +420,7 @@ class AdvancedPages:
                         + f" · {len(self._models)} "
                         + self.t("个模型", "models")
                     )
-            except Exception as exc:
+            except (OSError, HTTPException, ValueError, KeyError, TypeError, RuntimeError) as exc:
                 if self.category == "agent":
                     self._service_result.setText(
                         self.t("连接失败，请检查服务地址或密钥", "Connection failed. Check URL and key.")

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -77,6 +78,22 @@ class Combo(QComboBox):
         p.setBrush(QColor(self.colors["muted" if not self.isEnabled() else "text"]))
         p.translate(self.width() - 17, self.height() / 2)
         p.drawPolygon(QPolygonF([QPointF(-5, -3), QPointF(5, -3), QPointF(0, 4)]))
+
+
+class BackupCount(QSpinBox):
+    """Use spinbox subcontrols for native stepping and draw the two small arrows."""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(self.palette().text())
+        painter.translate(self.width() - 16, self.height() / 2)
+        for side in (1, -1):
+            painter.drawPolygon(
+                QPolygonF([QPointF(-5, 4 * side), QPointF(5, 4 * side), QPointF(0, 10 * side)])
+            )
 
 
 class Swatch(QAbstractButton):

@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +33,7 @@ from .prefs_pages import AdvancedPages
 from .prefs_widgets import (
     HEX,
     SWATCHES,
+    BackupCount,
     ColorField,
     ColorPicker,
     Combo,
@@ -208,7 +208,7 @@ class Settings(QDialog, AdvancedPages):
             QPushButton:hover,QToolButton:hover {{background:{c["hover"]}}}
             QPushButton:pressed,QToolButton:pressed {{background:{c["selected"]}}}
             QPushButton#prefsClose,QPushButton[nav=true],QPushButton[flatrow=true] {{border:none;border-radius:0;background:transparent}}
-            QPushButton[nav=true] {{text-align:left;padding-left:18px;font-size:18px}}
+            QPushButton[nav=true] {{text-align:left;padding-left:{18 if self.nav.width() >= 200 else 11}px;font-size:18px}}
             QPushButton[flatrow=true] {{text-align:left;padding-left:10px}}
             QPushButton[nav=true]:hover,QPushButton[flatrow=true]:hover,QPushButton#prefsClose:hover {{background:{c["hover"]}}}
             QPushButton[nav=true]:checked,QPushButton[flatrow=true]:checked,QWidget#pluginSelected {{background:{c["selected"]}}}
@@ -218,9 +218,10 @@ class Settings(QDialog, AdvancedPages):
             QPushButton#applySettings {{background:{c["accent"]};border:1px solid {c["accent"]};color:{c["onAccent"]};font-weight:600}}
             QPushButton#applySettings:pressed {{background:{c["active"]}}}
             QPushButton:disabled,QComboBox:disabled,QDoubleSpinBox:disabled {{color:{c["muted"]}}}
-            QLineEdit,QComboBox,QDoubleSpinBox,QSpinBox {{background:{c["field"]};border:1px solid {outline};border-radius:4px;padding:0 10px;min-height:0px}}
+            QLineEdit,QComboBox,QDoubleSpinBox,QSpinBox {{background:{c["field"]};border:1px solid {outline};border-radius:4px;padding:0 10px}}
             QSpinBox,QDoubleSpinBox {{padding-left:10px}}
-            QSpinBox::up-button,QSpinBox::down-button {{width:23px;background:transparent;border:0}}
+            QSpinBox::up-button,QSpinBox::down-button {{width:28px;background:transparent;border:0}}
+            QSpinBox::up-arrow,QSpinBox::down-arrow {{image:none}}
             QComboBox {{padding-right:28px}}
             QComboBox QLineEdit,QAbstractSpinBox QLineEdit {{border:none;padding:0;background:transparent}}
             QLineEdit:focus,QComboBox:focus,QDoubleSpinBox:focus,QSpinBox:focus {{border:1px solid {c["active"]}}}
@@ -408,7 +409,7 @@ class Settings(QDialog, AdvancedPages):
         )
         minutes.setEnabled(toggle.isChecked())
         toggle.toggled.connect(minutes.setEnabled)
-        backups = QSpinBox()
+        backups = BackupCount()
         backups.setObjectName("backups")
         backups.setRange(0, 1000)
         backups.setValue(self.draft["backups"])
