@@ -121,6 +121,58 @@ def metrics(project, job):
         ]
 
 
+def verified_policy(project, job, metric=None, *, final=False):
+    """Freeze a policy and check it against the database before using it."""
+    from .learning import load_policy
+
+    name = "initial.json" if metric is None else ("policy.json" if final else metric["checkpoint"])
+    policy = load_policy(child(folder(project, job), name))
+    if metric is not None and (
+        policy.sha256 != metric["policy_sha256"]
+        or policy.iteration != metric["iteration"]
+        or policy.algorithm != metric["algorithm"]
+    ):
+        raise ValueError(f"检查点校验失败 · Checkpoint checksum failed · {job}")
+    return policy
+
+
+def verify_initial(initial, target, expected):
+    if (
+        initial.iteration != 0
+        or initial.algorithm != target.algorithm
+        or initial.training_id != target.training_id
+        or (expected and initial.sha256 != expected)
+    ):
+        raise ValueError("初始策略校验失败 · Initial policy checksum failed")
+
+
+def evaluate(project, job, seeds, *, initial=False, iteration=None):
+    from . import runs
+
+    if initial and iteration is not None:
+        raise ValueError("Select either initial weights or an iteration")
+    task = get_job(project, job)
+    progress = task["progress"]
+    if not progress:
+        raise ValueError("尚无可评测的检查点 · No checkpoints available")
+    metric = progress
+    if iteration is not None:
+        metric = next((m for m in metrics(project, job) if m["iteration"] == iteration), None)
+        if not metric:
+            raise ValueError(f"Unknown iteration: {iteration}")
+    final = not initial and iteration is None and task["status"] == "completed"
+    policy = verified_policy(project, job, metric, final=final)
+    file = "policy.json" if final else metric["checkpoint"]
+    if initial:
+        start = verified_policy(project, job)
+        verify_initial(start, policy, progress.get("initial_sha256"))
+        policy, file = start, "initial.json"
+    source = {"job": job, "iteration": policy.iteration, "file": file, "policy_sha256": policy.sha256}
+    return runs.evaluate(
+        project, policy.as_dict(), seeds, state=task["definition"]["state"], source=source
+    )
+
+
 def _spawn(project, job):
     directory = folder(project, job)
     directory.mkdir(exist_ok=True, parents=True)

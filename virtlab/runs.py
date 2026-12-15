@@ -346,8 +346,12 @@ def record_robot(project, seconds=4.0, targets=None):
 
 
 def evaluate(project, policy, seeds, *, state=None, source=None):
-    from .learning import randomized_scene
+    from .learning import load_policy, randomized_scene
 
+    seeds = list(seeds)
+    if not seeds or any(type(s) is not int or s < 0 for s in seeds) or len(set(seeds)) != len(seeds):
+        raise ValueError("Evaluation requires distinct non-negative integer seeds")
+    policy = load_policy(policy).as_dict()
     state = deepcopy(state or project.state())
     results = []
     for seed in seeds:

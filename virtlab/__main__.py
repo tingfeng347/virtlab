@@ -66,7 +66,9 @@ def parser():
         commands.add_parser(name).add_argument("job")
     c = commands.add_parser("evaluate")
     c.add_argument("job")
-    c.add_argument("--initial", action="store_true")
+    version = c.add_mutually_exclusive_group()
+    version.add_argument("--initial", action="store_true")
+    version.add_argument("--iteration", type=int)
     c.add_argument("--seeds", type=int, nargs="+", default=[101, 102, 103])
     c = commands.add_parser("agent")
     c.add_argument("role", choices=["modeler", "robot", "researcher"])
@@ -167,11 +169,7 @@ def execute(a):
     if c in ("pause", "resume", "stop"):
         return jobs.request(p, a.job, c)
     if c == "evaluate":
-        key = "initial.json" if a.initial else "policy.json"
-        state = jobs.get_job(p, a.job)["definition"]["state"]
-        return runs.evaluate(
-            p, jobs.folder(p, a.job) / key, a.seeds, state=state, source={"job": a.job, "file": key}
-        )
+        return jobs.evaluate(p, a.job, a.seeds, initial=a.initial, iteration=a.iteration)
     if c == "agent":
         from .agent import Tools
 

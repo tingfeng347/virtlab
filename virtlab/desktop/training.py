@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import jobs, runs
-from ..learning import SkillLibrary, load_policy
+from ..learning import SkillLibrary
 from ..learning.policy import INTERFACE
 from ..learning.train import DEFAULTS
 from ..project import Conflict
@@ -452,15 +452,7 @@ class Training:
             )
 
     def _policy(self, job, metric):
-        name = metric["checkpoint"] if metric else "initial.json"
-        policy = load_policy(child(jobs.folder(self.project, job), name))
-        if metric and (
-            policy.sha256 != metric["policy_sha256"]
-            or policy.iteration != metric["iteration"]
-            or policy.algorithm != metric["algorithm"]
-        ):
-            raise ValueError(self.t("检查点校验失败", "Checkpoint checksum failed") + f" · {job}")
-        return policy
+        return jobs.verified_policy(self.project, job, metric)
 
     def _render(self):
         if not self.preview.isVisible():
@@ -870,13 +862,7 @@ class Training:
             verified = [(name, m, self._policy(name, m)) for name, m in policies]
             if verified[0][1] is None:
                 initial, target = verified[0][2], verified[1][2]
-                if (
-                    initial.iteration != 0
-                    or initial.algorithm != target.algorithm
-                    or initial.training_id != target.training_id
-                    or (initial_sha and initial.sha256 != initial_sha)
-                ):
-                    raise ValueError(t("初始策略校验失败", "Initial policy checksum failed"))
+                jobs.verify_initial(initial, target, initial_sha)
             for policy_job, metric, policy in verified:
                 results = []
                 for seed in seeds:

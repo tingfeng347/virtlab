@@ -165,3 +165,34 @@ def test_nonintegral_control_period_replay(p):
     assert recording["frames"] == p.run(Episode.branch(p, first, 3.8).finish())["frames"]
     with pytest.raises(ValueError):
         p.configure(simulation={"frequency": 500, "timestep": 0.01})
+
+
+def test_formal_cli_evaluation_pins_approved_versions_and_seeds(p):
+    from virtlab.__main__ import execute, parser
+
+    p.configure(protocol={"timeout": 1.0})
+    job = jobs.submit(p, "ppo", iterations=2, options={"batch_size": 2}, detached=False)
+    folder = jobs.folder(p, job)
+    history = jobs.metrics(p, job)
+
+    def evaluation(*args):
+        return execute(parser().parse_args(["-p", str(p.root), "evaluate", job, *args]))
+
+    for args, iteration in [(("--initial",), 0), (("--iteration", "1"), 1), ((), 2)]:
+        trial = evaluation(*args, "--seeds", "20001")[0]
+        source = p.run(trial["id"])["definition"]["source"]
+        assert source["iteration"] == iteration
+        key = "policy_sha256" if iteration else "initial_sha256"
+        assert source["policy_sha256"] == history[max(0, iteration - 1)][key]
+    for args in [("--seeds", "1", "-2"), ("--seeds", "2", "2"), ("--iteration", "3")]:
+        with pytest.raises(ValueError):
+            evaluation(*args)
+    initial = folder / "initial.json"
+    final = folder / "policy.json"
+    initial.write_bytes(final.read_bytes())
+    with pytest.raises(ValueError, match="校验"):
+        evaluation("--initial")
+    final.write_bytes((folder / history[0]["checkpoint"]).read_bytes())
+    with pytest.raises(ValueError, match="校验"):
+        evaluation()
+    assert len(p.runs()) == 3
