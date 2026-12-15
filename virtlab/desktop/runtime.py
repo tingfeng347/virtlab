@@ -64,14 +64,14 @@ class Teleop:
 
 
 class Transport:
-    def bound_world(self, state, seed=0):
+    def bound_world(self, state, seed=0, *, standalone=False):
         try:
-            return self.media.world(state, seed)
+            return self.media.world(state, seed, standalone=standalone)
         except MissingModel as error:
             ref = state["robot"]
             try:
                 if restore_builtin(self.project, ref, Access(self.project, self.prefs["plugins"])):
-                    return self.media.world(state, seed)
+                    return self.media.world(state, seed, standalone=standalone)
             except (ValueError, OSError):
                 pass
             self.model_error = str(error)
@@ -86,6 +86,7 @@ class Transport:
         if self.mode not in ("scene", "debug"):
             return
         rid = self.ui.get("debug") if self.mode == "debug" else None
+        standalone = False
         if self.recording:
             e = self.teleop.episode
             self.world = e.world
@@ -96,7 +97,8 @@ class Transport:
             r = self.media.run(rid)
             d = r["definition"]
             self.state = d["state"]
-            self.world = self.bound_world(self.state, d.get("seed", 0))
+            standalone = r["kind"] == "robot"
+            self.world = self.bound_world(self.state, d.get("seed", 0), standalone=standalone)
             self.frames = [self.world.frame()] if self.model_error else r["frames"]
             self.frame = self.frames[nearest(self.frames, self.current_time())]
         else:
@@ -106,7 +108,9 @@ class Transport:
             self.frame = self.frames[0]
         self.scene = self.state["scene"]
         self.robot = self.state["robot"]
-        self.other_robot = self.robot and (self.robot["kind"] != "panda" or not self.robot["verified"])
+        self.other_robot = bool(
+            self.robot and (standalone or self.robot["kind"] != "panda" or not self.robot["verified"])
+        )
         k = self.mode + "_selection"
         if self.other_robot:
             if self.ui.get(k) not in ["robot", *[j["name"] for j in self.robot["joints"]]]:
@@ -134,7 +138,10 @@ class Transport:
             return
         t = float(np.clip(t, 0, self.duration()))
         if self.mode == "debug":
-            self.frame = self.frames[nearest(self.frames, t)]
+            frame = self.frames[nearest(self.frames, t)]
+            if playback and frame is self.frame:
+                return
+            self.frame = frame
             self.ui["debug_time"] = self.frame["time"]
             self.page.draw()
         else:
@@ -166,6 +173,7 @@ class Transport:
 
     def set_playing(self, value):
         self.playing = value
+        self.set_frame_pacing()
         if value:
             self.started = time.perf_counter()
             self.started_at = self.current_time()
@@ -173,6 +181,10 @@ class Transport:
 
     def step(self, direction=1):
         if self.mode == "training":
+            history = self.page.history
+            if history:
+                idx = history.index(self.page._metric()) + direction
+                self.page._graph_selected(history[max(0, min(len(history) - 1, idx))]["steps"])
             return
         if self.mode == "scene":
             self.run_debug()
@@ -200,10 +212,23 @@ class Transport:
         if self.recording:
             self.stop_record()
         elif self.mode == "training":
+            self.ui["checkpoint"] = None
             self.page.refresh()
+        elif self.mode == "scene":
+            self.page.center.reset_view()
         else:
             self.set_playing(False)
             self.seek(0.0)
+
+    def set_frame_pacing(self):
+        # Qt presents through the OS compositor. Pace observer updates at the
+        # screen's reported rate, without changing the simulation clock.
+        hz = self.screen().refreshRate() or 60.0
+        interval = max(4, round(1000 / hz)) if self.prefs.get("vsync", True) else 4
+        if self.playing:
+            self.clock.start(interval)
+        else:
+            self.clock.stop()
 
     def animate(self):
         if not self.playing or not self.isVisible():

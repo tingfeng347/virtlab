@@ -28,11 +28,13 @@ class Media:
         self.run = lru_cache(maxsize=8)(project.run)
         self.cache = OrderedDict()
 
-    def world(self, state, seed=0):
-        key = digest([state["scene"], state["robot"], state["simulation"], state["protocol"], seed])
+    def world(self, state, seed=0, *, standalone=False):
+        key = digest(
+            [state["scene"], state["robot"], state["simulation"], state["protocol"], seed, standalone]
+        )
         if key not in self.worlds:
             robot = state["robot"]
-            if robot and (robot["kind"] != "panda" or not robot["verified"]):
+            if robot and (standalone or robot["kind"] != "panda" or not robot["verified"]):
                 w = RobotSession(model_source(self.project, robot).path, **robot["options"])
                 if robot["kind"] == "go2" and robot["verified"]:
                     w.step(2.5)

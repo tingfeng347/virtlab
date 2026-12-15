@@ -58,7 +58,6 @@ class Workbench(QMainWindow, Actions, Transport):
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.animate)
-        self.clock.start(16)
         self.watcher = QTimer(self)
         self.watcher.timeout.connect(self.tick)
         self.watcher.start(600)
@@ -207,6 +206,7 @@ class Workbench(QMainWindow, Actions, Transport):
         self.replace_chat()
         self.layout_docks()
         self.status()
+        self.set_frame_pacing()
         root.show()
         if self.overlay:
             self.overlay.raise_()
@@ -338,22 +338,23 @@ class Workbench(QMainWindow, Actions, Transport):
             label = t("录制中", "Recording") if self.playing else t("待录制", "Ready")
         if self.mode == "scene":
             label = t("编辑中", "Editing")
+        active = self.playing
         if self.mode == "training":
-            status = next(
-                (j["status"] for j in jobs.jobs(self.project) if j["id"] == self.ui.get("job")), None
-            )
+            status = self.page.task["status"] if self.page.task else None
+            active = status in jobs.ACTIVE
             label = {
                 "completed": t("已完成", "Completed"),
                 "running": t("训练中", "Training"),
                 "queued": t("排队中", "Queued"),
                 "failed": t("失败", "Failed"),
                 "stopped": t("已停止", "Stopped"),
+                "paused": t("已暂停", "Paused"),
+                "pausing": t("暂停中", "Pausing"),
+                "stopping": t("停止中", "Stopping"),
                 "interrupted": t("已中断", "Interrupted"),
             }.get(status, label)
         self.status_label.setText(label)
-        self.transport[1].setIcon(
-            icon("pause" if self.playing else "play-solid", self.colors["accent"], 23)
-        )
+        self.transport[1].setIcon(icon("pause" if active else "play-solid", self.colors["accent"], 23))
         self.agent_button.setStyleSheet(
             f"font-size:17px;border-radius:0;border-bottom:3px solid {self.colors['active'] if self.ui['agent'] else 'transparent'}"
         )
@@ -475,7 +476,10 @@ class Workbench(QMainWindow, Actions, Transport):
     def apply(self, prefs):
         if prefs["simulation"] != self.project.state()["simulation"]:
             self.project.configure(simulation=prefs["simulation"])
+        speed_changed = self.prefs.get("speed") != prefs.get("speed")
         self.preview(prefs)
+        if self.playing and speed_changed:
+            self.set_playing(True)
         self.preferences.save(self.prefs)
 
     def language(self):
@@ -511,6 +515,8 @@ class Workbench(QMainWindow, Actions, Transport):
 
     def eventFilter(self, obj, event):
         et = event.type()
+        if self.recording and et in (QEvent.WindowDeactivate, QEvent.FocusOut):
+            self.teleop.held.clear()
         if et == QEvent.ToolTip and not self.prefs.get("tips", True):
             return True
         if et not in (QEvent.KeyPress, QEvent.KeyRelease):
