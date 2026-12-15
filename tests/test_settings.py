@@ -223,6 +223,23 @@ def test_shortcuts_capture_filter_replace_and_reset(prefs, qtbot, monkeypatch):
     assert d.draft["shortcuts"] == defaults()["shortcuts"]
 
 
+@pytest.mark.parametrize(("lang", "action"), [("zh", "重做"), ("en", "Redo")])
+def test_redo_is_reserved_when_recording_a_shortcut(prefs, qtbot, monkeypatch, lang, action):
+    prefs.draft["lang"] = lang
+    prefs.select("shortcuts")
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
+
+    def record():
+        capture = QApplication.activeModalWidget()
+        qtbot.keyClick(capture, Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+
+    QTimer.singleShot(0, record)
+    prefs.findChild(QToolButton, "edit_rotate").click()
+    assert len(warnings) == 1 and action in warnings[0]
+    assert prefs.draft["shortcuts"]["rotate"] == "R"
+
+
 def test_physics_and_render_changes_are_applied_only_after_confirmation(prefs, host, qtbot, monkeypatch):
     d = prefs
     d.select("simulation")

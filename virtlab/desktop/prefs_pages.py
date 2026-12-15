@@ -172,7 +172,11 @@ class AdvancedPages:
         dialog.deleteLater()
 
     def assign_shortcut(self, name, sequence):
-        reserved = {"Ctrl+S": self.t("保存", "Save"), "Ctrl+Z": self.t("撤销", "Undo")}
+        reserved = {
+            "Ctrl+S": self.t("保存", "Save"),
+            "Ctrl+Z": self.t("撤销", "Undo"),
+            "Ctrl+Shift+Z": self.t("重做", "Redo"),
+        }
         if sequence in reserved:
             action = reserved[sequence]
             QMessageBox.warning(
