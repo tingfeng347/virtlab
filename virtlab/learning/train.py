@@ -1,8 +1,9 @@
-"""Headless CPU training. Each update ends at a restartable episode boundary."""
+"""Headless training. Each update ends at a restartable episode boundary."""
 
 from __future__ import annotations
 
 import hashlib
+from functools import partial
 from pathlib import Path
 
 import mujoco
@@ -10,6 +11,7 @@ import numpy as np
 
 from ..physics import default_scene
 from ..storage import digest
+from . import tensor
 from .algorithms import bc_update, encode_demos, explore, ppo_update
 from .episodes import Episodes, reward_weights, training_reward
 from .policy import CHECKPOINT, KNOTS, Policy, load_policy
@@ -24,9 +26,15 @@ DEFAULTS = {
 def _options(algorithm, options):
     if algorithm not in DEFAULTS:
         raise ValueError("Algorithm must be 'bc' or 'ppo'")
-    if options and set(options) - DEFAULTS[algorithm].keys():
-        raise ValueError(f"Unsupported {algorithm} options: {set(options) - DEFAULTS[algorithm].keys()}")
+    unknown = set(options or {}) - DEFAULTS[algorithm].keys() - {"device"}
+    if unknown:
+        raise ValueError(f"Unsupported {algorithm} options: {unknown}")
     values = {**DEFAULTS[algorithm], **(options or {})}
+    device = values.pop("device", "cpu")
+    tensor._validate_device(device)
+    # Preserve legacy NumPy fingerprints and distinguish every tensor backend.
+    if device != "cpu":
+        values["device"] = device
     size = values["batch_size"]
     if not isinstance(size, int) or not (1 if algorithm == "bc" else 2) <= size <= 4096:
         raise ValueError("Invalid training batch size")
@@ -74,7 +82,7 @@ def _load_latest(checkpoints, training_id):
     return state, policy
 
 
-def _batch_ppo(episodes, policy, rng, options, optimizer):
+def _batch_ppo(episodes, policy, rng, options, optimizer, update):
     # One latent pair is held for the whole rollout. Keep exploration stable
     # across restarts and taper only by completed updates, not by planned length.
     std = max(0.42, 0.96**policy.iteration)
@@ -94,9 +102,7 @@ def _batch_ppo(episodes, policy, rng, options, optimizer):
             }
         )
     returns = np.array([row["reward"] for row in rollouts])
-    weights, loss = ppo_update(
-        policy.weights, std, samples, returns, optimizer, options["learning_rate"]
-    )
+    weights, loss = update(policy.weights, std, samples, returns, optimizer, options["learning_rate"])
     return weights, loss, rollouts
 
 
@@ -155,17 +161,20 @@ def train(
         policy = Policy(algorithm, weights, duration, 0, training_id)
         policy.save(root / "initial.json")
 
+    device = options.get("device")
+    if device:
+        update = partial(tensor.bc_update if algorithm == "bc" else tensor.ppo_update, device=device)
+    else:
+        update = bc_update if algorithm == "bc" else ppo_update
     while policy.iteration < iterations:
         iteration = policy.iteration + 1
         if algorithm == "bc":
             size = min(options["batch_size"], len(targets))
             batch = rng.choice(len(targets), size, replace=False)
-            weights, loss = bc_update(
-                policy.weights, targets[batch], optimizer, options["learning_rate"]
-            )
+            weights, loss = update(policy.weights, targets[batch], optimizer, options["learning_rate"])
             steps += size * KNOTS
         else:
-            weights, loss, rollouts = _batch_ppo(episodes, policy, rng, options, optimizer)
+            weights, loss, rollouts = _batch_ppo(episodes, policy, rng, options, optimizer, update)
             steps += sum(row["steps"] for row in rollouts)
         policy = Policy(algorithm, weights, duration, iteration, training_id)
         if algorithm == "bc":
@@ -191,6 +200,8 @@ def train(
             "checkpoint": relative,
             "policy_sha256": policy.sha256,
         }
+        if device:
+            metrics["device"] = device
         if algorithm == "ppo":
             metrics["rollouts"] = rollouts
         state = {
