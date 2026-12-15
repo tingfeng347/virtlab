@@ -78,6 +78,15 @@ def notices(where, sources):
             else f"https://pypi.org/project/{d.name}/{d.version}/"
         )
         parts.extend([f"{d.name} {d.version}", url])
+        if d.name.lower() == "torch" and d.version.endswith("+cu132"):
+            parts.extend(
+                [
+                    "NVIDIA CUDA Toolkit 13.2",
+                    "https://docs.nvidia.com/cuda/archive/13.2.2/eula/index.html",
+                    "NVIDIA cuDNN 9.26",
+                    "https://docs.nvidia.com/deeplearning/cudnn/backend/v9.26.0/reference/eula.html",
+                ]
+            )
         for f in d.files or ():
             if (
                 ".dist-info/" in str(f)

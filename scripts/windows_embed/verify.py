@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import csv
 import hashlib
 import importlib.metadata as metadata
 import json
@@ -16,7 +18,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 import pefile
 from packaging.markers import default_environment
 from packaging.requirements import Requirement
-from packaging.utils import canonicalize_name
+from packaging.utils import canonicalize_name, parse_wheel_filename
 
 
 def digest(path):
@@ -31,6 +33,7 @@ def git(source, *args):
 def check_pe(release, files):
     names = {f.name.lower() for f in files if f.suffix.lower() in (".dll", ".exe", ".pyd")}
     external = defaultdict(list)
+    delayed = defaultdict(list)
     launchers = {"VirtLab.exe": 2, "VirtLab-CLI.exe": 3}
     exports = {"vl_advance", "vl_capture", "vl_restore", "vl_state_size", "vl_version"}
     runtime = "_internal/virtlab/physics/virtlab_runtime.dll"
@@ -43,13 +46,15 @@ def check_pe(release, files):
         with pefile.PE(str(f), fast_load=True) as pe:
             if pe.FILE_HEADER.Machine != 0x8664:
                 raise ValueError(f"Non-x64 PE: {key}")
+            imports = {"DIRECTORY_ENTRY_IMPORT": external, "DIRECTORY_ENTRY_DELAY_IMPORT": delayed}
             pe.parse_data_directories(
-                directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]]
+                directories=[pefile.DIRECTORY_ENTRY["IMAGE_" + kind] for kind in imports]
             )
-            for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", ()):
-                dll = entry.dll.decode().lower()
-                if dll not in names and not dll.startswith(("api-ms-", "ext-ms-")):
-                    external[dll].append(key)
+            for kind, missing in imports.items():
+                for entry in getattr(pe, kind, ()):
+                    dll = entry.dll.decode().lower()
+                    if dll not in names and not dll.startswith(("api-ms-", "ext-ms-")):
+                        missing[dll].append(key)
             if key in launchers:
                 pe.parse_data_directories(
                     directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]]
@@ -78,14 +83,27 @@ def check_pe(release, files):
         "python",
         "shiboken",
         "pyside",
+        "c10",
+        "cublas",
+        "cudart",
+        "cudnn",
+        "cufft",
+        "cupti",
+        "curand",
+        "cusolver",
+        "cusparse",
+        "nvjitlink",
+        "nvrtc",
+        "nvtoolsext",
+        "nvperf_host",
     )
-    missing = [dll for dll in external if dll.startswith(required)]
+    missing = sorted(dll for dll in external.keys() | delayed.keys() if dll.startswith(required))
     if missing:
         raise ValueError(f"Missing app libraries: {missing}")
-    return {"pe_count": count, "system_imports": external}
+    return {"pe_count": count, "system_imports": external, "delayed_imports": delayed}
 
 
-def verify_deps(root, torch):
+def verify_deps(root, wheel):
     env = default_environment()
     env.update(
         sys_platform="win32",
@@ -99,8 +117,10 @@ def verify_deps(root, torch):
         extra="",
     )
     packages = {canonicalize_name(d.name): d for d in metadata.distributions(path=[str(root)])}
-    if ("torch" in packages) != torch:
-        raise ValueError("Wrong PyTorch variant")
+    expected = str(parse_wheel_filename(wheel.name)[1]) if wheel else None
+    actual = packages["torch"].version if "torch" in packages else None
+    if actual != expected:
+        raise ValueError(f"PyTorch version mismatch: expected {expected}, found {actual}")
     for name, dist in packages.items():
         for spec in dist.requires or []:
             req = Requirement(spec)
@@ -110,6 +130,43 @@ def verify_deps(root, torch):
             if dep is None or not req.specifier.contains(dep.version):
                 raise ValueError(f"{name}: unsatisfied {spec}")
     return {key: dist.version for key, dist in packages.items()}
+
+
+def verify_torch(wheel, info):
+    # torch also loads DLLs dynamically, so the static PE import tables alone
+    # cannot reveal a missing cuDNN engine. Compare the original wheel RECORD.
+    if not wheel:
+        return None
+    with ZipFile(wheel) as z:
+        record = next(name for name in z.namelist() if name.endswith(".dist-info/RECORD"))
+        rows = csv.reader(z.read(record).decode("utf-8").splitlines())
+        dlls = []
+        licenses = []
+        for path, checksum, _ in rows:
+            if path.startswith("torch/lib/") and path.lower().endswith(".dll"):
+                dlls.append(path)
+            elif ".dist-info/licenses/" in path:
+                licenses.append(path)
+            elif path != "torch/version.py":
+                continue
+            sha = info.get("_internal/" + path)
+            if not sha or checksum != "sha256=" + base64.urlsafe_b64encode(
+                bytes.fromhex(sha)
+            ).decode().rstrip("="):
+                raise ValueError(f"Missing or changed wheel file: {path}")
+    installed = {
+        path.removeprefix("_internal/")
+        for path in info
+        if path.startswith("_internal/torch/lib/") and path.lower().endswith(".dll")
+    }
+    if installed != set(dlls):
+        raise ValueError("Installed DLLs do not match the selected PyTorch wheel")
+    if not licenses or "torch/lib/torch_cpu.dll" not in dlls:
+        raise ValueError("Incomplete PyTorch wheel")
+    cuda = parse_wheel_filename(wheel.name)[1].local == "cu132"
+    if cuda != ("torch/lib/torch_cuda.dll" in dlls):
+        raise ValueError("Unexpected CUDA runtime in PyTorch wheel")
+    return {"name": wheel.name, "sha256": digest(wheel), "dlls": dlls, "licenses": licenses}
 
 
 def check_paths(files, release):
@@ -136,7 +193,8 @@ def check_paths(files, release):
 
 
 def archive(release, files, info, source):
-    target = release.with_suffix(".zip")
+    # Keep the version suffix in directory names such as CUDA-13.2.
+    target = release.with_name(release.name + ".zip")
     # Avoid capturing build-machine mtimes and macOS extended attributes.
     when = time.gmtime(int(git(source, "log", "-1", "--format=%ct", "--", "virtlab")))[:6]
     with ZipFile(target, "x") as z:
@@ -144,6 +202,7 @@ def archive(release, files, info, source):
             entry = ZipInfo(f.relative_to(release.parent).as_posix(), date_time=when)
             entry.create_system = 0
             entry.external_attr = 0x20
+            entry.file_size = f.stat().st_size
             entry.compress_type = ZIP_DEFLATED
             with f.open("rb") as src, z.open(entry, "w") as dst:
                 shutil.copyfileobj(src, dst, length=1024 * 1024)
@@ -162,9 +221,9 @@ def archive(release, files, info, source):
     return {"zip_sha256": sha, "zip_bytes": target.stat().st_size}
 
 
-def finalize(release, source, torch):
+def finalize(release, source, wheel):
     root = release / "_internal"
-    packages = verify_deps(root, torch)
+    packages = verify_deps(root, wheel)
     files = sorted(f for f in release.rglob("*") if f.is_file())
     check_paths(files, release)
     report = check_pe(release, files)
@@ -186,10 +245,11 @@ def finalize(release, source, torch):
         lock_sha256=digest(source / "uv.lock"),
         files_sha256=info,
         packages=packages,
+        torch_wheel=verify_torch(wheel, info),
         bytes=sum(f.stat().st_size for f in files),
     )
     report.update(archive(release, files, info, source))
-    release.with_suffix(".manifest.json").write_text(
+    release.with_name(release.name + ".manifest.json").write_text(
         json.dumps(report, sort_keys=True, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     print(f"{len(files)} files, {report['pe_count']} x64 PEs, ZIP SHA-256 {report['zip_sha256']}")

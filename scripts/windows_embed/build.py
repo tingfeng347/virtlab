@@ -15,16 +15,26 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BUILD = ROOT / "build"
 PYTHON = "python-3.12.10-embed-amd64.zip"
-TORCH = "torch-2.15.0+cpu-cp312-cp312-win_amd64.whl"
+TORCH_CPU = "torch-2.15.0+cpu-cp312-cp312-win_amd64.whl"
+TORCH_CUDA = "torch-2.15.0+cu132-cp312-cp312-win_amd64.whl"
+RELEASES = {
+    None: "VirtLab-Windows-x64",
+    TORCH_CPU: "VirtLab-Windows-x64-PyTorch",
+    TORCH_CUDA: "VirtLab-Windows-x64-CUDA-13.2",
+}
 VC = "vc_redist.x64.exe"
 SOURCES = {
     PYTHON: (
         "https://www.python.org/ftp/python/3.12.10/" + PYTHON,
         "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
     ),
-    TORCH: (
-        "https://download-r2.pytorch.org/whl/cpu/" + TORCH.replace("+", "%2B"),
+    TORCH_CPU: (
+        "https://download-r2.pytorch.org/whl/cpu/" + TORCH_CPU.replace("+", "%2B"),
         "5af9fb357790db09e62484b12032304f046c22c4b1895ca88c4cf5987ea369ca",
+    ),
+    TORCH_CUDA: (
+        "https://download-r2.pytorch.org/whl/cu132/" + TORCH_CUDA.replace("+", "%2B"),
+        "14424b1514fc10a8a2352710234869c9af86a9223b582c3767b7512ec038f979",
     ),
     VC: (
         "https://download.visualstudio.microsoft.com/download/pr/c5d455ba-0384-409f-a5c4-c8faba4b0205/"
@@ -100,11 +110,11 @@ def install(source, stage, torch, offline):
         stdout=subprocess.DEVNULL,
         check=True,
     )
-    if torch:
-        wheel = fetch(TORCH, offline)
+    wheel = fetch(torch, offline) if torch else None
+    if wheel:
         with requirements.open("a", encoding="utf-8") as stream:
             stream.write("\n" + (HERE / "torch.lock").read_text(encoding="utf-8"))
-            stream.write(f"\ntorch @ {wheel.as_uri()} --hash=sha256:{SOURCES[TORCH][1]}\n")
+            stream.write(f"\ntorch @ {wheel.as_uri()} --hash=sha256:{SOURCES[torch][1]}\n")
     subprocess.run(
         [
             *pip,
@@ -119,6 +129,7 @@ def install(source, stage, torch, offline):
         ],
         check=True,
     )
+    return wheel
 
 
 def compile_native(source, stage, release):
@@ -171,8 +182,20 @@ def main():
     parser.add_argument(
         "--source", type=Path, default=ROOT, help="Git checkout with a release example and icon"
     )
-    parser.add_argument(
-        "--torch", action="store_true", help="Include the pinned official PyTorch CPU wheel"
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument(
+        "--torch",
+        action="store_const",
+        dest="torch",
+        const=TORCH_CPU,
+        help="Include the pinned official PyTorch CPU wheel",
+    )
+    variant.add_argument(
+        "--cuda",
+        action="store_const",
+        dest="torch",
+        const=TORCH_CUDA,
+        help="Include the official PyTorch CUDA 13.2 runtime for NVIDIA GPUs",
     )
     parser.add_argument("--offline", action="store_true", help="Use only previously cached files")
     args = parser.parse_args()
@@ -198,18 +221,20 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="windows-stage-") as scratch:
         stage = Path(scratch)
         result = stage / "result"
-        release = result / ("VirtLab-Windows-x64-PyTorch" if args.torch else "VirtLab-Windows-x64")
+        release = result / RELEASES[args.torch]
         release.mkdir(parents=True)
         python, vc = fetch(PYTHON, args.offline), fetch(VC, args.offline)
-        install(source, stage, args.torch, args.offline)
+        wheel = install(source, stage, args.torch, args.offline)
         sys.path.insert(0, str(stage / "tools"))
         from payload import assemble
         from verify import finalize
 
         compile_native(source, stage, release)
-        urls = {"python": SOURCES[PYTHON][0], "torch": SOURCES[TORCH][0], "vc": SOURCES[VC][0]}
+        urls = {"python": SOURCES[PYTHON][0], "vc": SOURCES[VC][0]}
+        if wheel:
+            urls["torch"] = SOURCES[args.torch][0]
         assemble(source, stage, release, python, vc, urls)
-        finalize(release, source, args.torch)
+        finalize(release, source, wheel)
         result.rename(out)
     print(f"Verified archive and application files in {out}")
 
