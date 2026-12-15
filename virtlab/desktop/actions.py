@@ -238,7 +238,7 @@ class Actions:
 
     def modal(self, dialog):
         self.overlay = overlay = QWidget(self)
-        overlay.setStyleSheet("background:rgba(0,0,0,84)")
+        overlay.setObjectName("modalShade")
         overlay.setGeometry(self.rect())
         old = self.focusWidget()
         name = old.objectName() if old else ""

@@ -39,6 +39,7 @@ def apply_style(host, prefs):
         """
     QMainWindow, QWidget#surface {background:%(gap)s}
     QWidget {color:%(text)s;selection-background-color:%(selected)s;selection-color:%(text)s}
+    QWidget#modalShade {background-color:rgba(0,0,0,%(shade)d)}
     QWidget#dock {background:%(panel)s;border:1px solid %(line)s}
     QWidget#header {background:%(header)s;border-bottom:1px solid %(line)s}
     QWidget#toolbar {background:%(bar)s;border-bottom:1px solid %(line)s}
@@ -69,5 +70,5 @@ def apply_style(host, prefs):
     QScrollBar::handle {background:%(line)s;border-radius:4px;min-height:24px;min-width:24px}
     QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {width:0;height:0;background:transparent}
     """
-        % c
+        % {**c, "shade": 7 if c["panel"] == "#FFFFFF" else 36}
     )

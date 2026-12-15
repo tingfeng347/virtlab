@@ -483,6 +483,7 @@ def test_modal_round_trip_preserves_debug_state_and_chat_draft(qtbot, recorded_w
         try:
             assert QApplication.activeModalWidget() is d
             assert window.overlay.isVisible()
+            assert window.overlay.palette().window().color().alpha() == 36
             assert d.mapToGlobal(d.rect().center()) == window.mapToGlobal(window.rect().center())
             qtbot.keyClick(d, Qt.Key_J, Qt.ControlModifier)
             assert window.ui["agent"]
@@ -490,6 +491,7 @@ def test_modal_round_trip_preserves_debug_state_and_chat_draft(qtbot, recorded_w
             d.swatches[4].click()
             d._preview()
             assert window.childAt(5, 5) == window.overlay
+            assert window.overlay.palette().window().color().alpha() == 7
             assert window.prefs["accent"] == "#3978E8"
             window.save()
             assert store.read() == saved_before

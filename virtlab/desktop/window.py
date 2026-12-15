@@ -395,6 +395,8 @@ class Workbench(QMainWindow, Actions, Transport):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if self.overlay:
+            self.overlay.setGeometry(self.rect())
         if self.page:
             self.layout_docks()
 
