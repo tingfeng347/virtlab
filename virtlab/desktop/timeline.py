@@ -7,11 +7,27 @@ from PySide6.QtWidgets import QPlainTextEdit, QWidget
 from .common import icon, panel, tool
 
 
+def _timestamp(t):
+    # High-rate control can put several distinct commands in one hundredth.
+    return f"{t:.2f} s" if abs(t - round(t, 2)) < 1e-8 else f"{t:.4f} s"
+
+
 class Timeline(QWidget):
     def __init__(self, host):
         super().__init__()
         self.host = host
         self._track_cache = None
+        self._commands = []
+        definition = {}
+        if host.recording:
+            definition = host.teleop.episode.definition
+        elif host.ui.get("debug"):
+            definition = host.media.run(host.ui["debug"])["definition"]
+        self._manual_since = None
+        if definition.get("controller") == "manual":
+            self._manual_since = (
+                definition.get("at", 0) if definition.get("modification", {}).get("manual") else 0
+            )
         self.setMinimumHeight(76)
         self.setMouseTracking(True)
         self.setObjectName("timeline")
@@ -19,16 +35,34 @@ class Timeline(QWidget):
     def bounds(self):
         return min(210, max(120, int(self.width() * 0.23))), self.width() - 42
 
+    def _command_at(self, pos):
+        def distance(mark):
+            return (mark[0] - pos).manhattanLength()
+
+        mark = min(self._commands, key=distance, default=None)
+        return mark if mark and distance(mark) <= 7 else None
+
     def mousePressEvent(self, event):
-        self.move_head(event)
+        mark = self._command_at(event.position())
+        if mark and not self.host.recording:
+            self.host.seek(mark[1])
+        else:
+            self.move_head(event)
 
     def mouseMoveEvent(self, event):
         if event.buttons() & Qt.LeftButton:
             self.move_head(event)
         else:
+            mark = self._command_at(event.position())
+            if mark:
+                _, when, closing = mark
+                t = self.host.t
+                name = t("夹紧指令", "Close command") if closing else t("松开指令", "Open command")
+                self.setToolTip(f"{name} · {_timestamp(when)}")
+                return
             x, end = self.bounds()
             t = (event.position().x() - x) / (end - x) * self.host.duration()
-            self.setToolTip(f"{t:.2f} s" if t >= 0 else "")
+            self.setToolTip(f"{t:.2f} s" if x <= event.position().x() <= end else "")
 
     def move_head(self, event):
         x, end = self.bounds()
@@ -42,7 +76,7 @@ class Timeline(QWidget):
         c = host.colors
         x, end = self.bounds()
         length = end - x
-        duration = max(0.02, host.duration())
+        duration = host.duration() or 0.02
         height = self.height()
         tick = min(50, int(height * 0.37))
         row = min(36, int((height - tick - 4) / 2))
@@ -105,17 +139,20 @@ class Timeline(QWidget):
         p.setBrush(QColor(active))
         p.drawEllipse(QPointF(px, tick - 6), 3.5, 3.5)
         p.setPen(Qt.NoPen)
-        rect = QRectF(px - 32, 1, 64, 19) if t >= 100 else QRectF(px - 27, 1, 54, 19)
-        p.drawRoundedRect(rect, 4, 4)
         font.setPixelSize(13)
         font.setBold(True)
         p.setFont(font)
+        label = _timestamp(t)
+        width = max(64 if t >= 100 else 54, p.fontMetrics().horizontalAdvance(label) + 10)
+        rect = QRectF(px - width / 2, 1, width, 19)
+        p.drawRoundedRect(rect, 4, 4)
         p.setPen(QColor(c["onAccent"]))
-        p.drawText(rect, Qt.AlignCenter, f"{t:.2f} s")
+        p.drawText(rect, Qt.AlignCenter, label)
         p.end()
 
     def _tracks(self, p, x, length, tick, row, duration):
         host = self.host
+        self._commands.clear()
         c, data, font = host.colors, host.frames, p.font()
         robot = host.other_robot
         tracks = [
@@ -167,7 +204,14 @@ class Timeline(QWidget):
                     curve.moveTo(xx, yy)
                 else:
                     curve.lineTo(xx, yy)
-                if (
+                if key == "grip" and self._manual_since is not None:
+                    # The outgoing action occurs at this frame. The measured
+                    # jaw width reacts later and may be limited by the cube.
+                    before, after = f.get("previous_action"), f.get("action")
+                    if f["time"] >= self._manual_since and before and after and before[3] != after[3]:
+                        marks.append((xx, yy))
+                        self._commands.append((QPointF(xx, yy), f["time"], after[3] < before[3]))
+                elif (
                     j > 0
                     and int(f["time"] + 0.001) % 2 == 1
                     and int(f["time"] + 0.001) != int(data[j - 1]["time"] + 0.001)

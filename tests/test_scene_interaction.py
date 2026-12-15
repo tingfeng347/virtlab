@@ -1,5 +1,7 @@
 """Scene edits, Agent previews and the matching debug inspector."""
 
+from types import SimpleNamespace
+
 import mujoco as mj
 import numpy as np
 import pytest
@@ -175,3 +177,60 @@ def test_live_recording_updates_agent_time_without_rebinding_a_draft(bench, qtbo
     w.stop_record()
     assert w.chat.input.toPlainText() == "wasd cv"
     assert w.chat.change.isVisible() and w.chat.session["ref"]["run"] is None
+
+
+def test_manual_timeline_marks_key_and_pad_transitions_at_control_resolution(bench, qtbot, monkeypatch):
+    import glfw
+
+    w = bench
+    w.project.configure(simulation={"frequency": 500, "timestep": 0.002})
+    # Only the device boundary is synthetic. Run the actual Qt transport,
+    # MuJoCo simulation, recording and reload of the short manual trace.
+    pad = SimpleNamespace(axes=[0.0] * 6, buttons=[0, 0])
+    monkeypatch.setattr(glfw, "init", lambda: True)
+    monkeypatch.setattr(glfw, "joystick_is_gamepad", lambda i: i == glfw.JOYSTICK_1)
+    monkeypatch.setattr(glfw, "poll_events", lambda: None)
+    monkeypatch.setattr(glfw, "get_gamepad_state", lambda _: pad)
+    w.prefs["plugins"]["gamepad"]["enabled"] = True
+    w.start_record()
+    w.step()
+    for _ in range(2):
+        qtbot.keyClick(w.page.center, Qt.Key_C)
+        w.step()
+    pad.buttons[1] = 1
+    w.step()
+    w.step()
+    w.stop_record()
+    bar = w.page.timeline
+    qtbot.waitUntil(bar.isVisible)
+    bar.grab()
+    assert [(t, closing) for _, t, closing in bar._commands] == [(0.002, True), (0.006, False)]
+    start, end = bar.bounds()
+    for point, stamp, closing in bar._commands:
+        assert point.x() == pytest.approx(start + stamp / w.duration() * (end - start))
+        qtbot.mouseMove(bar, point.toPoint())
+        assert ("夹紧指令" if closing else "松开指令") in bar.toolTip()
+        assert f"{stamp:.3f}" in bar.toolTip()
+        qtbot.mouseClick(bar, Qt.LeftButton, pos=point.toPoint())
+        assert w.current_time() == stamp
+        assert w.frame["action"][3] == (0.0 if closing else 0.075)
+
+
+def test_takeover_marks_exclude_expert_prefix_and_snap_to_the_command_frame(bench, qtbot):
+    w = bench
+    rid = Episode(w.project, interval=0.2).finish()
+    child = Episode.branch(w.project, rid, 3.8, manual=True)
+    w.start_record(episode=child)
+    qtbot.keyClick(w.page.center, Qt.Key_V)
+    w.step()
+    w.step()
+    w.stop_record()
+    w.switch("debug")
+    w.seek(0)
+    bar = w.page.timeline
+    qtbot.waitUntil(bar.isVisible)
+    bar.grab()
+    [(point, when, closing)] = bar._commands
+    assert when == pytest.approx(3.8) and not closing
+    qtbot.mouseClick(bar, Qt.LeftButton, pos=point.toPoint() - QPoint(4, 0))
+    assert w.current_time() == when and w.frame["action"][3] == 0.075
