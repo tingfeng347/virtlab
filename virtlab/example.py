@@ -25,8 +25,8 @@ def populate(project: Project, *, training=False):
         if event.world.score()["success"]:
             project.annotate(f"EP_{seed:03}", selected=True)
     good = Episode(project, seed=0, interval=0.2).finish()
-    failure = Episode(project, seed=0, place_offset=(0, 0.09), interval=0.2).finish()
-    recovered = Episode.branch(project, failure, 3.8, offset=(0, -0.04)).finish()
+    failure = Episode(project, seed=0, place_offset=(0, -0.094), interval=0.2).finish()
+    recovered = Episode.branch(project, failure, 3.8, offset=(0, 0.04)).finish()
     project.put("example", dict(debug=good, original=failure, branch=recovered, demo="EP_006"))
     if training:
         from .jobs import submit

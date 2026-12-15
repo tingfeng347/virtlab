@@ -6,7 +6,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from .episodes import randomized_scene, reward_weights, training_reward, world_factory
+from .episodes import observations, randomized_scene, reward_weights, training_reward, world_factory
 
 
 class PickPlaceEnv(gym.Env):
@@ -26,16 +26,16 @@ class PickPlaceEnv(gym.Env):
             high=np.array([1.0, 1.0, 1.5, 0.08]),
             dtype=np.float64,
         )
-        self.observation_space = spaces.Dict(
-            {
-                "time": spaces.Box(0.0, np.inf, shape=(), dtype=np.float64),
-                "pick": spaces.Box(-np.inf, np.inf, shape=(3,), dtype=np.float64),
-                "place": spaces.Box(-np.inf, np.inf, shape=(3,), dtype=np.float64),
-                "ee": spaces.Box(-np.inf, np.inf, shape=(3,), dtype=np.float64),
-                "grip": spaces.Box(-np.inf, np.inf, shape=(), dtype=np.float64),
-                "joints": spaces.Box(-np.inf, np.inf, shape=(9,), dtype=np.float64),
-            }
-        )
+        channels = {
+            "time": spaces.Box(0.0, np.inf, shape=(), dtype=np.float64),
+            "pick": spaces.Box(-np.inf, np.inf, shape=(3,), dtype=np.float64),
+            "place": spaces.Box(-np.inf, np.inf, shape=(3,), dtype=np.float64),
+            "ee": spaces.Box(-np.inf, np.inf, shape=(3,), dtype=np.float64),
+            "grip": spaces.Box(-np.inf, np.inf, shape=(), dtype=np.float64),
+            "joints": spaces.Box(-np.inf, np.inf, shape=(9,), dtype=np.float64),
+        }
+        allowed = observations(self.config)
+        self.observation_space = spaces.Dict({k: channels[k] for k in allowed})
 
     def _observe(self):
         obs = self.world.observe()

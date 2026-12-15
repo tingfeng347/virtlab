@@ -1,18 +1,21 @@
 """Thin bindings to the C++20 control clock, MuJoCo stepping and state API."""
+
 from __future__ import annotations
 
 import ctypes as c
+import platform
 from functools import lru_cache
 from pathlib import Path
-import platform
 
 import mujoco as mj
 import numpy as np
 
 
 class _Engine(c.Structure):
-    _fields_ = [(symbol, c.c_void_p) for symbol in
-                ("mj_step", "mj_forward", "mj_stateSize", "mj_getState", "mj_setState")]
+    _fields_ = [
+        (symbol, c.c_void_p)
+        for symbol in ("mj_step", "mj_forward", "mj_stateSize", "mj_getState", "mj_setState")
+    ]
 
 
 @lru_cache(maxsize=1)
@@ -24,26 +27,41 @@ def _load():
     runtime = c.CDLL(str(binary))
     if runtime.vl_version() != mj.mj_version():
         raise RuntimeError("MuJoCo ABI changed. Rebuild with python scripts/build_native.py")
-    library = next(Path(mj.__file__).parent.glob(f"*mujoco*{suffix}*"))
+    pattern = "mujoco.dll" if suffix == ".dll" else f"libmujoco*{suffix}*"
+    library = next(Path(mj.__file__).parent.glob(pattern), None)
+    if library is None:
+        raise RuntimeError(f"MuJoCo shared library missing ({pattern})")
     backend = c.CDLL(str(library))
     functions = _Engine(*(c.cast(getattr(backend, key), c.c_void_p) for key, _ in _Engine._fields_))
     ptr = c.c_void_p
     runtime.vl_state_size.argtypes = [ptr, ptr]
     runtime.vl_capture.argtypes = runtime.vl_restore.argtypes = [ptr, ptr, ptr, ptr, c.c_int]
     runtime.vl_advance.argtypes = [
-        ptr, ptr, ptr, ptr, c.c_int, c.c_int64, c.c_double, ptr, c.c_int, ptr, ptr
+        ptr,
+        ptr,
+        ptr,
+        ptr,
+        c.c_int,
+        c.c_int64,
+        c.c_double,
+        ptr,
+        c.c_int,
+        ptr,
+        ptr,
     ]
     return runtime, backend, functions
 
 
 def _checked(result: int) -> int:
     if result < 0:
-        raise ValueError({
-            -1: "Incompatible control, contact or state dimensions",
-            -2: "Non-finite state or control input",
-            -3: "Control frequency must not exceed physics frequency",
-            -4: "MuJoCo integration became unstable",
-        }[result])
+        raise ValueError(
+            {
+                -1: "Incompatible control, contact or state dimensions",
+                -2: "Non-finite state or control input",
+                -3: "Control frequency must not exceed physics frequency",
+                -4: "MuJoCo integration became unstable",
+            }[result]
+        )
     return result
 
 
@@ -51,6 +69,8 @@ class Runtime:
     """One independent model/data pair and command clock. No GUI dependency."""
 
     def __init__(self, model: mj.MjModel, data: mj.MjData, flags=None):
+        if data.model._address != model._address:
+            raise ValueError("Model and data belong to different worlds")
         self.library, self._backend, self._functions = _load()
         self.model = model
         self.data = data
@@ -62,10 +82,19 @@ class Runtime:
 
     def step(self, controls, cycle: int, frequency: float) -> int:
         controls = np.ascontiguousarray(controls, dtype=np.float64)
-        return _checked(self.library.vl_advance(
-            *self._args, controls.ctypes.data, controls.size, cycle, frequency,
-            self.flags.ctypes.data if self.flags.size else None, self.flags.size,
-            c.byref(self.events), c.byref(self.work)))
+        return _checked(
+            self.library.vl_advance(
+                *self._args,
+                controls.ctypes.data,
+                controls.size,
+                cycle,
+                frequency,
+                self.flags.ctypes.data if self.flags.size else None,
+                self.flags.size,
+                c.byref(self.events),
+                c.byref(self.work),
+            )
+        )
 
     def capture(self) -> list[float]:
         dest = np.empty(self.size, dtype=np.float64)

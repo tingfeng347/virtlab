@@ -1,10 +1,10 @@
 """Independent, contact-aware evaluation. No access to the learning objective."""
+
 from dataclasses import dataclass
 
 import numpy as np
 
 from .model import BIN_FLOOR, BIN_WALL
-
 
 LEFT, RIGHT, COLLISION, FLOOR, BOTH = 1, 2, 4, 8, 128
 
@@ -49,8 +49,15 @@ class Evaluation:
             self.released = True
         self.inside = bool(inside)
         self.position_error = float(error)
-        if (self.lifted and self.released and self.inside and events & FLOOR
-                and not events & (LEFT | RIGHT) and speed < 0.012 and not self.collision):
+        if (
+            self.lifted
+            and self.released
+            and self.inside
+            and events & FLOOR
+            and not events & (LEFT | RIGHT)
+            and speed < 0.012
+            and not self.collision
+        ):
             self.stable += dt
             if self.stable + 1e-9 >= stable_time and self.completion_time is None:
                 self.completion_time = time
@@ -84,7 +91,9 @@ def location(data, half_cube, half_bin):
     world_to_box = box.xmat.reshape(3, 3).T
     relative = world_to_box @ (cube.xpos - box.xpos)
     extent = abs(world_to_box @ cube.xmat.reshape(3, 3)) @ half_cube
-    inside = (np.all(abs(relative[:2]) + extent[:2] <= half_bin[:2] - BIN_WALL + 1e-5)
-              and relative[2] + extent[2] <= half_bin[2] + 1e-5
-              and relative[2] - extent[2] >= -half_bin[2] + BIN_FLOOR - 0.003)
+    inside = (
+        np.all(abs(relative[:2]) + extent[:2] <= half_bin[:2] - BIN_WALL + 1e-5)
+        and relative[2] + extent[2] <= half_bin[2] + 1e-5
+        and relative[2] - extent[2] >= -half_bin[2] + BIN_FLOOR - 0.003
+    )
     return inside, np.linalg.norm(relative[:2])

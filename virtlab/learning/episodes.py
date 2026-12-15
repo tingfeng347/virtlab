@@ -1,11 +1,13 @@
 """Independent episode runner. Reward shaping never determines a formal score."""
 
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
 
 from ..physics import default_scene
+from ..project import OBSERVATIONS
 from ..storage import digest
 from .policy import INTERFACE, Policy, load_policy
 
@@ -66,18 +68,20 @@ def training_reward(score, weights):
     return float(sum(weights[key] * x for key, x in terms.items()))
 
 
-def _check_observations(config):
-    allowed = config.get("observations")
-    if allowed is not None:
-        missing = set(INTERFACE["observations"]) - set(allowed)
-        if missing:
-            raise PermissionError(f"Missing authorised observations: {sorted(missing)}")
+def observations(config, required=()):
+    allowed = tuple(config.get("observations", OBSERVATIONS))
+    unknown = set(allowed) - set(OBSERVATIONS)
+    missing = set(required) - set(allowed)
+    if unknown:
+        raise PermissionError(f"Unauthorised observations: {sorted(unknown)}")
+    if missing:
+        raise PermissionError(f"Missing authorised observations: {sorted(missing)}")
+    return allowed
 
 
 def world_factory(scene, seed, config):
     from ..physics import PandaWorld
 
-    _check_observations(config)
     physics = {k: v for k, v in config.items() if k not in ("model_path", "observations")}
     return PandaWorld(scene=scene, seed=seed, config=physics, model_path=config.get("model_path"))
 
@@ -88,6 +92,7 @@ class Episodes:
     def __init__(self, scene=None, config=None):
         self.scene = scene
         self.config = dict(config or {})
+        self.allowed = observations(self.config, INTERFACE["observations"])
         self.world = None
         self.timeout = float(self.config.get("timeout", 10.0))
         self.limit = int(np.ceil(self.timeout * self.config.get("frequency", 50))) + 1
@@ -103,19 +108,23 @@ class Episodes:
         world = self.world
         frames = []
         steps = 0
+        obs = world.observe()
         while world.time < self.timeout - 1e-8:
             if steps >= self.limit:
                 raise RuntimeError("Simulation clock is not advancing as configured")
             # A detached copy on an explicit allow-list means even an in-place
             # observation edit cannot change the world or the recorded sample.
-            obs = world.observe()
-            action = list(policy({k: deepcopy(obs[k]) for k in INTERFACE["observations"]}))
+            observed = {k: obs[k] for k in self.allowed}
+            action = list(policy(deepcopy(observed)))
             if record:
-                frames.append(dict(world.frame(), obs=obs, action=action, purpose="evaluation"))
-            world.step(action)
+                frames.append(dict(world.frame(), obs=observed, action=action, purpose="evaluation"))
+            obs = world.step(action)
+            if record:
+                frames[-1]["effective"] = world.time
             steps += 1
         if record:
-            frames.append(dict(world.frame(), obs=world.observe(), purpose="evaluation"))
+            observed = {k: obs[k] for k in self.allowed}
+            frames.append(dict(world.frame(), obs=observed, action=None, purpose="evaluation"))
         score = world.score()
         return {
             "seed": seed,
@@ -131,7 +140,7 @@ class Episodes:
 
 def evaluate(policy, *, scene=None, config=None, seeds=DEFAULT_TEST_SEEDS, record=True):
     """Evaluate frozen weights on the hold-out split without training callbacks."""
-    if isinstance(policy, (str, Path)):
+    if isinstance(policy, (str, Path, dict)):
         policy = load_policy(policy)
     seeds = [int(x) for x in seeds]
     if not seeds or len(set(seeds)) != len(seeds):
@@ -139,11 +148,16 @@ def evaluate(policy, *, scene=None, config=None, seeds=DEFAULT_TEST_SEEDS, recor
     episodes = Episodes(scene, config)
     trials = [episodes.run(policy, seed, split="test", record=record) for seed in seeds]
     n = sum(t["success"] for t in trials)
+    times = [t["score"]["completion_time"] for t in trials if t["success"]]
     return {
         "policy_sha256": policy.sha256 if isinstance(policy, Policy) else None,
         "successes": n,
         "total": len(trials),
         "success_rate": n / len(trials),
+        "mean_success_time": float(np.mean(times)) if times else None,
+        "mean_energy": float(np.mean([t["score"]["energy"] for t in trials])),
+        "failures": dict(Counter(t["reason"] for t in trials if not t["success"])),
+        "observations": list(episodes.allowed),
         "split": "test",
         "trials": trials,
     }
