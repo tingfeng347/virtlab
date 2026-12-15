@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sys
-from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -13,6 +12,7 @@ import mujoco as mj
 import numpy as np
 from PIL import Image
 
+from . import graphics
 from .runs import make_world
 from .storage import encode, export_path
 
@@ -44,13 +44,11 @@ class Camera:
         self.options.geomgroup[3:] = 0
         self.scene = mj.MjvScene(model, maxgeom=10000)
         self.rect = mj.MjrRect(0, 0, width, height)
-        gl = getattr(mj, "GLContext", None)
-        if gl is not None:
-            self.gl = gl(width, height)
+        self.gl = graphics.create_context(width, height)
         try:
-            with self._current():
-                self.context = mj.MjrContext(model, mj.mjtFontScale.mjFONTSCALE_150)
-                mj.mjr_setBuffer(mj.mjtFramebuffer.mjFB_OFFSCREEN, self.context)
+            with self.gl.as_current():
+                self.graphics = graphics.describe(self.gl)
+                self.context = graphics.offscreen(model, mj.mjtFontScale.mjFONTSCALE_150)
                 # Apple's OpenGL lacks ARB_clip_control. Request the supported
                 # mapping directly. Keep reversed Z on native clip-control drivers.
                 self.context.readDepthMap = (
@@ -62,12 +60,9 @@ class Camera:
             self.close()
             raise
 
-    def _current(self):
-        return self.gl.as_current() if self.gl else nullcontext()
-
     def close(self):
         if self.context:
-            with self._current():
+            with self.gl.as_current():
                 self.context.free()
             self.context = None
         if self.gl:
@@ -137,7 +132,7 @@ class Camera:
         self._update(camera)
         shape = self.rect.height, self.rect.width
         values = {}
-        with self._current():
+        with self.gl.as_current():
             # OpenGL rows start at the bottom. All channels use image order.
             if "rgb" in channels:
                 rgb = np.empty((*shape, 3), np.uint8)
