@@ -249,3 +249,45 @@ def test_compact_controls_and_global_setting_changes(show, panda, qtbot):
     assert not view._prefs()["shadows"]
     view.host.prefs["shadows"] = True
     assert view._prefs()["shadows"]
+
+
+def test_editor_shadow_pass_never_changes_training_camera_or_geometry(show, panda):
+    from virtlab.sensors import Camera
+
+    original = panda.snapshot()
+    materials = panda.model.mat_rgba.copy()
+    lights = panda.model.light_diffuse.copy()
+    frame = panda.frame()
+    with Camera(panda.model, width=256, height=160) as camera:
+        before = camera.capture(frame)
+        view = show(panda)
+        normal = view.image.copy()
+        view._toggle("shadows", False)
+        view._draw()
+        assert not view.error and view.image != normal
+        view.host.ui["hidden"] = ["table"]
+        view._toggle("shadows", True)
+        view._draw()
+        assert not view.error and view.renderer.table is None
+        view.host.ui["hidden"] = []
+        view._change(camera="camera")
+        view._draw()
+        assert not view.error and view.renderer.table is None
+        after = camera.capture(frame)
+    np.testing.assert_array_equal(lights, panda.model.light_diffuse)
+    np.testing.assert_array_equal(materials, panda.model.mat_rgba)
+    assert original == panda.snapshot()
+    np.testing.assert_array_equal(before["segmentation"], after["segmentation"])
+    np.testing.assert_allclose(before["depth"], after["depth"], atol=0.0001)
+    assert np.mean(np.abs(before["rgb"].astype(float) - after["rgb"])) < 0.1
+
+
+def test_outline_does_not_wrap_across_viewport_edges(show, panda):
+    renderer = show(panda).renderer
+    renderer.ids = np.zeros((10, 12), np.uint32)
+    renderer.ids[2:8, :3] = 300
+    renderer.segment_keys = {1: "cube", 300: "bin"}
+    pixels = np.zeros((10, 12, 3), np.uint8)
+    renderer.outline(pixels, "bin", (255, 120, 10))
+    assert pixels[3, 2, 0] == 255 and pixels[3, 3, 0] == 255
+    assert not pixels[:, -1].any()

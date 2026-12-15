@@ -374,8 +374,13 @@ class ViewRenderer:
                     mj.mjr_readPixels(pixels, None, self.rect, self.context)
             finally:
                 self.scene.flags[:] = previous
-            packed = pixels[::-1].astype(np.uint32)
-            self.ids = packed[:, :, 0] + (packed[:, :, 1] << 8) + (packed[:, :, 2] << 16)
+            # The built-in scenes fit in the low byte. Keep full 24-bit
+            # segment IDs for larger imported models.
+            if self.scene.ngeom < 256 and max(self.segment_keys, default=0) < 256:
+                self.ids = np.ascontiguousarray(pixels[::-1, :, 0])
+            else:
+                packed = pixels[::-1].astype(np.uint32)
+                self.ids = packed[:, :, 0] + (packed[:, :, 1] << 8) + (packed[:, :, 2] << 16)
         return self.ids
 
     def _pixel(self, pos):
@@ -400,13 +405,19 @@ class ViewRenderer:
         chosen = [i for i, obj in self.segment_keys.items() if self.member(obj, key)]
         if not chosen:
             return
-        mask = np.isin(self.segments(), chosen)
-        # A narrow two-sided outline follows the actual visible silhouette.
-        dilated = mask.copy()
-        eroded = mask.copy()
-        for axis in (0, 1):
-            for delta in (-1, 1):
-                neighbor = np.roll(mask, delta, axis=axis)
-                dilated |= neighbor
-                eroded &= neighbor
-        pixels[dilated ^ eroded] = color
+        ids = self.segments()
+        low, high = min(chosen), max(chosen)
+        if high - low + 1 == len(chosen):
+            mask = (ids >= low) & (ids <= high)
+        else:
+            mask = np.isin(ids, chosen)
+        # Mark both sides of a silhouette without wrapping across the
+        # opposite viewport edge when the object is partially onscreen.
+        edges = np.zeros_like(mask)
+        vertical = mask[1:] ^ mask[:-1]
+        horizontal = mask[:, 1:] ^ mask[:, :-1]
+        edges[1:] |= vertical
+        edges[:-1] |= vertical
+        edges[:, 1:] |= horizontal
+        edges[:, :-1] |= horizontal
+        pixels[edges] = color
