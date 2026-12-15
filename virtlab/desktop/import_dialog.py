@@ -4,22 +4,34 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QFileDialog,
+    QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
 )
 
 from ..access import Access
 from ..robots import builtin
-from .common import line, panel, tool
+from .common import icon, line, panel, tool
+from .prefs_widgets import Combo
 from .scene import button_icon, scroll, title
 from .viewport import Viewport
+
+WARNING_TEXT = {
+    "No compatible robot controller": "控制器未匹配，导入后仍可查看模型和调整关节。",
+    "No active collision geometry": "模型没有启用的碰撞体。",
+    "Joint limits disabled for this preview": "此次预览已停用关节限位。",
+    "Collisions disabled for this preview": "此次预览已停用碰撞。",
+    "Only the first URDF material per visual is used": "每个 URDF 可视部件仅使用第一种材质。",
+    "Controller trial failed: check pose, contacts, limits and actuator units": "控制器试运行失败，请检查姿态、接触、限位和执行器单位。",
+}
 
 
 class ImportView(Viewport):
@@ -27,6 +39,7 @@ class ImportView(Viewport):
 
     def __init__(self, host):
         super().__init__(host, "import")
+        self.go2 = False
         self.setToolTip(
             host.t(
                 "拖动旋转视角，滚轮缩放，双击复位。",
@@ -41,15 +54,32 @@ class ImportView(Viewport):
 
     def show_robot(self, robot):
         self.host.ui.pop("import_robot_view", None)
+        self.go2 = robot.kind == "go2"
         self.display(robot.model, robot.frame())
-        if self.view is not None and robot.kind == "go2":
-            self._change(azimuth=237, elevation=-15, distance=1.44)
+        self.host.ui.pop("import_robot_view", None)
+
+    def _initial_view(self):
+        view = super()._initial_view()
+        if self.go2:
+            view.update(azimuth=237, elevation=-15, distance=self._go2_distance())
+        return view
+
+    def _go2_distance(self):
+        # Preserve the reference angle. On a narrow portrait preview the horizontal
+        # field of view is smaller, so back up until both front feet fit.
+        return max(1.44, 1.78 * self.height() / max(1, self.width()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.go2 and self.view:
+            self.view["distance"] = self._go2_distance()
 
     def clear(self):
         self._draw_timer.stop()
         if self.renderer:
             self.renderer.close()
         self.renderer = self.frame = self.drag = self.view = None
+        self.image = QImage()
         self.error = ""
         self.update()
 
@@ -97,6 +127,33 @@ class ImportView(Viewport):
         p.end()
 
 
+class _Name(QLabel):
+    """Preserve the full file or joint name without pushing the mapping off the panel."""
+
+    def __init__(self, text="", size=0):
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setTextFormat(Qt.PlainText)
+        if size:
+            font = self.font()
+            font.setPixelSize(size)
+            self.setFont(font)
+        self.set_name(text)
+
+    def set_name(self, text, tooltip=None):
+        self._full = text
+        self.setAccessibleName(text)
+        self.setToolTip(text if tooltip is None else tooltip)
+        self._elide()
+
+    def _elide(self):
+        self.setText(self.fontMetrics().elidedText(self._full, Qt.ElideMiddle, self.width()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
+
+
 class Toggle(QCheckBox):
     def __init__(self, accent):
         super().__init__()
@@ -124,34 +181,44 @@ class ImportDialog(QDialog):
         self.host = host
         self.setObjectName("importRobot")
         c = host.colors
-        self.setStyleSheet(
-            f"QDialog#importRobot{{background:{c['panel']};border:1px solid {c['line']}}}"
-        )
+        self.setStyleSheet(f"""
+            QDialog#importRobot {{background:{c["panel"]};border:1px solid {c["line"]}}}
+            QPushButton#primary:disabled {{background:{c["header"]};border:1px solid {c["line"]};color:{c["muted"]}}}
+            QComboBox {{padding:0 0 0 7px}}
+            QComboBox::drop-down {{border:0;width:26px}}
+            QComboBox::down-arrow {{image:none;width:0;height:0}}
+        """)
         self.setFixedSize(min(966, host.width() - 40), min(660, host.height() - 32))
-        self.access = Access(host.project, host.prefs["plugins"])
+        self.compact = compact = self.height() < 625
         self.t = t = host.t
         self.path = builtin(model)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(1, 1, 1, 1)
         layout.setSpacing(0)
         header, row = title(t("导入机器人", "Import Robot"))
-        header.setFixedHeight(47)
+        header.setFixedHeight(39 if compact else 47)
         row.addWidget(tool("x", self.reject, size=22))
         layout.addWidget(header)
-        body, column_layout = panel(gap=16, margins=(22, 19, 22, 17))
+        body, column_layout = panel(
+            gap=10 if compact else 16, margins=(16, 10, 16, 9) if compact else (22, 19, 22, 17)
+        )
         layout.addWidget(body, 1)
         bar, b = panel(horizontal=True, gap=16)
         bar.setFixedHeight(40)
         file, r = panel(horizontal=True, gap=10, name="dock", margins=(13, 0, 8, 0))
         r.addWidget(button_icon("file", c["text"], 22))
-        self.file = line("")
-        self.file.setMinimumWidth(0)
+        self.file = _Name()
         r.addWidget(self.file, 1)
         self.format = line("MJCF")
         r.addWidget(self.format)
-        r.addWidget(tool("chevron-down", self.builtin_menu))
+        self.builtin_button = tool(
+            "chevron-down", self.builtin_menu, tip=t("内置模型", "Built-in models")
+        )
+        self.builtin_button.setAccessibleName(self.builtin_button.toolTip())
+        r.addWidget(self.builtin_button)
         b.addWidget(file, 1)
         browse = QPushButton(t("浏览…", "Browse…"))
+        browse.setObjectName("browseRobot")
         browse.setFixedSize(max(99, browse.sizeHint().width() + 4), 38)
         browse.clicked.connect(self.browse)
         b.addWidget(browse)
@@ -161,23 +228,24 @@ class ImportDialog(QDialog):
         self.image = ImportView(host)
         self.finished.connect(lambda _: self.image.dispose())
         v.addWidget(self.image, 1)
-        caption, cap = panel(horizontal=True, name="header", margins=(14, 0, 12, 0))
+        caption, cap = panel(horizontal=True, name="header", gap=12, margins=(14, 0, 12, 0))
         caption.setFixedHeight(35)
-        self.name = line("", size=16)
+        self.name = _Name(size=16)
         self.count = line("", size=15)
-        self.name.setMinimumWidth(0)
         cap.addWidget(self.name, 1)
         cap.addWidget(self.count)
         v.addWidget(caption)
         m.addWidget(preview, 1)
-        col, rail = panel(gap=9)
+        col, rail = panel(gap=6 if compact else 9)
         col.setFixedWidth(316)
         options, o = panel(name="dock")
         h, _ = title(t("导入选项", "Import Options"))
+        if compact:
+            h.setFixedHeight(34)
         o.addWidget(h)
-        self.unit = QComboBox()
+        self.unit = Combo(c)
         self.unit.addItem(t("米 (m)", "Metres (m)"))
-        self.up = QComboBox()
+        self.up = Combo(c)
         self.up.addItem("Z")
         self.collisions = Toggle(c["accent"])
         self.limits = Toggle(c["accent"])
@@ -188,26 +256,39 @@ class ImportDialog(QDialog):
             (t("保留关节限位", "Keep joint limits"), self.limits),
         ]:
             wrap, form = panel(horizontal=True, margins=(12, 0, 10, 0))
-            wrap.setFixedHeight(35)
+            wrap.setFixedHeight(32 if compact else 35)
             form.addWidget(line(label))
             form.addStretch()
-            if isinstance(field, QComboBox):
-                field.setFixedWidth(155)
+            field.setAccessibleName(label)
+            if isinstance(field, Combo):
+                field.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+                field.setFixedSize(155, 29 if compact else 30)
             form.addWidget(field)
             o.addWidget(wrap)
         self.mapping_button = tool(
-            "chevron-down", self.fold, text=t(" 关节映射", " Joint Mapping"), w=0, h=37
+            "chevron-down",
+            self.fold,
+            text=t(" 关节映射", " Joint Mapping"),
+            w=0,
+            h=34 if compact else 37,
         )
         self.mapping_button.setStyleSheet(
             f"text-align:left;padding-left:8px;background:{c['header']};border-top:1px solid {c['line']}"
         )
         o.addWidget(self.mapping_button)
-        body_map, self.mapping = panel(margins=(24, 6, 10, 7), gap=3)
+        body_map, self.mapping = panel(
+            margins=(24, 3, 10, 3) if compact else (24, 6, 10, 7), gap=2 if compact else 3
+        )
         self.list_view = scroll(body_map)
         o.addWidget(self.list_view, 1)
         rail.addWidget(options, 1)
         self.result = tool(
-            "circle-check", self.details, text=t(" 检查通过", " Verified"), color=c["green"], w=0, h=42
+            "circle-check",
+            self.details,
+            text=t(" 检查通过", " Verified"),
+            color=c["green"],
+            w=0,
+            h=35 if compact else 42,
         )
         self.result.setStyleSheet("text-align:left;padding-left:12px")
         rail.addWidget(self.result)
@@ -220,7 +301,7 @@ class ImportDialog(QDialog):
             btn.setFixedSize(97, 37)
             btn.clicked.connect(slot)
             buttons.addWidget(btn)
-        rail.addSpacing(16)
+        rail.addSpacing(4 if compact else 16)
         rail.addWidget(controls)
         v.addSpacing(36)
         m.addWidget(col)
@@ -231,11 +312,11 @@ class ImportDialog(QDialog):
 
     def fold(self):
         self.list_view.setVisible(self.list_view.isHidden())
+        self.mapping_button.setIcon(
+            icon("chevron-right" if self.list_view.isHidden() else "chevron-down")
+        )
 
     def builtin_menu(self):
-        from PySide6.QtGui import QCursor
-        from PySide6.QtWidgets import QMenu
-
         menu = QMenu(self)
         for name, key in (
             ("Unitree Go2", "go2"),
@@ -243,8 +324,9 @@ class ImportDialog(QDialog):
             ("Franka Panda", "panda"),
             ("MJX Panda", "mjx_panda"),
         ):
-            menu.addAction(name, lambda k=key: self.choose(builtin(k)))
-        menu.exec(QCursor.pos())
+            menu.addAction(name, lambda _checked=False, k=key: self.choose(builtin(k)))
+        menu.exec(self.builtin_button.mapToGlobal(self.builtin_button.rect().bottomLeft()))
+        menu.deleteLater()
 
     def browse(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -263,17 +345,97 @@ class ImportDialog(QDialog):
     def options(self):
         return dict(collisions=self.collisions.isChecked(), limits=self.limits.isChecked())
 
+    @property
+    def access(self):
+        # Re-check the current grants at commit time, even if a preview was allowed earlier.
+        return Access(self.host.project, self.host.prefs["plugins"])
+
+    def _diagnostic(self, error):
+        message = str(error)
+        if not isinstance(error, PermissionError):
+            return message
+        first, separator, last = message.partition(" · ")
+        key = first if first in ("mjcf", "urdf") else last
+        if not separator or key not in ("mjcf", "urdf"):
+            return message
+        plugin = key.upper()
+        self.format.setText(plugin)
+        if not self.host.prefs["plugins"].get(key, {}).get("enabled"):
+            return self.t(
+                f"请在「设置 → 插件」中启用「{plugin} 导入」。",
+                f"Enable {plugin} import in Settings → Plugins.",
+            )
+        internal = self.path.is_relative_to(self.host.project.root) or self.path.is_relative_to(
+            builtin("go2").parent.parent
+        )
+        option = (
+            self.t("仅项目目录", "Project only")
+            if internal
+            else self.t("项目与所选模型目录", "Project and selected folder")
+        )
+        return self.t(
+            f"{plugin} 导入器没有读取权限。\n请在「设置 → 插件 → {plugin} 导入」中将「文件读取」设为「{option}」。",
+            f"{plugin} import cannot read this file.\nIn Settings → Plugins → {plugin} import, set Read files to “{option}”.",
+        )
+
+    def _show_mapping(self, report):
+        go2 = report["kind"] == "go2"
+        joints = report["joints"]
+        if go2:
+            entries = [
+                ("FR", self.t("右前腿", "Front right")),
+                ("FL", self.t("左前腿", "Front left")),
+                ("RR", self.t("右后腿", "Rear right")),
+                ("RL", self.t("左后腿", "Rear left")),
+            ]
+        else:
+            entries = [(joint["name"], joint["actuator"] or "—") for joint in joints]
+        for name, desc in entries:
+            bar, h = panel(horizontal=True, gap=6)
+            bar.setFixedHeight(31 if self.compact else 32)
+            h.addWidget(_Name(name, size=14), 1)
+            combo = Combo(self.host.colors)
+            combo.setAccessibleName(name)
+            combo.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            combo.setFixedSize(201 if go2 else 138, 29 if self.compact else 30)
+            short = combo.fontMetrics().elidedText(desc, Qt.ElideMiddle, combo.width() - 42)
+            combo.addItem(short, desc)
+            details = (
+                [
+                    f"{j['name']} → {j['actuator'] or '—'}"
+                    for j in joints
+                    if j["name"].startswith(name + "_")
+                ]
+                if go2
+                else [f"{name} → {desc}"]
+            )
+            if details:
+                combo.insertSeparator(1)
+                for item in details:
+                    combo.addItem(item)
+                    row = combo.model().item(combo.count() - 1)
+                    row.setEnabled(False)
+                    row.setToolTip(item)
+                width = max(combo.fontMetrics().horizontalAdvance(v) for v in details) + 46
+                combo.view().setMinimumWidth(min(self.width() - 50, max(210, width)))
+                combo.view().setTextElideMode(Qt.ElideMiddle)
+                combo.setToolTip("\n".join(details))
+            h.addWidget(combo)
+            self.mapping.addWidget(bar)
+        self.mapping.addStretch()
+
     def check(self, *_):
         t = self.t
-        self.file.setText(f"{self.path.parent.name} / {self.path.name}")
-        self.file.setToolTip(str(self.path))
+        self.file.set_name(f"{self.path.parent.name} / {self.path.name}", str(self.path))
         self.format.setText("URDF" if self.path.suffix.lower() == ".urdf" else "MJCF")
         self.apply_btn.setEnabled(False)
         while self.mapping.count():
             item = self.mapping.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-        self.name.clear()
+            if widget := item.widget():
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        self.name.set_name("")
         self.image.clear()
         self.count.clear()
         try:
@@ -282,74 +444,44 @@ class ImportDialog(QDialog):
             self.report = r
             self.format.setText(r["format"])
             if not r["visible"]:
-                raise ValueError("\n".join(r["errors"]))
-            self.name.setText(r["name"])
-            self.name.setToolTip(r["name"])
+                raise ValueError(t("模型没有可见的机器人几何体。", "The robot has no visible geometry."))
+            self.name.set_name(r["name"])
+            joints, drives = len(r["joints"]), len(r["actuators"])
             self.count.setText(
-                f"{len(r['joints'])} "
-                + t("个关节", "joints")
+                f"{joints} "
+                + t("个关节", "joint" if joints == 1 else "joints")
                 + "    │    "
-                + f"{len(r['actuators'])} "
-                + t("个执行器", "actuators")
+                + f"{drives} "
+                + t("个执行器", "actuator" if drives == 1 else "actuators")
             )
             if r["kind"] == "go2" and r["verified"]:
                 robot.step(2.5)
             self.image.show_robot(robot)
-            if r["kind"] == "go2":
-                entries = [
-                    ("FR", t("右前腿", "Front right")),
-                    ("FL", t("左前腿", "Front left")),
-                    ("RR", t("右后腿", "Rear right")),
-                    ("RL", t("左后腿", "Rear left")),
-                ]
-            else:
-                entries = [(j["name"], j["actuator"] or "—") for j in r["joints"]]
-            for name, desc in entries:
-                bar, h = panel(horizontal=True)
-                bar.setFixedHeight(32)
-                h.addWidget(line(name, size=14), 1)
-                combo = QComboBox()
-                combo.setFixedWidth(201 if r["kind"] == "go2" else 138)
-                combo.addItem(desc)
-                details = [
-                    f"{j['name']} → {j['actuator'] or '—'}"
-                    for j in r["joints"]
-                    if (j["name"].startswith(name + "_") if r["kind"] == "go2" else j["name"] == name)
-                ]
-                if details:
-                    combo.insertSeparator(1)
-                    for item in details:
-                        combo.addItem(item)
-                        combo.model().item(combo.count() - 1).setEnabled(False)
-                    combo.view().setMinimumWidth(
-                        max(210, max(combo.fontMetrics().horizontalAdvance(v) for v in details) + 46)
-                    )
-                    combo.setToolTip("\n".join(details))
-                h.addWidget(combo)
-                self.mapping.addWidget(bar)
-            self.mapping.addStretch()
+            self._show_mapping(r)
             self.apply_btn.setEnabled(True)
             passed = r["verified"]
             msg = t(" 检查通过", " Verified") if passed else t(" 控制器未匹配", " Controller unmatched")
         except (ValueError, OSError, RuntimeError) as exc:
-            self.image.error = str(exc)
+            self.image.error = self._diagnostic(exc)
             self.image.update()
             msg = t(" 检查失败", " Check failed")
-            self.report = {"errors": [str(exc)]}
+            self.report = {"errors": [self.image.error]}
             passed = False
-        from .common import icon
 
         color = self.host.colors["green" if passed else "accent"]
         self.result.setIcon(icon("circle-check" if passed else "circle-alert", color))
         self.result.setText(msg)
         self.result.setStyleSheet(f"text-align:left;padding-left:12px;color:{color}")
-        self.result.setToolTip(
-            "\n".join(self.report.get("errors", []) + self.report.get("warnings", []))
-        )
+        self.result.setToolTip("\n".join(self._messages()))
+
+    def _messages(self):
+        messages = self.report.get("errors", []) + self.report.get("warnings", [])
+        return [self.t(WARNING_TEXT.get(text, text), text) for text in messages]
 
     def details(self):
         box = QMessageBox(self)
         box.setWindowTitle(self.t("导入检查", "Import checks"))
+        box.setTextFormat(Qt.PlainText)
         r = self.report
         box.setText(
             "\n".join(
@@ -361,17 +493,25 @@ class ImportDialog(QDialog):
                         ("verified", self.t("策略已验证", "Controller verified")),
                     )
                 ]
-                + r.get("errors", [])
-                + r.get("warnings", [])
+                + self._messages()
             )
         )
         box.setDetailedText(json.dumps(r, ensure_ascii=False, indent=2))
         box.exec()
 
     def commit(self):
+        if not self.apply_btn.isEnabled():
+            return
+        previous = self.host.project.state()["robot"] or {}
         try:
-            self.access.robot(self.path, save=True, **self.options())
+            imported = self.access.robot(self.path, save=True, **self.options())
         except (ValueError, RuntimeError, OSError) as exc:
-            QMessageBox.warning(self, self.t("导入失败", "Import failed"), str(exc))
+            self.check()
+            QMessageBox.warning(self, self.t("导入失败", "Import failed"), self._diagnostic(exc))
         else:
+            if previous.get("digest") != imported["digest"]:
+                # A replacement robot must not inherit the old one's hidden parts.
+                hidden = self.host.ui.get("hidden", [])
+                old_parts = {"robot", *(j["name"] for j in previous.get("joints", []))}
+                self.host.ui["hidden"] = [name for name in hidden if name not in old_parts]
             self.accept()
