@@ -1,0 +1,195 @@
+"""Headless CPU training. Each update ends at a restartable episode boundary."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+from ..physics import default_scene
+from ..storage import digest
+from .algorithms import bc_update, encode_demos, explore, ppo_update
+from .episodes import Episodes, reward_weights, training_reward
+from .policy import CHECKPOINT, KNOTS, Policy, load_policy
+from .storage import read, write
+
+DEFAULTS = {
+    "bc": {"learning_rate": 0.5, "batch_size": 8},
+    "ppo": {"learning_rate": 0.18, "batch_size": 8, "reward": {}},
+}
+
+
+def _options(algorithm, options):
+    if algorithm not in DEFAULTS:
+        raise ValueError("Algorithm must be 'bc' or 'ppo'")
+    if options and set(options) - DEFAULTS[algorithm].keys():
+        raise ValueError(f"Unsupported {algorithm} options: {set(options) - DEFAULTS[algorithm].keys()}")
+    values = {**DEFAULTS[algorithm], **(options or {})}
+    size = values["batch_size"]
+    if not isinstance(size, int) or not (1 if algorithm == "bc" else 2) <= size <= 4096:
+        raise ValueError("Invalid training batch size")
+    if not 0 < values["learning_rate"] <= 1:
+        raise ValueError("Expected learning_rate in (0, 1]")
+    if algorithm == "ppo":
+        values["reward"] = reward_weights(values["reward"])
+    return values
+
+
+def _training_id(algorithm, scene, config, options, seed, targets, duration):
+    settings = dict(config)
+    path = settings.pop("model_path", None)
+    path = Path(path) if path else Path(__file__).parents[1] / "models/panda/panda.xml"
+    return digest(
+        {
+            "format": CHECKPOINT,
+            "algorithm": algorithm,
+            "mujoco": mujoco.__version__,
+            "numpy": np.__version__,
+            "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "scene": scene,
+            "config": settings,
+            "options": options,
+            "seed": seed,
+            "targets": targets,
+            "duration": duration,
+        }
+    )
+
+
+def _load_latest(checkpoints, training_id):
+    if not checkpoints:
+        raise ValueError("Cannot resume from weights only: no trainer checkpoint")
+    state = read(checkpoints[-1])
+    if state.get("format") != CHECKPOINT or state.pop("digest", None) != digest(state):
+        raise ValueError("Incomplete or corrupt trainer state")
+    policy = load_policy(state)
+    if policy.training_id != training_id:
+        raise ValueError("Scene, inputs, engine, seed or trainer settings changed since checkpoint")
+    return state, policy
+
+
+def _batch_ppo(episodes, policy, rng, options, optimizer):
+    # One latent pair is held for the whole rollout. Keep exploration stable
+    # across restarts and taper only by completed updates, not by planned length.
+    std = max(0.42, 0.96**policy.iteration)
+    samples = explore(policy.weights, std, options["batch_size"], rng)
+    scores, steps = [], 0
+    trial_seeds = rng.integers(0, 2**31, size=(len(samples) + 1) // 2)
+    for i, latent in enumerate(samples):
+        # Pair antithetic samples on the same geometry and detector seed.
+        trial = episodes.run(
+            Policy("ppo", latent), int(trial_seeds[i % len(trial_seeds)]), split="train"
+        )
+        scores.append(trial["score"])
+        steps += trial["steps"]
+    returns = np.array([training_reward(score, options["reward"]) for score in scores])
+    weights, loss = ppo_update(
+        policy.weights, std, samples, returns, optimizer, options["learning_rate"]
+    )
+    return weights, loss, steps, scores
+
+
+def train(
+    algorithm,
+    directory,
+    *,
+    scene=None,
+    config=None,
+    demos=None,
+    seed=0,
+    iterations=None,
+    resume=False,
+    callback=None,
+    options=None,
+):
+    """Train or continue to an absolute update count, saving before callbacks.
+
+    Pass the original training inputs on resume. At each completed update no
+    trajectories or live worlds remain in the learner. A process killed in the
+    middle of an update repeats it deterministically from the previous file.
+    """
+    options = _options(algorithm, options)
+    iterations = (6 if algorithm == "bc" else 8) if iterations is None else iterations
+    if not isinstance(iterations, int) or not 1 <= iterations <= 100_000:
+        raise ValueError("Invalid iteration count")
+    scene = scene if scene is not None else default_scene()
+    config = dict(config or {})
+    episodes = Episodes(scene, config)
+    if algorithm == "bc":
+        targets, duration = encode_demos(demos or [], episodes.timeout)
+        weights = np.tile([0, 0, 0, 0.155, 0.075], (KNOTS, 1))
+    else:
+        if demos:
+            raise ValueError("Independent PPO does not consume demonstrations")
+        targets, duration, weights = None, episodes.timeout, np.zeros(2)
+    training_id = _training_id(algorithm, scene, config, options, seed, targets, duration)
+    rng = np.random.default_rng(seed)
+    root = Path(directory)
+    checkpoints = sorted((root / "checkpoints").glob("step_??????.json"))
+    if resume:
+        state, policy = _load_latest(checkpoints, training_id)
+        rng.bit_generator.state = state["rng"]
+        optimizer = state["optimizer"]
+        metrics = state["metrics"]
+        steps = metrics["steps"]
+        policy.save(root / "policy.json")
+        if policy.iteration >= iterations:
+            if callback:
+                callback(metrics.copy())
+            return metrics
+    else:
+        if checkpoints or (root / "policy.json").exists():
+            raise FileExistsError("Choose a new job directory or resume the existing run")
+        optimizer, steps = {}, 0
+        policy = Policy(algorithm, weights, duration, 0, training_id)
+        policy.save(root / "initial.json")
+
+    while policy.iteration < iterations:
+        iteration = policy.iteration + 1
+        if algorithm == "bc":
+            size = min(options["batch_size"], len(targets))
+            batch = rng.choice(len(targets), size, replace=False)
+            weights, loss = bc_update(
+                policy.weights, targets[batch], optimizer, options["learning_rate"]
+            )
+            steps += size * KNOTS
+        else:
+            weights, loss, rollout_steps, scores = _batch_ppo(episodes, policy, rng, options, optimizer)
+            steps += rollout_steps
+        policy = Policy(algorithm, weights, duration, iteration, training_id)
+        if algorithm == "bc":
+            trial = episodes.run(policy, int(rng.integers(2**31)), split="train")
+            scores = [trial["score"]]
+
+        relative = f"checkpoints/step_{iteration:06d}.json"
+        metrics = {
+            "algorithm": algorithm,
+            "iteration": iteration,
+            "iterations": iterations,
+            "steps": steps,
+            "step_unit": "samples" if algorithm == "bc" else "controls",
+            "reward": float(
+                np.mean([training_reward(s, options.get("reward") or reward_weights()) for s in scores])
+            ),
+            "success_rate": float(np.mean([s["success"] for s in scores])),
+            "episodes": len(scores),
+            "loss": loss,
+            "checkpoint": relative,
+            "policy_sha256": policy.sha256,
+        }
+        state = {
+            "format": CHECKPOINT,
+            "policy": policy.as_dict(),
+            "optimizer": optimizer,
+            "rng": rng.bit_generator.state,
+            "metrics": metrics,
+            "options": options,
+            "seed": seed,
+        }
+        write(root / relative, {**state, "digest": digest(state)})
+        policy.save(root / "policy.json")
+        if callback and callback(metrics.copy()) is False:
+            break
+    return metrics
