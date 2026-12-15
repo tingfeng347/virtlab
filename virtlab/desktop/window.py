@@ -455,9 +455,13 @@ class Workbench(QMainWindow, Actions, Transport):
                 try:
                     answer = future.result()
                 except Exception as exc:
-                    answer = self.t("服务不可用", "Service unavailable") + " · " + str(exc)
-                session["messages"].append({"user": False, "text": answer, "ref": ref})
+                    answer = {
+                        "text": self.t("服务不可用", "Service unavailable") + " · " + type(exc).__name__
+                    }
+                msg = {"user": False, "ref": ref, **answer}
+                session["messages"].append(msg)
                 if self.chat and self.chat.session is session:
+                    self.chat.maybe_locate(msg)
                     self.chat.render()
 
     def system_theme(self, *_):

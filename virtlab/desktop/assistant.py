@@ -10,7 +10,8 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QComboBox, QFileDialog, QMenu, QMessageBox, QPlainTextEdit, QPushButton
 
-from ..agent import model_request, propose
+from ..agent import propose
+from ..assistant_bridge import ROLES, ask, public_context
 from .common import line, panel, tool
 from .scene import button_icon, scroll, title
 
@@ -226,14 +227,22 @@ class Chat:
         from urllib.parse import urlsplit
 
         local = urlsplit(h.prefs["endpoint"]).hostname in ("127.0.0.1", "localhost", "::1")
+        context = public_context(h.project, self.mode, ref) if remote else None
         if remote and (not local or h.prefs.get("provider") != "local"):
+            import json
+
             if (
                 QMessageBox.question(
                     h,
                     "Agent",
-                    self.t("将输入框中的文字发送至以下服务？", "Send the entered text to this service?")
+                    self.t(
+                        "将输入框文字和以下工作区数据发送至该服务？",
+                        "Send this message and the following workspace data to the service?",
+                    )
                     + "\n"
-                    + h.prefs["endpoint"],
+                    + h.prefs["endpoint"]
+                    + "\n\n"
+                    + json.dumps(context, ensure_ascii=False, indent=2),
                 )
                 != QMessageBox.Yes
             ):
@@ -243,14 +252,18 @@ class Chat:
         self.input.clear()
         self.refresh()
         if remote:
-            role = {"scene": "modeler", "debug": "robot"}.get(self.mode, "researcher")
+            role = ROLES.get(self.mode, "researcher")
             future = POOL.submit(
-                model_request,
+                ask,
+                h.project,
+                self.mode,
+                ref,
+                context,
+                text,
+                h.prefs["lang"],
                 h.prefs["endpoint"],
                 h.api_key,
-                model=h.prefs["models"][role],
-                message=text,
-                timeout=25,
+                h.prefs["models"][role],
             )
             h.listen(future, self.session, ref)
         else:
@@ -264,7 +277,23 @@ class Chat:
                     "args": result["args"],
                 }
             )
+            self.maybe_locate(messages[-1])
         self.render()
+
+    def maybe_locate(self, msg):
+        # Automatic calls are limited to navigating the active, unchanged reference.
+        # Writes, new branches, jobs and network transfers always require user action.
+        h = self.host
+        if (
+            not h.prefs["confirm_tools"]
+            and msg.get("tool") == "seek"
+            and msg["ref"] == self.reference()
+            and not self.input.toPlainText()
+            and not h.active_dialog
+            and not h.recording
+            and not h.playing
+        ):
+            self.action(msg)
 
     def render(self):
         column_layout = self.messages[1]

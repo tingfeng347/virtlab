@@ -178,7 +178,7 @@ class _NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
-def model_request(url, key="", *, model=None, message=None, timeout=8):
+def model_request(url, key="", *, model=None, message=None, system=None, timeout=8):
     parts = parse.urlsplit(url)
     if (
         not parts.hostname
@@ -192,15 +192,16 @@ def model_request(url, key="", *, model=None, message=None, timeout=8):
         )
     ):
         raise ValueError("请选择 HTTPS 或本机 HTTP 服务")
+    messages = [{"role": "user", "content": message}]
+    if system:
+        messages.insert(0, {"role": "system", "content": system})
     req = request.Request(
         url.rstrip("/") + ("/models" if message is None else "/chat/completions"),
         headers={
             "Content-Type": "application/json",
             **({"Authorization": "Bearer " + key} if key else {}),
         },
-        data=encode({"model": model, "messages": [{"role": "user", "content": message}]})
-        if message is not None
-        else None,
+        data=encode({"model": model, "messages": messages}) if message is not None else None,
     )
     with request.build_opener(_NoRedirect()).open(req, timeout=timeout) as f:
         answer = json.loads(f.read(2**20))
