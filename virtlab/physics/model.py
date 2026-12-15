@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import xml.etree.ElementTree as et
+from functools import lru_cache
 from pathlib import Path
 
 import mujoco as mj
@@ -34,18 +35,59 @@ def _eyes(position, target):
     return _vec([*x, *np.cross(z, x)])
 
 
-def _bench_tile():
-    """One repeat of the tapped aluminium breadboard surface, generated offline."""
-    y, x = np.mgrid[-64:64, -64:64]
-    r = np.hypot(x, y)
-    rng = np.random.default_rng(46)
-    gray = 243.0 + rng.normal(0, 2.5, x.shape) + rng.normal(0, 3, (128, 1))
-    gray[r < 11] = np.clip(115 + y[r < 11] * 14, 45, 252)
-    gray[r < 8] = 45
-    gray[r < 6] = 22
+def _texture(gray):
     stream = io.BytesIO()
-    Image.fromarray(gray.clip(0, 255).astype(np.uint8)).convert("RGB").save(stream, format="PNG")
+    pixels = Image.fromarray(gray.clip(0, 255).astype(np.uint8)).convert("RGB")
+    pixels.save(stream, format="PNG", compress_level=1)
     return stream.getvalue()
+
+
+@lru_cache(maxsize=1)
+def _bench_tile():
+    """Brushed aluminium with counterbored fixture holes, in local board UVs."""
+    h, w = 768, 1152
+    y, x = np.ogrid[:h, :w]
+    u, v = x / w, y / h
+    dx = (u * 29) % 1 - 0.5
+    dy = (v * 20) % 1 - 0.5
+    radius = np.hypot(dx, dy)
+    rng = np.random.default_rng(46)
+    gray = (
+        234
+        + 16 * np.cos(12 * u + 2 * v)
+        + 7 * np.sin(3.7 * u + 3 * v)
+        + 4 * np.cos(36 * u + 2 * v)
+        + rng.normal(0, 5, (h, w))
+        + rng.normal(0, 3.2, (h, 1))
+    )
+    gray = np.where(radius < 0.116, 168 + dy * 1300, gray)
+    gray[radius < 0.083] = 18
+    gray[radius < 0.063] = 5
+    gray[:3, :] = gray[-3:, :] = 255
+    gray[:, :3] = gray[:, -3:] = 255
+    return _texture(gray)
+
+
+@lru_cache(maxsize=1)
+def _satin():
+    """Subtle, moulded edge falloff around the lip and ribs of each wall."""
+    y, x = np.ogrid[-1:1:192j, -1:1:384j]
+    vertical = abs(y)
+    horizontal = abs(x)
+    grain = np.random.default_rng(188).normal(0, 2.0, (192, 384))
+    falloff = 246 - 65 * vertical**10 - 39 * horizontal**8 + grain
+    falloff -= 42 * np.exp(-(((horizontal - 0.72) / 0.045) ** 2))
+    return _texture(falloff)
+
+
+@lru_cache(maxsize=1)
+def _block_finish():
+    """Fine-grained microsurface and edge shading, shared by all painted boxes."""
+    y, x = np.ogrid[-1:1:128j, -1:1:128j]
+    grain = np.random.default_rng(129).normal(0, 2.2, (128, 128))
+    gray = 226 - 13 * x + 14 * y - 37 * np.maximum(abs(x), abs(y)) ** 18 + grain
+    gray[2:4, :] = gray[:, 2:4] = 252
+    return _texture(gray)
 
 
 def _studio(root, scene):
@@ -108,6 +150,11 @@ def _studio(root, scene):
         specular="0.07",
     )
     et.SubElement(assets, "texture", name="vl_holes", type="2d", file="vl_holes.png")
+    et.SubElement(assets, "texture", name="vl_satin", type="2d", file="vl_satin.png")
+    et.SubElement(assets, "texture", name="vl_finish", type="2d", file="vl_finish.png")
+    et.SubElement(
+        assets, "material", name="vl_bevel", rgba=".92 .92 .93 1", specular=".82", shininess=".36"
+    )
     et.SubElement(
         assets, "material", name="vl_alloy", rgba="0.52 0.55 0.59 1", specular="0.6", shininess="0.4"
     )
@@ -203,6 +250,29 @@ def _finish(root):
                 quat=rotation,
                 visual=True,
             )
+    hand = root.find(".//body[@name='hand']")
+    for side in (-1, 1):
+        for end in (-1, 1):
+            _geom(
+                hand,
+                f"hand_stud_{side}_{end}",
+                (0.0036, 0.0018),
+                "vl_alloy",
+                (0.018 * side, 0.074 * end, 0.031),
+                visual=True,
+                type="cylinder",
+                quat="1 0 1 0",
+            )
+            _geom(
+                hand,
+                f"hand_socket_{side}_{end}",
+                (0.0017, 0.0005),
+                "vl_graphite",
+                (0.020 * side, 0.074 * end, 0.031),
+                visual=True,
+                type="cylinder",
+                quat="1 0 1 0",
+            )
     base = root.find(".//body[@name='link0']")
     _geom(base, "plate", (0.114, 0.098, 0.006), "vl_graphite", (-0.04, 0, 0.006), visual=True)
     for x in (-0.137, 0.055):
@@ -242,14 +312,35 @@ def _geom(body, name, half, material, position=(0, 0, 0), *, visual=False, **opt
     )
 
 
+def _bead(body, name, centre, axis, radius, length, material):
+    """A smooth rolled edge, with its long axis along local X, Y or Z."""
+    quat = ("1 0 1 0", "1 1 0 0", "1 0 0 0")[axis]
+    _geom(body, name, (radius, length), material, centre, visual=True, type="capsule", quat=quat)
+
+
 def _table(body, key, half, material, options):
     x, y, z = half
     _geom(body, key, half, material, **options)
+    if min(x, y) <= 0.04 or z < 0.0015:
+        return  # No space for the frame and chamfer on a miniature worktop.
     for i in (-1, 1):
+        _bead(body, f"{key}_{i}_top_y", (0, i * y, z - 0.001), 0, 0.0015, x - 0.001, "vl_bevel")
+        _bead(body, f"{key}_{i}_top_x", (i * x, 0, z - 0.001), 1, 0.0015, y - 0.001, "vl_bevel")
+        _geom(
+            body,
+            f"{key}_{i}_track",
+            (x - 0.04, 0.003, 0.005),
+            "vl_graphite",
+            (0, i * (y - 0.017), -z - 0.046),
+            visual=True,
+        )
         for j in (-1, 1):
             p = (i * (x - 0.04), j * (y - 0.04))
             tag = f"{key}_{i}_{j}"
             _geom(body, tag + "_leg", (0.025, 0.025, 0.38), "vl_alloy", (*p, -z - 0.38), visual=True)
+            _geom(
+                body, tag + "_flange", (0.026, 0.006, 0.38), "vl_graphite", (*p, -z - 0.38), visual=True
+            )
             _geom(
                 body, tag + "_groove", (0.005, 0.026, 0.38), "vl_graphite", (*p, -z - 0.38), visual=True
             )
@@ -289,31 +380,20 @@ def _bin(body, key, half, material, options):
     for sign in (-1, 1):
         piece(f"x{sign}", (w, y, z - bottom), (sign * (x - w), 0, bottom))
         piece(f"y{sign}", (x - 2 * w, w, z - bottom), (0, sign * (y - w), bottom))
-        _geom(
-            body,
-            f"{key}_rim_x{sign}",
-            (w * 1.36, y + 0.002, 0.004),
-            material + "_edge",
-            (sign * (x - w), 0, z - 0.004),
-            visual=True,
-        )
-        _geom(
-            body,
-            f"{key}_rim_y{sign}",
-            (x, w * 1.36, 0.004),
-            material + "_edge",
-            (0, sign * (y - w), z - 0.004),
-            visual=True,
-        )
-        for side in (-1, 1):
-            _geom(
-                body,
-                f"{key}_rib{sign}_{side}",
-                (0.002, 0.003, z - 0.006),
-                material + "_rib",
-                (side * x * 0.72, sign * y, -0.002),
-                visual=True,
-            )
+        for axis, length, offset in ((0, x, y), (1, y, x)):
+            tag = f"{key}_{axis}_{sign}"
+            loc = [0.0, 0.0, z - 0.0045]
+            loc[1 - axis] = sign * (offset - 0.0014)
+            _bead(body, tag + "_rim", loc, axis, 0.0054, length - 0.003, material + "_edge")
+            loc[2] = z - 0.010
+            _bead(body, tag + "_recess", loc, axis, 0.0027, length - 0.003, material + "_recess")
+            loc[2] = -z + 0.0035
+            _bead(body, tag + "_lower", loc, axis, 0.0034, length - 0.003, material + "_rib")
+            for side in (-1, 1):
+                loc[axis] = side * length * 0.72
+                loc[1 - axis] = sign * offset
+                loc[2] = -0.003
+                _bead(body, f"{tag}_rib_{side}", loc, 2, 0.0034, z - 0.009, material + "_rib")
 
 
 def _objects(root, scene):
@@ -354,13 +434,14 @@ def _objects(root, scene):
                 shininess="0.65",
                 specular="0.13",
                 texture="vl_holes",
-                texuniform="true",
-                texrepeat="58 58",
+                texuniform="false",
+                texrepeat="1 1",
             )
             _table(body, key, half, material, options)
         elif item["kind"] == "bin":
+            color.attrib.update(texture="vl_satin", texuniform="false", texrepeat="1 1")
             rgb = np.frombuffer(bytes.fromhex(item["color"][1:]), dtype=np.uint8) / 255
-            for name, factor in (("_edge", 1.24), ("_rib", 1.11)):
+            for name, factor in (("_edge", 1.41), ("_rib", 1.16), ("_recess", 0.65)):
                 et.SubElement(
                     assets,
                     "material",
@@ -370,6 +451,7 @@ def _objects(root, scene):
                 )
             _bin(body, key, half, material, options)
         else:
+            color.attrib.update(texture="vl_finish", texuniform="false", texrepeat="1 1")
             _geom(body, key, half, material, **options)
 
 
@@ -407,6 +489,12 @@ def compile_model(scene, model_path=PANDA):
     _finish(root)
     _objects(root, scene)
     model = mj.MjModel.from_xml_string(
-        et.tostring(root, encoding="unicode"), assets={**source.vfs, "vl_holes.png": _bench_tile()}
+        et.tostring(root, encoding="unicode"),
+        assets={
+            **source.vfs,
+            "vl_holes.png": _bench_tile(),
+            "vl_satin.png": _satin(),
+            "vl_finish.png": _block_finish(),
+        },
     )
     return model, source.digest

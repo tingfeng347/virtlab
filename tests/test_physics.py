@@ -193,3 +193,30 @@ def test_box_geometry_and_persistent_transforms(tabletop):
     w.reset(5, default_scene(), {})
     w.restore(cp)
     assert w.snapshot() == cp
+
+
+def test_visual_details_leave_task_dynamics_and_calibration_unchanged(monkeypatch):
+    from virtlab.physics import model
+
+    polished = PandaWorld()
+    reference = model._geom
+
+    def no_trim(*args, **kwargs):
+        if not kwargs.get("visual"):
+            return reference(*args, **kwargs)
+
+    monkeypatch.setattr(model, "_geom", no_trim)
+    plain = PandaWorld()
+    assert polished.model.ngeom > plain.model.ngeom
+    for name in ("bin_0_-1_rim", "hand_stud_1_1", "table_1_top_y"):
+        trim = polished.model.geom(name)
+        assert trim.group[0] == 2 and not trim.contype[0] and not trim.conaffinity[0]
+    for attr in ("cam_fovy", "cam_pos", "cam_quat", "body_mass", "body_inertia"):
+        np.testing.assert_array_equal(getattr(polished.model, attr), getattr(plain.model, attr))
+    for step in range(500):
+        command = plain.expert()
+        assert polished.step(command) == plain.step(command)
+        if step in (0, 189, 209, 340, 499):
+            assert polished.frame() == plain.frame()
+            assert polished.snapshot() == plain.snapshot()
+    assert polished.score()["success"]
