@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
-from .common import icon, line, panel, tool
+from .common import icon, line, menu_arrow, panel, tool
 from .timeline import bottom
 
 ORDER = ("table", "cube", "spare", "bin", "camera")
@@ -583,7 +583,7 @@ class Inspector:
             pair(body, t("碰撞", "Collision"), collision())
         if self.host.mode == "scene":
             body = self.section("材质", "Material")
-            btn = QPushButton("   ▾")
+            btn = QPushButton("   " + menu_arrow())
             btn.setStyleSheet("text-align:right")
             swatch = QLabel(btn)
             swatch.setGeometry(9, 5, 20, 20)

@@ -40,6 +40,7 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
     from PySide6.QtWidgets import QApplication
 
     from . import load_preferences, startup_project
+    from .common import menu_arrow
     from .import_dialog import ImportDialog
     from .settings import Settings
     from .window import Workbench
@@ -73,7 +74,7 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
         )
         w = Workbench(p, config, prefs)
         metrics = QFontMetrics(app.font())
-        sample = "VirtLab 0123" + ("场景调试训练数据集实验" if lang == "zh" else "")
+        sample = "VirtLab 0123" + menu_arrow() + ("场景调试训练数据集实验" if lang == "zh" else "")
         if not all(metrics.inFontUcs4(ord(c)) for c in sample):
             raise RuntimeError(f"Missing interface glyphs for {lang}")
         w.resize(*size)

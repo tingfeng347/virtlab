@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygon
 from PySide6.QtWidgets import QFrame, QMenu, QSizePolicy, QToolButton, QWidget
 
 from ._view_render import ViewRenderer, default_view
-from .common import icon
+from .common import icon, menu_arrow
 
 _AXIS = ("#FA5349", "#68D467", "#4A92FF")
 _TOOLS = (
@@ -125,6 +125,7 @@ class Viewport(QWidget):
         }[view.get("style", "solid")]
         compact = self.width() < max(850, self.height() * 1.35)
         x = 8 if compact else 12
+        arrow = menu_arrow()
         for button, text in zip(self.menus, [label, style], strict=True):
             if button.property("compact") != compact:
                 button.setProperty("compact", compact)
@@ -134,9 +135,9 @@ class Viewport(QWidget):
             button.setAccessibleName(text)
             if compact:
                 short = {"Perspective": "Persp", "Wireframe": "Wire", "Collisions": "Coll."}
-                button.setText(short.get(text, text) + " ▾")
+                button.setText(short.get(text, text) + " " + arrow)
             else:
-                button.setText(text + "   ▾")
+                button.setText(text + "   " + arrow)
             width = max(
                 54 if compact else 79,
                 button.fontMetrics().horizontalAdvance(button.text()) + (8 if compact else 22),

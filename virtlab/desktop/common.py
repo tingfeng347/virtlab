@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
@@ -32,6 +32,12 @@ ICONS["tray"] = '<path d="M2 6l2 14h16l2-14-5-3H7zM2 6h20"/>'
 ICONS["play-solid"] = '<path fill="currentColor" stroke="none" d="M5 2l17 10L5 22z"/>'
 ICONS["back-solid"] = '<path fill="currentColor" stroke="none" d="M4 4h2v16H4zM20 4L7 12l13 8z"/>'
 ICONS["next-solid"] = '<path fill="currentColor" stroke="none" d="M18 4h2v16h-2zM4 4l13 8-13 8z"/>'
+
+
+def menu_arrow():
+    # Noto Sans SC has the regular triangle but not the small triangle.
+    metrics = QFontMetrics(QApplication.font())
+    return "▾" if metrics.inFontUcs4(ord("▾")) else "▼"
 
 
 @lru_cache(maxsize=1024)

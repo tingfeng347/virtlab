@@ -25,7 +25,7 @@ from .. import jobs
 from ..access import Preferences
 from .actions import Actions, popup
 from .assistant import Chat
-from .common import icon, line, panel, tool
+from .common import icon, line, menu_arrow, panel, tool
 from .media import Media
 from .runtime import Transport
 from .scene import ScenePage, button_icon
@@ -356,14 +356,16 @@ class Workbench(QMainWindow, Actions, Transport):
         row.addWidget(self.toast, 1)
         row.addWidget(line("MuJoCo", size=15))
         row.addWidget(line("│", color=self.colors["muted"]))
-        self.speed_button = tool(None, self.speed, text=speed_text(self.prefs["speed"]) + "  ▾", w=84)
+        self.speed_button = tool(
+            None, self.speed, text=speed_text(self.prefs["speed"]) + "  " + menu_arrow(), w=84
+        )
         row.addWidget(self.speed_button)
         v.addWidget(footer)
 
     def speed(self):
         def choose(value):
             self.prefs["speed"] = value
-            self.speed_button.setText(speed_text(value) + "  ▾")
+            self.speed_button.setText(speed_text(value) + "  " + menu_arrow())
             if self.playing:
                 self.set_playing(True)
 
