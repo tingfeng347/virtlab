@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import zlib
@@ -45,6 +46,18 @@ def _check(data):
         raise ValueError("导出内容可能包含密钥")
 
 
+def _same_layout(recorded, sample):
+    """Allow rounding in the four seeded offsets only. All other fields stay exact."""
+    sample = dict(sample)
+    for name in ("cube", "bin"):
+        pos = recorded[name]["position"]
+        for axis in (0, 1):
+            if not math.isclose(pos[axis], sample[name]["position"][axis], rel_tol=0, abs_tol=1e-15):
+                return False
+        sample[name] = {**sample[name], "position": [*pos[:2], *sample[name]["position"][2:]]}
+    return recorded == sample
+
+
 class _TrainingLinks:
     """Find only compatible, exact policy versions. Never guess from a job name alone."""
 
@@ -71,7 +84,7 @@ class _TrainingLinks:
                 return False
             if formal or recorded["scene"] != state["scene"]:
                 sample = randomized_scene(state["scene"], definition["seed"], split="test")
-                if recorded["scene"] != sample:
+                if not _same_layout(recorded["scene"], sample):
                     return False
             if policy.iteration == 0:
                 if expected := task["progress"].get("initial_sha256"):
@@ -85,7 +98,7 @@ class _TrainingLinks:
             # digest still identifies the exact weights embedded in the run.
             metric = next((m for m in self.history(job) if m["iteration"] == policy.iteration), None)
             return bool(metric and metric["policy_sha256"] == policy.sha256)
-        except (OSError, TypeError, ValueError, KeyError):
+        except (OSError, TypeError, ValueError, KeyError, IndexError):
             # Missing trainer files need not prevent playback of a recorded run.
             return False
 
@@ -399,8 +412,7 @@ def unpack(path, destination):
 
 def resume_status(project, task):
     """Distinguish restoring a trainer from retrying a job that never saved an update."""
-    from .learning.algorithms import encode_demos
-    from .learning.train import _load_latest, _options, _training_id
+    from .learning.train import _bc_inputs, _load_latest, _options, _training_id
     from .runs import world_config
 
     job, args = task["id"], task["definition"]
@@ -409,6 +421,7 @@ def resume_status(project, task):
         compute.validate(args)
         root = folder(project, job)
         paths = sorted((root / "checkpoints").glob("step_??????.json"))
+        path = child(root, paths[-1].relative_to(root)) if paths else None
         progress = task["progress"]
         if progress:
             name = f"checkpoints/step_{progress['iteration']:06d}.json"
@@ -422,7 +435,7 @@ def resume_status(project, task):
         state, algorithm = args["state"], args["algorithm"]
         config = world_config(project, state)
         config["observations"] = state["protocol"]["observations"]
-        targets, duration = None, float(config["timeout"])
+        inputs, duration = None, float(config["timeout"])
         if algorithm == "bc":
 
             def frames(source):
@@ -431,17 +444,16 @@ def resume_status(project, task):
                     raise ValueError(f"示范已变更 · Demonstration changed · {source['id']}")
                 return demo["frames"]
 
-            targets, duration = encode_demos((frames(d) for d in args["demos"]), duration)
+            _, duration, inputs = _bc_inputs((frames(d) for d in args["demos"]), duration, path)
         options = _options(algorithm, args["options"])
         if not paths and not progress:
             return "retry", ""
 
         identity = _training_id(
-            algorithm, state["scene"], config, options, args["seed"], targets, duration
+            algorithm, state["scene"], config, options, args["seed"], inputs, duration
         )
         # A worker may have saved a checkpoint just before the metrics commit.
         # In that case the newest file, not the last logged one, will be read.
-        path = child(root, paths[-1].relative_to(root))
         checkpoint, latest = _load_latest([path], identity)
         if progress:
             current = verified_policy(project, job, progress)

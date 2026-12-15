@@ -45,6 +45,19 @@ def _options(algorithm, options):
     return values
 
 
+def _bc_inputs(demos, timeout, latest=None):
+    """Identify the exact source samples, independent of native interpolation rounding."""
+    fingerprints = []
+    targets, duration = encode_demos(demos, timeout, fingerprints=fingerprints)
+    version = read(latest).get("bc_input_schema", 1) if latest else 2
+    if version == 1:
+        # An existing job must keep its original target-based identity.
+        return targets, duration, targets
+    if version != 2:
+        raise ValueError("Unknown demonstration input schema")
+    return targets, duration, {"schema": version, "knots": KNOTS, "samples_sha256": fingerprints}
+
+
 def _training_id(algorithm, scene, config, options, seed, targets, duration):
     settings = dict(config)
     # Preserve the trainer identity of legacy jobs, whose saved settings did
@@ -132,17 +145,18 @@ def train(
     scene = scene if scene is not None else default_scene()
     config = dict(config or {})
     episodes = Episodes(scene, config)
+    root = Path(directory)
+    checkpoints = sorted((root / "checkpoints").glob("step_??????.json"))
     if algorithm == "bc":
-        targets, duration = encode_demos(demos or [], episodes.timeout)
+        latest = checkpoints[-1] if resume and checkpoints else None
+        targets, duration, identity = _bc_inputs(demos or [], episodes.timeout, latest)
         weights = np.tile([0, 0, 0, 0.155, 0.075], (KNOTS, 1))
     else:
         if demos:
             raise ValueError("Independent PPO does not consume demonstrations")
-        targets, duration, weights = None, episodes.timeout, np.zeros(2)
-    training_id = _training_id(algorithm, scene, config, options, seed, targets, duration)
+        identity, duration, weights = None, episodes.timeout, np.zeros(2)
+    training_id = _training_id(algorithm, scene, config, options, seed, identity, duration)
     rng = np.random.default_rng(seed)
-    root = Path(directory)
-    checkpoints = sorted((root / "checkpoints").glob("step_??????.json"))
     if resume:
         state, policy = _load_latest(checkpoints, training_id)
         rng.bit_generator.state = state["rng"]
@@ -213,6 +227,8 @@ def train(
             "options": options,
             "seed": seed,
         }
+        if isinstance(identity, dict):
+            state["bc_input_schema"] = identity["schema"]
         write(root / relative, {**state, "digest": digest(state)})
         policy.save(root / "policy.json")
         if callback and callback(metrics.copy()) is False:

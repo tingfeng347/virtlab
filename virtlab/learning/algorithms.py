@@ -1,11 +1,13 @@
 """CPU optimisers for task-space behaviour cloning and episodic PPO-Clip."""
 
+import hashlib
+
 import numpy as np
 
 from .policy import KNOTS
 
 
-def _trajectory(frames):
+def _trajectory(frames, fingerprints=None):
     samples = []
     for frame in frames:
         if frame.get("action") is None:
@@ -17,6 +19,10 @@ def _trajectory(frames):
     x = np.asarray(samples, dtype=np.float64)
     if x.ndim != 2 or x.shape[1] != 11 or len(x) < 2 or not np.isfinite(x).all():
         raise ValueError("A demonstration needs at least two finite timed actions")
+    if fingerprints is not None:
+        # Hash every authorised time, landmark and action before interpolation.
+        # Float64 in a prescribed byte order preserves even a one-bit edit.
+        fingerprints.append(hashlib.sha256(x.astype("<f8", copy=False).tobytes()).hexdigest())
     times = x[:, 0] - x[0, 0]
     if (np.diff(times) <= 0).any():
         raise ValueError("Demonstration timestamps must increase strictly")
@@ -43,9 +49,9 @@ def _trajectory(frames):
     return times, y, anchors
 
 
-def encode_demos(demos, timeout):
+def encode_demos(demos, timeout, *, fingerprints=None):
     """Register selected episodes in time and space, without simulator state."""
-    trajectories = [_trajectory(frames) for frames in demos]
+    trajectories = [_trajectory(frames, fingerprints) for frames in demos]
     if not trajectories:
         raise ValueError("BC requires selected demonstrations")
     template = np.median([a for _, _, a in trajectories], axis=0)
