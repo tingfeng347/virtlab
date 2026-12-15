@@ -71,7 +71,10 @@ print(json.dumps(result))
     "environment, libraries, expected",
     [
         ({"DISPLAY": ":0"}, {"EGL", "OSMesa"}, ""),
-        ({"WAYLAND_DISPLAY": "wayland-1"}, {"EGL"}, ""),
+        ({"WAYLAND_DISPLAY": "wayland-1"}, {"EGL"}, "egl"),
+        ({"DISPLAY": ":1", "XDG_SESSION_TYPE": "wayland"}, {"EGL"}, "egl"),
+        ({"WAYLAND_DISPLAY": "wayland-1"}, {"OSMesa"}, "osmesa"),
+        ({"WAYLAND_DISPLAY": "wayland-1", "MUJOCO_GL": "glfw"}, {"EGL"}, "glfw"),
         ({"MUJOCO_GL": "glfw"}, {"EGL"}, "glfw"),
         ({"MUJOCO_GL": "osmesa"}, {"EGL"}, "osmesa"),
         ({"PYOPENGL_PLATFORM": "osmesa"}, {"EGL", "OSMesa"}, "osmesa"),
@@ -81,7 +84,7 @@ print(json.dumps(result))
 )
 def test_headless_linux_selection_is_local(monkeypatch, environment, libraries, expected):
     monkeypatch.setattr(sys, "platform", "linux")
-    for key in ("DISPLAY", "WAYLAND_DISPLAY", "MUJOCO_GL", "PYOPENGL_PLATFORM"):
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "MUJOCO_GL", "PYOPENGL_PLATFORM"):
         monkeypatch.delenv(key, raising=False)
     for key, value in environment.items():
         monkeypatch.setenv(key, value)

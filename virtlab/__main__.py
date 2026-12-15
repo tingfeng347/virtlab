@@ -17,7 +17,7 @@ def parser():
     commands = p.add_subparsers(dest="command")
     commands.add_parser("gui")
     c = commands.add_parser("hardware", help="Test OpenGL and optional training devices")
-    c.add_argument("--probe", choices=["compute", "graphics"], help=argparse.SUPPRESS)
+    c.add_argument("--probe", choices=["compute", "graphics", "gamepad"], help=argparse.SUPPRESS)
     c = commands.add_parser("review", help="Render an isolated copy for visual review")
     c.add_argument("out", type=Path)
     c.add_argument("--size", nargs=2, type=int, default=[1586, 992])
@@ -121,6 +121,10 @@ def execute(a):
 
             graphics.configure()
             result = graphics.probe()
+        elif a.probe == "gamepad":
+            import glfw
+
+            result = {"available": bool(glfw.init())}
         else:
             result = compute.probe()
         print("VIRTLAB_PROBE=" + json.dumps(result), flush=True)

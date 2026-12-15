@@ -39,6 +39,28 @@ def test_record_bc_and_evaluate_unseen_positions(tmp_path):
     assert [row["reason"] for row in result] == ["success"] * 5
 
 
+def test_gamepad_probe_failure_on_wayland_keeps_keyboard_usable(tmp_path, monkeypatch):
+    import glfw
+
+    from virtlab import compute, graphics
+
+    monkeypatch.setattr(graphics, "on_wayland", lambda: True)
+    probes = []
+
+    def failed(component):
+        probes.append(component)
+        return {"available": False, "error": "Driver exited with status -11"}
+
+    monkeypatch.setattr(compute, "_isolated", failed)
+    monkeypatch.setattr(glfw, "init", lambda: pytest.fail("GLFW must not run in this process"))
+    operator = Teleop(Project.create(tmp_path / "lab"), 0.2, gamepad=True)
+    assert probes == ["gamepad"] and operator.pad is None
+    start = operator.command[1]
+    operator.held.add("W")
+    operator.step()
+    assert operator.command[1] > start
+
+
 def test_gamepad_activity_through_glfw_interface(tmp_path, monkeypatch):
     import glfw
 

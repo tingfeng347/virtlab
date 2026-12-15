@@ -25,6 +25,12 @@ def remember_viewport(info: dict, requested: int, context):
     _last_viewport = dict(info, available=True, requested_msaa=requested, msaa=int(context.offSamples))
 
 
+def on_wayland() -> bool:
+    return sys.platform.startswith("linux") and bool(
+        os.getenv("WAYLAND_DISPLAY") or os.getenv("XDG_SESSION_TYPE", "").lower() == "wayland"
+    )
+
+
 @cache
 def configure() -> str:
     """Choose an offscreen factory once, without exporting it to child processes.
@@ -33,12 +39,11 @@ def configure() -> str:
     auto-detected EGL/OSMesa imports lazy so missing drivers do not stop physics.
     """
     backend = os.environ.get("MUJOCO_GL", "").strip().lower()
-    if (
-        backend
-        or not sys.platform.startswith("linux")
-        or os.getenv("DISPLAY")
-        or os.getenv("WAYLAND_DISPLAY")
-    ):
+    if backend or not sys.platform.startswith("linux"):
+        return backend
+    # Qt owns the desktop surface. GLFW's Wayland driver can crash at init
+    # on a seatless compositor, even when XWayland also provides DISPLAY.
+    if os.getenv("DISPLAY") and not on_wayland():
         return backend
     platform = os.getenv("PYOPENGL_PLATFORM", "").lower()
     if platform in ("egl", "osmesa"):

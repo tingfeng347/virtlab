@@ -9,6 +9,7 @@ import numpy as np
 from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel
 
 from ..access import Access
+from ..compute import gamepad_ready
 from ..dependencies import MissingModel, restore_builtin
 from ..runs import Episode, can_branch_at, nearest, record_robot
 from ..sensors import replay
@@ -27,7 +28,7 @@ class Teleop:
         self.command = np.array(self.episode.world.action)
         self.held = set()
         self.pad = None
-        if gamepad:
+        if gamepad and gamepad_ready():
             import glfw
 
             if glfw.init():

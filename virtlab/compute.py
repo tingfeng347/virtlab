@@ -144,7 +144,7 @@ def _isolated(component):
             cwd=Path(__file__).resolve().parent.parent,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=45,
+            timeout=5 if component == "gamepad" else 45,
             env=env,
             encoding="utf-8",
             errors="replace",
@@ -162,9 +162,16 @@ def _isolated(component):
             raise ValueError("Unexpected driver probe response")
         return value
     except (OSError, ValueError, RuntimeError, IndexError, subprocess.TimeoutExpired) as error:
-        if component == "graphics":
+        if component in ("graphics", "gamepad"):
             return {"available": False, "error": _reason(error)}
         return _cpu_only(_reason(error))
+
+
+def gamepad_ready():
+    """Guard the optional GLFW input driver before it can affect the Qt process."""
+    from .graphics import on_wayland
+
+    return not on_wayland() or _isolated("gamepad").get("available") is True
 
 
 @lru_cache(maxsize=1)
