@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFileDialog,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
@@ -73,9 +74,14 @@ def prefs(qtbot, host, monkeypatch):
 
 
 def test_all_sheets_fit_both_languages_and_compact_windows(host, qtbot):
-    for lang, mode, width, height in (("zh", "dark", 1586, 992), ("en", "light", 820, 570)):
+    for lang, mode, width, height, scale in (
+        ("zh", "dark", 1586, 992, 100),
+        ("en", "dark", 1280, 800, 125),
+        ("en", "light", 820, 570, 125),
+        ("zh", "light", 820, 570, 125),
+    ):
         host.resize(width, height)
-        host.preview({**host.prefs, "lang": lang, "theme": mode})
+        host.preview({**host.prefs, "lang": lang, "theme": mode, "scale": scale})
         d = Settings(host)
         qtbot.addWidget(d)
         d.show()
@@ -86,18 +92,20 @@ def test_all_sheets_fit_both_languages_and_compact_windows(host, qtbot):
             assert d.category == tab
             assert d.scroll.horizontalScrollBar().maximum() == 0
             assert d.tabs[tab].isChecked() and sum(b.isChecked() for b in d.tabs.values()) == 1
-            if width == 1586:
-                assert d.scroll.verticalScrollBar().maximum() == 0
+            assert d.scroll.verticalScrollBar().maximum() == 0
+            for widget in d.findChildren(QLabel) + d.findChildren(QPushButton):
+                if widget.isVisible() and widget.text():
+                    icon = 0
+                    if isinstance(widget, QPushButton) and not widget.icon().isNull():
+                        icon = widget.iconSize().width() + 4
+                    assert (
+                        widget.fontMetrics().horizontalAdvance(widget.text()) + icon <= widget.width()
+                    ), widget.text()
             assert d.restore_button.isEnabled() == (tab != "about")
         if width == 820:
             d.select("shortcuts")
             QApplication.processEvents()
             assert d.findChild(QLineEdit, "search_shortcuts").height() >= 30
-            d.scroll.verticalScrollBar().setValue(21)
-            d.select("plugins")
-            d.select("shortcuts")
-            QApplication.processEvents()
-            assert d.scroll.verticalScrollBar().value() == 21
         d.move(host.mapToGlobal(host.rect().center()) - d.rect().center())
         d.select("appearance")
         QApplication.processEvents()
@@ -105,10 +113,15 @@ def test_all_sheets_fit_both_languages_and_compact_windows(host, qtbot):
         QApplication.processEvents()
         bounds = host.rect().translated(host.mapToGlobal(QPoint()))
         assert bounds.contains(d._picker.geometry())
+        assert (
+            d._picker.geometry().top()
+            > d.close_button.mapToGlobal(d.close_button.rect().bottomLeft()).y()
+        )
         assert d._picker.geometry().bottom() < d.apply_button.mapToGlobal(QPoint()).y()
-        if width == 1586:
-            density = d.findChild(QPushButton, "density_loose")
-            assert d._picker.x() > density.mapToGlobal(density.rect().topRight()).x()
+        density = d.findChild(QPushButton, "density_loose")
+        assert not d._picker.geometry().intersects(
+            density.rect().translated(density.mapToGlobal(QPoint()))
+        )
         d._picker.reject()
         d.cancel()
 
@@ -361,6 +374,15 @@ def test_plugin_names_keep_controls_reachable_and_searchable(host, qtbot):
     d = Settings(host, "plugins")
     qtbot.addWidget(d)
     d.show()
+    QApplication.processEvents()
+    # A plugin supplied by the user can extend the default page. Only the form scrolls.
+    footer_position = d.apply_button.pos()
+    d.scroll.verticalScrollBar().setValue(21)
+    d.select("shortcuts")
+    d.select("plugins")
+    QApplication.processEvents()
+    assert d.scroll.verticalScrollBar().value() == 21
+    assert d.apply_button.pos() == footer_position
     d.findChild(QLineEdit, "search_plugins").setText("target")
     QApplication.processEvents()
     assert d._selected_plugin == "long_name"
@@ -408,7 +430,8 @@ def test_discovery_discards_stale_responses_and_never_prints_keys(prefs, qtbot, 
     assert "连接失败" in d._service_result.text() and secret not in d._service_result.text()
 
 
-def test_modal_round_trip_preserves_debug_state_and_chat_draft(qtbot, tmp_path):
+@pytest.fixture
+def recorded_workbench(qtbot, tmp_path):
     from virtlab.desktop.window import Workbench
     from virtlab.project import Project
     from virtlab.runs import Episode
@@ -422,6 +445,14 @@ def test_modal_round_trip_preserves_debug_state_and_chat_draft(qtbot, tmp_path):
     window.show()
     window.activateWindow()
     qtbot.wait(80)
+    yield window
+    window.close()
+
+
+def test_modal_round_trip_preserves_debug_state_and_chat_draft(qtbot, recorded_workbench):
+    window = recorded_workbench
+    project = window.project
+    store = window.preferences
     window.toggle_agent()
     window.chat.input.setPlainText("尚未发送的草稿")
     original = deepcopy(window.prefs)
@@ -457,4 +488,58 @@ def test_modal_round_trip_preserves_debug_state_and_chat_draft(qtbot, tmp_path):
     assert window.chat.session["ref"] == reference
     assert window.chat.input.toPlainText() == "尚未发送的草稿"
     assert window.focusWidget() == window.chat.input
-    window.close()
+
+
+def test_apply_updates_viewport_and_new_runs_without_mutating_history(
+    qtbot, monkeypatch, recorded_workbench
+):
+    from virtlab.runs import Episode
+
+    window = recorded_workbench
+    window.resize(820, 570)
+    original_run = window.ui["debug"]
+    original_frequency = window.world.frequency
+    next_frequency = 60 if original_frequency != 60 else 50
+    recorded_msaa = window.world.model.vis.quality.offsamples
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: pytest.fail(args[-1]))
+    d = Settings(window)
+    qtbot.addWidget(d)
+    d.show()
+
+    def choose(key, value):
+        field = d.findChild(QComboBox, key)
+        index = field.findData(value)
+        assert index >= 0
+        field.setCurrentIndex(index)
+
+    choose("lang", "en")
+    choose("scale", 125)
+    d.findChild(QPushButton, "density_compact").click()
+    assert d.apply_button.text() == "Apply"
+    assert window.row == 35 and QApplication.font().pixelSize() == 20
+    d.select("simulation")
+    d.findChild(QDoubleSpinBox, "frequency").setValue(next_frequency)
+    d.findChild(QDoubleSpinBox, "interval").setValue(0.4)
+    choose("speed", 0.25)
+    d.select("rendering")
+    choose("quality", "medium")
+    choose("resolution", 75)
+    choose("msaa", 2)
+    d.findChild(Toggle, "vsync").setChecked(False)
+    d.findChild(Toggle, "grid").setChecked(False)
+    d.apply_button.click()
+    qtbot.waitUntil(lambda: window.page.center.renderer is not None)
+
+    assert d.result() == QDialog.Accepted
+    saved = window.preferences.read()
+    assert saved["scale"] == 125 and saved["density"] == "compact" and saved["lang"] == "en"
+    assert window.prefs["speed"] == 0.25 and window.interval() == 0.4
+    assert window.ui["debug"] == original_run and window.current_time() == pytest.approx(4.2)
+    assert window.world.frequency == original_frequency
+    assert Episode(window.project).world.frequency == next_frequency
+    assert window.page.center.renderer.model.vis.quality.offsamples == 2
+    assert window.world.model.vis.quality.offsamples == recorded_msaa
+    viewport = window.page.center._prefs()
+    assert viewport["quality"] == "medium" and viewport["resolution"] == 75
+    assert not viewport["grid"] and not viewport["vsync"]
