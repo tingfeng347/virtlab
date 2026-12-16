@@ -85,6 +85,40 @@ def test_evaluation_uses_frozen_permissions_and_simulation_deadline(project):
             Episode(project, kind="evaluation", **args)
 
 
+def test_evaluation_keeps_its_starting_definition_when_saved_and_forked(project):
+    project.configure(protocol={"observations": ["time", "pick", "place"]})
+    state = project.state()
+    source = {"version": {"seeds": [9]}}
+    args = dict(kind="evaluation", seed=9, interval=0.2, state=state, source=source)
+    clean = project.run(Episode(project, **args).finish())
+    event = Episode(project, **args)
+    event.step()
+
+    state["scene"]["cube"].clear()
+    source["version"]["seeds"].append(10)
+    view = event.definition
+    view["state"]["protocol"]["timeout"] = 0.1
+    view["state"]["protocol"]["observations"].append("joints")
+    view["source"]["version"]["seeds"].clear()
+    view["controller"] = "idle"
+    view["pick_offset"][0] = 0.04
+    view["state"]["scene"]["cube"].clear()
+    with pytest.raises(AttributeError):
+        event.kind = "debug"
+    assert event.definition == clean["definition"]
+
+    rid = event.finish()
+    reopened = Project(project.root)
+    saved = reopened.run(rid)
+    assert saved["definition"] == clean["definition"]
+    assert saved["checkpoints"] == clean["checkpoints"]
+    assert saved["frames"] == clean["frames"]
+    assert saved["result"]["duration"] == 1.0
+    for at in (0.0, 0.4):
+        branch = Episode.branch(reopened, rid, at)
+        assert reopened.run(branch.finish())["frames"] == clean["frames"]
+
+
 def test_branch_previews_and_legacy_shift_are_exact(tmp_path):
     p = Project.create(tmp_path / "lab")
     p.configure(protocol={"timeout": 5.5})
@@ -95,6 +129,8 @@ def test_branch_previews_and_legacy_shift_are_exact(tmp_path):
     assert shifted.frames[-2]["action"] == before
     shifted.definition["post_offset"] = shifted.definition.pop("offset_history")[0][1]
     legacy = shifted.finish()
+    stored = p.run(legacy)["definition"]
+    assert stored["post_offset"] == [0, 0.03] and "offset_history" not in stored
     again = Episode.branch(p, legacy, 4.1)
     assert again.definition["offset_history"] == [[4.5, [0, 0.03]]]
     assert p.run(again.finish())["frames"] == p.run(legacy)["frames"]

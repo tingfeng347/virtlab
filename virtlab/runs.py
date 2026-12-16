@@ -111,16 +111,16 @@ class Episode:
             raise ValueError(kind)
         state = deepcopy(state or project.state())
         self.project = project
-        self.kind = kind
+        self._kind = kind
         self.world = make_world(project, state, seed)
         self.frames = []
         self.checkpoints = {}
-        self.definition = dict(
+        self._definition = dict(
             state=state,
             seed=seed,
             env=environment(),
             actor=actor,
-            source=source,
+            source=deepcopy(source) if kind == "evaluation" else source,
             interval=float(interval),
             controller=action_source,
             place_offset=list(place_offset),
@@ -134,18 +134,28 @@ class Episode:
             # A checkpoint also contains optimizer and RNG state. Only the
             # actual inference policy belongs in the run and its version hash.
             policy = load_policy(policy)
-            self.definition.update(
+            self._definition.update(
                 policy=policy.as_dict(), policy_sha256=policy.sha256, controller="policy"
             )
         self._run = Experiment(
             kind,
-            self.definition,
+            self._definition,
             intervention=action_source == "manual" or any(pick_offset) or any(place_offset),
         )
         self.policy = policy
         if self.policy is None and self._run.control != "manual":
-            self.policy = controller(self.definition)
+            self.policy = controller(self._definition)
         self.append()
+
+    @property
+    def kind(self):
+        return self._kind
+
+    @property
+    def definition(self):
+        # Expose a detached view of the inputs used by the native evaluation,
+        # its controller and the archive. Debug and branch edits remain live.
+        return deepcopy(self._definition) if self.kind == "evaluation" else self._definition
 
     @property
     def duration(self):
@@ -184,7 +194,7 @@ class Episode:
 
     def _snapshot(self):
         return dict(
-            time=self.world.time, state=self.world.snapshot(), control=self.definition["controller"]
+            time=self.world.time, state=self.world.snapshot(), control=self._definition["controller"]
         )
 
     def _capture(self, frame, previous):
@@ -235,7 +245,7 @@ class Episode:
                 note="",
             )
         return self.project.record(
-            self.kind, self.definition, result, self.frames, self.checkpoints, labels=labels
+            self.kind, self._definition, result, self.frames, self.checkpoints, labels=labels
         )
 
     @classmethod
@@ -248,7 +258,7 @@ class Episode:
             raise ValueError("MuJoCo 版本不一致，只能回放或重新开始")
         obj = cls.__new__(cls)
         obj.project = project
-        obj.kind = "branch"
+        obj._kind = "branch"
         obj._run = Experiment.fork(parent, definition, at, offset, manual)
         index = obj._run.frame.index
         cp = parent["checkpoints"][str(index)]
@@ -256,8 +266,8 @@ class Episode:
         obj.world.restore(cp["state"])
         if abs(obj.world.time - obj._run.frame.time) > 1e-8:
             raise ValueError("Inconsistent checkpoint and simulation clocks")
-        obj.definition = definition
-        obj.definition.update(
+        obj._definition = definition
+        definition.update(
             parent=rid,
             parent_sha256=parent["digest"],
             at=cp["time"],
@@ -268,7 +278,7 @@ class Episode:
         obj.frames[-1].pop("action", None)
         obj.frames[-1].pop("effective", None)
         obj.checkpoints = {i: c for i, c in parent["checkpoints"].items() if int(i) <= index}
-        obj.policy = None if obj._run.control in ("manual", "replay") else controller(obj.definition)
+        obj.policy = None if obj._run.control in ("manual", "replay") else controller(definition)
         return obj
 
 
