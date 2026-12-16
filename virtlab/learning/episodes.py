@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .._experiments import rollout, rollout_limit
 from ..physics import default_scene
 from ..project import OBSERVATIONS
 from ..storage import digest
@@ -95,9 +96,7 @@ class Episodes:
         self.allowed = observations(self.config, INTERFACE["observations"])
         self.world = None
         self.timeout = float(self.config.get("timeout", 10.0))
-        self.limit = int(np.ceil(self.timeout * self.config.get("frequency", 50))) + 1
-        if not 0 < self.timeout <= 3600:
-            raise ValueError("Invalid episode timeout")
+        self.limit = rollout_limit(self.timeout, self.config.get("frequency", 50))
 
     def run(self, policy, seed, *, split, record=False):
         scene = randomized_scene(self.scene, seed, split=split)
@@ -107,21 +106,24 @@ class Episodes:
             self.world.reset(scene=scene, seed=seed)
         world = self.world
         frames = []
-        steps = 0
         obs = world.observe()
-        while world.time < self.timeout - 1e-8:
-            if steps >= self.limit:
-                raise RuntimeError("Simulation clock is not advancing as configured")
-            # A detached copy on an explicit allow-list means even an in-place
-            # observation edit cannot change the world or the recorded sample.
+
+        def advance():
+            nonlocal obs
+            # Authorized Panda channels are numbers or flat vectors. Hand
+            # the policy independent lists and retain the original for export.
             observed = {k: obs[k] for k in self.allowed}
-            action = list(policy(deepcopy(observed)))
+            inputs = {k: v.copy() if isinstance(v, list) else v for k, v in observed.items()}
+            action = list(policy(inputs))
             if record:
                 frames.append(dict(world.frame(), obs=observed, action=action, purpose="evaluation"))
             obs = world.step(action)
+            time = world.time
             if record:
-                frames[-1]["effective"] = world.time
-            steps += 1
+                frames[-1]["effective"] = time
+            return time
+
+        steps = rollout(world.time, self.timeout, self.limit, advance)
         if record:
             observed = {k: obs[k] for k in self.allowed}
             frames.append(dict(world.frame(), obs=observed, action=None, purpose="evaluation"))
