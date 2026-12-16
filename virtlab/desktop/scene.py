@@ -93,6 +93,20 @@ def button_icon(name, color, size):
     return label
 
 
+def _folder_button(host, label, action, *, library=False):
+    """Keep the disclosure marker within the existing full-row click target."""
+    button = tool(
+        "folder", action, text=" " + label, w=0, h=30 if library else 31, size=18 if library else 19
+    )
+    inset = 1 if library else 17
+    button.setStyleSheet(f"QToolButton{{text-align:left;padding-left:{inset + 18}px}}")
+    marker = button_icon("play-solid", host.colors["muted"], 11)
+    marker.setAttribute(Qt.WA_TransparentForMouseEvents)
+    marker.setParent(button)
+    marker.move(inset, (button.height() - marker.height()) // 2)
+    return button
+
+
 class _ElideName(QObject):
     """Keep a full, searchable name without displacing neighboring controls."""
 
@@ -275,9 +289,7 @@ class ObjectTree:
                 (t("场景", "Scenes"), lambda: host.switch("scene")),
                 (t("策略", "Policies"), host.skills_menu),
             ]:
-                b = tool("folder", fn, text=" " + label, w=0, h=31, size=19)
-                b.setStyleSheet("text-align:left;padding-left:35px")
-                items.addWidget(b)
+                items.addWidget(_folder_button(host, label, fn))
             r.addWidget(self.categories)
             r.addStretch()
             column_layout.addSpacing(4)
@@ -736,7 +748,7 @@ def library(host):
     header, h = panel(horizontal=True, name="header", gap=36, margins=(10, 0, 14, 0))
     header.setFixedHeight(38)
     name = line(t("  资源库  ", "  Assets  "), bold=True, size=17)
-    name.setStyleSheet("border-bottom:3px solid " + host.colors["active"])
+    name.setStyleSheet("background:transparent;border-bottom:3px solid " + host.colors["active"])
     h.addWidget(name)
     crumb = line(t("项目   /   模型", "Project   /   Models"))
     h.addWidget(crumb)
@@ -770,9 +782,7 @@ def library(host):
         refresh()
 
     for i, label in enumerate([t("机器人", "Robots"), t("道具", "Props"), t("材质", "Materials")]):
-        b = tool("folder", partial(choose, i), text=" " + label, w=0, h=30)
-        b.setStyleSheet("text-align:left;padding-left:15px")
-        left.addWidget(b)
+        left.addWidget(_folder_button(host, label, partial(choose, i), library=True))
     left.addStretch()
     row.addWidget(folders)
     for key, label in [
