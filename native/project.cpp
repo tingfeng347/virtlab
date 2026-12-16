@@ -77,16 +77,9 @@ bool identifier(const std::string& key) {
 }
 
 Vec vector3(const Json& item, const std::string& field) {
-    require(item.contains(field), field);
-    const auto& v = item.at(field);
-    require(v.is_array() && v.size() == 3, field);
-    Vec result{};
-    for (int i = 0; i < 3; ++i) {
-        require(v.at(i).is_number(), field);
-        result[i] = v.at(i).get<double>();
-        require(field == "inertia" ? result[i] > 0 : std::abs(result[i]) < 10000, field);
-    }
-    return result;
+    const auto values = virtlab::coordinates(item, field);
+    for (double v : values) require(field == "inertia" ? v > 0 : std::abs(v) < 10000, field);
+    return values;
 }
 
 // MuJoCo MJCF lowercase "xyz" denotes intrinsic rotations (Rx Ry Rz).
@@ -407,6 +400,9 @@ Json execute(const Json& request) {
     if (op == "create") return create(request);
     if (op == "simulation") return simulation(request.at("defaults"), request.at("values"));
     if (op == "validate") return validate(request.at("scene")).errors;
+    if (op == "scene_model")
+        return virtlab::scene_model(request.at("scene"), request.at("wall").get<double>(),
+                                    request.at("floor").get<double>());
     if (op == "repair") return repair(request.at("scene"));
     if (op == "plan") return plan(request);
     if (op == "protocol") return protocol(request.at("current"), request.at("patch"));
