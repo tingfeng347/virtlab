@@ -178,8 +178,8 @@ def _policy(episode, index, out):
 @_Advance
 @_guard
 def _advance(episode, action, time):
-    episode.world.step(action.contents.values[:])
-    time[0] = episode.world.time
+    episode._pending_frame = episode.world.step_frame(action.contents.values[:])
+    time[0] = episode._pending_frame["time"]
 
 
 @_Sample

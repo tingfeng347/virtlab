@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import platform
-from copy import deepcopy
+from copy import copy, deepcopy
 
 import mujoco
 
@@ -90,6 +90,8 @@ def nearest(frames, at):
 
 
 class Episode:
+    _pending_frame = None
+
     def __init__(
         self,
         project,
@@ -178,7 +180,7 @@ class Episode:
         # Only the frozen authorization set reaches the controller, even
         # when a branch came from a legacy archive with extra fields.
         data = self.frames[index]["obs"]
-        return self._policy({key: deepcopy(data[key]) for key in self._run.channels})
+        return self._policy({key: copy(data[key]) for key in self._run.channels})
 
     def _snapshot(self):
         return dict(
@@ -186,15 +188,17 @@ class Episode:
         )
 
     def _capture(self, frame, previous):
-        current = self.world.frame()
+        current = self._pending_frame or self.world.frame()
         if frame.index != len(self.frames) or current["time"] != frame.time:
             raise ValueError("Frame index or simulation clock changed during capture")
-        current["previous_action"] = current.pop("action", None)
-        current["obs"] = {k: deepcopy(current[k]) for k in self._run.channels}
+        observed = {k: copy(current[k]) for k in self._run.channels}
         # Prepare everything which may fail before mutating the trace. The
         # driver retains a pending publication if the recorder raises.
         checkpoint = self._snapshot() if frame.checkpoint else None
+        current["previous_action"] = current.pop("action", None)
+        current["obs"] = observed
         self.frames.append(current)
+        self._pending_frame = None
         if previous is not None:
             self.frames[-2].update(action=previous, effective=frame.time)
         if checkpoint is not None:

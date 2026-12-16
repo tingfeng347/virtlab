@@ -1,7 +1,7 @@
 """Independent episode runner. Reward shaping never determines a formal score."""
 
 from collections import Counter
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 
 import numpy as np
@@ -106,27 +106,29 @@ class Episodes:
             self.world.reset(scene=scene, seed=seed)
         world = self.world
         frames = []
-        obs = world.observe()
+        sample = world.frame() if record else world.observe()
+
+        def channels():
+            # Authorized channels are scalars or flat vectors. Keep copies
+            # isolated both from mutable policy inputs and from frame fields.
+            return {key: copy(sample[key]) for key in self.allowed}
 
         def advance():
-            nonlocal obs
-            # Authorized Panda channels are numbers or flat vectors. Hand
-            # the policy independent lists and retain the original for export.
-            observed = {k: obs[k] for k in self.allowed}
-            inputs = {k: v.copy() if isinstance(v, list) else v for k, v in observed.items()}
-            action = list(policy(inputs))
+            nonlocal sample
+            action = list(policy(channels()))
             if record:
-                frames.append(dict(world.frame(), obs=observed, action=action, purpose="evaluation"))
-            obs = world.step(action)
-            time = world.time
-            if record:
-                frames[-1]["effective"] = time
-            return time
+                sample.update(obs=channels(), action=action, purpose="evaluation")
+                frames.append(sample)
+                sample = world.step_frame(action)
+                frames[-1]["effective"] = sample["time"]
+            else:
+                sample = world.step(action)
+            return sample["time"]
 
-        steps = rollout(world.time, self.timeout, self.limit, advance)
+        steps = rollout(sample["time"], self.timeout, self.limit, advance)
         if record:
-            observed = {k: obs[k] for k in self.allowed}
-            frames.append(dict(world.frame(), obs=observed, action=None, purpose="evaluation"))
+            sample.update(obs=channels(), action=None, purpose="evaluation")
+            frames.append(sample)
         score = world.score()
         return {
             "seed": seed,
