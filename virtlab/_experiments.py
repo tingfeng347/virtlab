@@ -269,12 +269,22 @@ def can_branch_at(run, time, *, manual):
     """Only live takeover can extend a short manual recording."""
     d = run["definition"]
     frames = run.get("frames")
+    if "controller" not in d:
+        # A custom recording may lack a controller descriptor. Only offer
+        # live input when a native seek can verify the checkpoint itself.
+        if not manual or not frames or not run.get("checkpoints"):
+            return False
+        try:
+            if branch_checkpoint(run, time) is None:
+                return False
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return False
     return bool(
         _api().vl_experiment_can_fork(
             time,
             d["state"]["protocol"]["timeout"],
             frames[-1]["time"] if frames else d.get("recorded_until", 0.0),
-            d["controller"] == "manual",
+            d.get("controller") == "manual",
             manual,
         )
     )
@@ -282,7 +292,9 @@ def can_branch_at(run, time, *, manual):
 
 def _spec(kind, definition, intervention):
     protocol = definition["state"]["protocol"]
-    control = definition["controller"]
+    # Unknown controllers stay unknown (-1). The driver can only replace one
+    # with live control after checking the selected checkpoint and deadline.
+    control = definition.get("controller")
     allowed = set(protocol["observations"])
     mask = sum(1 << i for i, name in enumerate(_CHANNELS) if name in allowed)
     if allowed.difference(_CHANNELS):
@@ -361,7 +373,7 @@ class Experiment:
             history.append([definition.get("at", 0.0), definition["post_offset"]])
         changes = (_Offset * len(history))(*(_Offset(t, x, y) for t, (x, y) in history))
         replay = None
-        if definition["controller"] == "manual" and not manual:
+        if definition.get("controller") == "manual" and not manual:
             replay = (_Action * (len(frames) - 1))()
             for i in range(len(replay)):
                 try:
