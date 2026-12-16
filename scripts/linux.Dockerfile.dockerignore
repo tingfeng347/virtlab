@@ -1,6 +1,7 @@
 **
 !pyproject.toml
 !uv.lock
+!CMakeLists.txt
 !native/
 !scripts/
 !virtlab/
