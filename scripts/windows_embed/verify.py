@@ -36,11 +36,12 @@ def check_pe(release, files, native):
     external = defaultdict(list)
     delayed = defaultdict(list)
     launchers = {"VirtLab.exe": 2, "VirtLab-CLI.exe": 3}
-    exports = {
-        name
-        for path in native
-        for name in re.findall(r"^VL_API\s+[^;{}]*?\b(vl_\w+)\s*\(", path.read_text("utf-8"), re.M)
-    }
+    exports, implementations = set(), set()
+    for path in native:
+        functions = re.findall(r"^VL_API\s+[^;{}]*?\b(vl_\w+)\s*\(", path.read_text("utf-8"), re.M)
+        (implementations if path.suffix == ".cpp" else exports).update(functions)
+    if exports != implementations:
+        raise ValueError(f"Native declarations differ from definitions: {exports ^ implementations}")
     if not {"vl_platform_abi", "vl_advance", "vl_restore"} <= exports:
         raise ValueError("Incomplete native API")
     runtime = "_internal/virtlab/physics/virtlab_runtime.dll"

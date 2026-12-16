@@ -163,6 +163,7 @@ def compile_native(source, stage, release):
             "c++",
             *common,
             "-std=c++20",
+            "-DVIRTLAB_BUILD_RUNTIME",
             "-shared",
             "-ffp-contract=off",
             "-I",

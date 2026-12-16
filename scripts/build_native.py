@@ -27,6 +27,7 @@ def build() -> Path:
                 "/nologo",
                 "/LD",
                 "/std:c++20",
+                "/DVIRTLAB_BUILD_RUNTIME",
                 "/O2",
                 "/fp:precise",
                 "/utf-8",
@@ -54,6 +55,8 @@ def build() -> Path:
             ]
             if system == "Darwin":
                 command.append(f"-Wl,-install_name,@rpath/{out.name}")
+            elif system == "Linux":
+                command.append(f"-Wl,--version-script={ROOT / 'native/exports.map'}")
         subprocess.run(command, check=True, cwd=path)
         os.replace(target, out)
     return out
