@@ -178,3 +178,59 @@ def test_bin_boundary_decisions_survive_checkpoint_restore(size, dtype):
         world.restore(checkpoint)
         world.step(world.expert())
         assert world.score()["inside"] == expected
+
+
+def test_array_scene_can_reset_and_replay_without_aliasing_the_source_buffers():
+    scene = default_scene()
+    size = np.asarray(scene["bin"]["size"], dtype=np.float32)
+    position = np.asarray(scene["cube"]["position"], dtype=np.float32)
+    offset = np.array([0, 0.05], dtype=np.float32)
+    scene["bin"]["size"] = size
+    scene["cube"]["position"] = position
+    config = {"place_offset": offset}
+    world = PandaWorld(scene, seed=5, config=config)
+    model = world.model
+    world.reset()
+    assert world.model is model
+    for _ in range(8):
+        world.step(world.expert())
+    saved = world.snapshot()
+    expected = world.step_frame(world.expert())
+    world.restore(saved)
+    assert world.model is model
+    assert world.step_frame(world.expert()) == expected
+
+    # Changing either resettable position must not recompile the scene.
+    position[1] = 0.02
+    world.reset(scene=scene)
+    assert world.model is model
+    assert saved["scene"]["cube"]["position"][1] == 0
+    world.restore(saved)
+    assert world.step_frame(world.expert()) == expected
+    size[0] = 0.31
+    offset[1] = -0.04
+    assert world.scene["bin"]["size"][0] == np.float32(0.24)
+    assert world.config["place_offset"][1] == np.float32(0.05)
+    saved["scene"]["bin"]["size"] = size.reshape(3, 1)
+    with pytest.raises(ValueError, match="Incompatible checkpoint"):
+        world.restore(saved)
+    assert world.frame() == expected
+
+
+@pytest.mark.parametrize("vector", [np.asarray, list])
+def test_equal_values_with_new_precision_recompile_on_reset_and_restore(vector):
+    scene = default_scene()
+    size = np.asarray(scene["bin"]["size"], dtype=np.float32)
+    scene["bin"]["size"] = vector(size)
+    world = PandaWorld(scene)
+    saved = world.snapshot()
+    original = world.model
+    first_wall = original.geom("bin_x1").pos.copy()
+
+    scene["bin"]["size"] = vector(size.astype(np.float64))
+    world.reset(scene=scene)
+    assert world.model is not original
+    assert not np.array_equal(world.model.geom("bin_x1").pos, first_wall)
+    world.restore(saved)
+    assert world.half_bin.dtype == np.float32
+    np.testing.assert_array_equal(world.model.geom("bin_x1").pos, first_wall)
