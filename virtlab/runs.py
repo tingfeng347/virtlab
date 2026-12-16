@@ -161,6 +161,7 @@ class Episode:
 
     @property
     def duration(self):
+        self._run.sync(self)
         return self._run.frame.duration
 
     @property
@@ -169,6 +170,7 @@ class Episode:
 
     @property
     def done(self):
+        self._run.sync(self)
         return bool(self._run.frame.done)
 
     def append(self):
@@ -195,10 +197,13 @@ class Episode:
         return self._run.preview(base)
 
     def _infer(self, index):
-        # Only the frozen authorization set reaches the controller, even
-        # when a branch came from a legacy archive with extra fields.
-        data = self.frames[index]["obs"]
-        return self._policy({key: copy(data[key]) for key in self._run.channels})
+        # Apply current permissions to the previous frame, even if its
+        # recorded observation set was wider or narrower at capture time.
+        frame = self.frames[index]
+        data = frame["obs"]
+        return self._policy(
+            {key: copy(data[key] if key in data else frame[key]) for key in self._run.channels}
+        )
 
     def _snapshot(self):
         return dict(
@@ -243,6 +248,7 @@ class Episode:
 
     def save(self, *, selected=False):
         self._check_recorded()
+        self._run.sync(self)
         result = {**self.world.score(), "duration": self._run.frame.time}
         labels = None
         if self.kind == "demo":

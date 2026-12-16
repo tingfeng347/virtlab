@@ -57,6 +57,10 @@ class _Spec(c.Structure):
     ]
 
 
+class _Settings(c.Structure):
+    _fields_ = [("timeout", c.c_double), ("interval", c.c_double), ("observations", c.c_uint)]
+
+
 class _Frame(c.Structure):
     _fields_ = [
         ("index", c.c_int64),
@@ -149,6 +153,7 @@ class _Context:
     def __init__(self, owner):
         self.owner = owner
         self.error = None
+        self.settings = None
 
     def check(self, status):
         if self.error is not None:
@@ -160,7 +165,7 @@ class _Context:
 def _guard(callback):
     def call(ctx, *args):
         try:
-            callback(ctx.owner, *args)
+            callback(ctx, *args)
             return 0
         except BaseException as exc:
             ctx.error = exc
@@ -171,24 +176,40 @@ def _guard(callback):
 
 @_Policy
 @_guard
-def _policy(episode, index, out):
+def _policy(ctx, index, out):
+    episode = ctx.owner
     out[0] = _command(episode._infer(index))
+    if ctx.settings is not None:
+        # A custom policy can edit the definition while finish() is running.
+        # C++ validates the complete edit before it lets physics advance.
+        key = _settings_key(episode._definition)
+        if key != ctx.key:
+            ctx.settings.timeout, ctx.settings.interval, names = key
+            ctx.settings.observations = _mask(names)
+            ctx.key = key
+            episode._run._applied = None
 
 
 @_Advance
 @_guard
-def _advance(episode, action, time):
+def _advance(ctx, action, time):
+    episode = ctx.owner
     episode._pending_frame = episode.world.step_frame(action.contents.values[:])
     time[0] = episode._pending_frame["time"]
 
 
 @_Sample
 @_guard
-def _sample(episode, state, previous):
+def _sample(ctx, state, previous):
+    episode = ctx.owner
     # Copy while the native frame is borrowed, including on the final callback.
     frame = _Frame.from_buffer_copy(state.contents)
+    if frame.observations != episode._run.frame.observations:
+        episode._run.channels = _channels(frame.observations)
     episode._capture(frame, previous.contents.values[:] if previous else None)
     episode._run.frame = frame
+    if ctx.settings is not None:
+        episode._run._applied = ctx.key
 
 
 _CALLBACKS = _Callbacks(_policy, _advance, _sample)
@@ -222,7 +243,9 @@ def _api():
     ]
     host = [handle, c.POINTER(_Callbacks), c.py_object]
     lib.vl_experiment_sample.argtypes = [*host, c.c_double]
+    lib.vl_experiment_update.argtypes = [handle, c.POINTER(_Settings), c.POINTER(_Frame)]
     lib.vl_experiment_drive.argtypes = [*host, c.POINTER(_Action), c.c_int]
+    lib.vl_experiment_drive_live.argtypes = [*lib.vl_experiment_drive.argtypes, c.POINTER(_Settings)]
     lib.vl_experiment_preview.argtypes = [handle, c.POINTER(_Action), c.POINTER(_Action)]
     lib.vl_experiment_segments.argtypes = [handle, c.POINTER(c.c_double), c.c_size_t]
     lib.vl_experiment_robot.argtypes = [c.c_double, c.c_int, _RobotFrame, c.py_object]
@@ -290,21 +313,30 @@ def can_branch_at(run, time, *, manual):
     )
 
 
+def _mask(names):
+    allowed = set(names)
+    mask = sum(1 << i for i, name in enumerate(_CHANNELS) if name in allowed)
+    if allowed.difference(_CHANNELS):
+        mask |= 1 << len(_CHANNELS)
+    return mask
+
+
+def _settings_key(definition):
+    protocol = definition["state"]["protocol"]
+    return protocol["timeout"], definition["interval"], tuple(protocol["observations"])
+
+
 def _spec(kind, definition, intervention):
     protocol = definition["state"]["protocol"]
     # Unknown controllers stay unknown (-1). The driver can only replace one
     # with live control after checking the selected checkpoint and deadline.
     control = definition.get("controller")
-    allowed = set(protocol["observations"])
-    mask = sum(1 << i for i, name in enumerate(_CHANNELS) if name in allowed)
-    if allowed.difference(_CHANNELS):
-        mask |= 1 << len(_CHANNELS)
     return _Spec(
         protocol["timeout"],
         definition["interval"],
         _KINDS.index(kind),
         _CONTROLS.index(control) if control in _CONTROLS else -1,
-        mask,
+        _mask(protocol["observations"]),
         intervention,
     )
 
@@ -338,6 +370,18 @@ class Experiment:
         weakref.finalize(self, api.vl_experiment_close, handle)
         self.control = _CONTROLS[self.frame.control]
         self.channels = _channels(self.frame.observations)
+        self._applied = _settings_key(definition)
+
+    def sync(self, episode):
+        if episode.kind == "evaluation":
+            return
+        key = _settings_key(episode._definition)
+        if key != self._applied:
+            timeout, interval, names = key
+            settings = _Settings(timeout, interval, _mask(names))
+            _check(_api().vl_experiment_update(self._handle, settings, self.frame))
+            self.channels = _channels(self.frame.observations)
+            self._applied = key
 
     def preview(self, base):
         output = _Action()
@@ -346,13 +390,24 @@ class Experiment:
         return output.values[:]
 
     def sample(self, episode):
+        if episode._pending_frame is None:
+            self.sync(episode)
         ctx = _Context(episode)
         ctx.check(_api().vl_experiment_sample(self._handle, _CALLBACKS, ctx, episode.world.time))
 
     def drive(self, episode, action=None, *, finish=False):
+        self.sync(episode)
         ctx = _Context(episode)
         manual = _command(action) if action is not None else None
-        ctx.check(_api().vl_experiment_drive(self._handle, _CALLBACKS, ctx, manual, finish))
+        args = self._handle, _CALLBACKS, ctx, manual, finish
+        if episode.kind == "evaluation" or manual is not None or self.control in ("manual", "replay"):
+            ctx.check(_api().vl_experiment_drive(*args))
+            return
+        ctx.key = self._applied
+        ctx.settings = _Settings(ctx.key[0], ctx.key[1], self.frame.observations)
+        ctx.check(_api().vl_experiment_drive_live(*args, ctx.settings))
+        if self._applied is None:
+            self.sync(episode)
 
     def segments(self):
         ends = (c.c_double * 4)()
@@ -413,8 +468,8 @@ class Experiment:
 
 @_RobotFrame
 @_guard
-def _robot_frame(record, step, checkpoint, time):
-    time[0] = record(step, checkpoint)
+def _robot_frame(ctx, step, checkpoint, time):
+    time[0] = ctx.owner(step, checkpoint)
 
 
 def robot_record(seconds, verified_go2, record):
@@ -445,8 +500,8 @@ def stand_result(frames):
 
 @_RolloutStep
 @_guard
-def _rollout_step(advance, time):
-    time[0] = advance()
+def _rollout_step(ctx, time):
+    time[0] = ctx.owner()
 
 
 def rollout_limit(timeout, frequency):

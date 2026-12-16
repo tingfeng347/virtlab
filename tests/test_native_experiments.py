@@ -105,6 +105,93 @@ def test_manual_demo_uses_live_deadline_channels_and_checkpoint_spacing(project)
     assert sorted(map(int, saved["checkpoints"])) == [0, 5, 15, 25]
 
 
+def test_edits_inside_policy_apply_to_the_next_capture_and_survive_reopening(project):
+    event = Episode(project, interval=0.1)
+    original = event.policy
+    protocol = event.definition["state"]["protocol"]
+    received = []
+
+    def policy(obs):
+        received.append(set(obs))
+        if len(received) == 2:
+            protocol.update(timeout=0.5, observations=["time", "pick", "place"])
+            event.definition["interval"] = 0.2
+        return original(obs)
+
+    event.policy = policy
+    rid = event.finish()
+    saved = Project(project.root).run(rid)
+    assert "joints" in received[1] and "joints" in saved["frames"][1]["obs"]
+    assert received[2] == set(saved["frames"][2]["obs"]) == {"time", "pick", "place"}
+    assert saved["result"]["duration"] == 0.5
+    assert sorted(map(int, saved["checkpoints"])) == [0, 5, 15, 25]
+    replay = project.run(Episode.branch(project, rid, 0.3).finish())
+    assert replay["frames"] == saved["frames"]
+
+
+def test_invalid_edit_consumes_no_frame_and_a_valid_extension_can_resume(project):
+    event = Episode(project, interval=0.1)
+    protocol = event.definition["state"]["protocol"]
+    protocol.update(timeout=0.02, observations=["time", "pick", "place"])
+    event.step()
+    assert event.done and event.duration == 0.02
+    protocol.update(timeout=0.06, observations=["time"])
+    with pytest.raises(PermissionError, match="observations"):
+        event.step()
+    assert event.world.time == 0.02 and len(event.frames) == 2
+    protocol["observations"].extend(["pick", "place", "joints"])
+    event.definition["interval"] = -1
+    with pytest.raises(ValueError, match="interval"):
+        event.finish()
+    assert event.next_checkpoint == 0.1 and not project.runs()
+    event.definition["interval"] = 0.05
+    assert not event.done and event.duration == 0.06
+    original = event.policy
+    observed = []
+
+    def policy(obs):
+        observed.append(obs)
+        return original(obs)
+
+    event.policy = policy
+    saved = project.run(event.finish())
+    assert observed[0]["joints"] == saved["frames"][1]["joints"]
+    assert "joints" not in saved["frames"][1]["obs"]
+    assert saved["result"]["duration"] == 0.06
+
+
+def test_reject_policy_edit_before_physics_and_recover_without_a_missing_tick(project):
+    event = Episode(project, interval=0.02)
+    original = event.policy
+
+    def invalid(obs):
+        event.definition["interval"] = float("nan")
+        return original(obs)
+
+    event.policy = invalid
+    with pytest.raises(ValueError, match="interval"):
+        event.finish()
+    assert event.world.time == 0 and len(event.frames) == 1 and not project.runs()
+    event.definition["interval"] = 0.02
+    event.policy = original
+    clean = Episode(project, interval=0.02)
+    assert project.run(event.finish())["digest"] == project.run(clean.finish())["digest"]
+
+
+def test_replaying_a_manual_demo_does_not_outlive_its_actions_after_an_edit(project):
+    demo = Episode(project, kind="demo", action_source="manual", interval=0.02)
+    for _ in range(4):
+        demo.step([0.46, -0.20, 0.25, 0.045])
+    rid = demo.save()
+    replay = Episode.branch(project, rid, 0.02)
+    replay.definition["state"]["protocol"]["timeout"] = 2.0
+    assert replay.duration == 0.08
+    assert project.run(replay.finish())["frames"] == project.run(rid)["frames"]
+    takeover = Episode.branch(project, rid, 0.02, manual=True)
+    takeover.definition["state"]["protocol"]["timeout"] = 2.0
+    assert takeover.duration == 2.0
+
+
 def test_evaluation_uses_frozen_permissions_and_simulation_deadline(project, monkeypatch):
     received = []
 
