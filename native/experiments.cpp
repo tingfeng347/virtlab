@@ -1,4 +1,5 @@
 #include "experiment.h"
+#include "experiment_stand.h"
 
 #include <algorithm>
 #include <atomic>
@@ -254,4 +255,41 @@ VL_API int vl_experiment_segments(VlExperiment* e, double* ends, std::size_t cap
         ends[count++] = std::min(end, e->frame.time);
     }
     return count;
+}
+
+VL_API int vl_experiment_robot(double seconds, int verified_go2, VlRobotFrame frame, void* ctx) noexcept {
+    constexpr int rate = 50;
+    constexpr double step = 1.0 / rate;
+    if (!frame) return VL_EXP_INVALID;
+    if (!std::isfinite(seconds) || seconds < step || seconds > 60.0) return VL_EXP_ROBOT_DURATION;
+    // Match the original host's round-to-nearest-even, including half ticks.
+    const double requested = seconds * rate;
+    const int whole = static_cast<int>(requested);
+    const double part = requested - whole;
+    const int steps = whole + int(part > 0.5 || (part == 0.5 && whole % 2));
+    double previous = -1;
+    for (int i = 0; i <= steps; ++i) {
+        double time = std::numeric_limits<double>::quiet_NaN();
+        const bool checkpoint = i < steps && i % rate == 0;
+        if (frame(ctx, i == 0 ? 0.0 : step, checkpoint, &time)) return VL_EXP_CALLBACK;
+        if (!std::isfinite(time) || time < 0 || time <= previous) return VL_EXP_CLOCK;
+        previous = time;
+    }
+    return verified_go2 && previous >= 2.5 - kSampleTolerance;
+}
+
+VL_API int vl_experiment_stand(const VlStandPose* poses, std::size_t count, VlStandReport* out) noexcept {
+    if (!poses || !count || !out) return VL_EXP_INVALID;
+    virtlab::StandCheck test(poses[0].height);
+    const auto& last = poses[count - 1];
+    const auto begin = last.time - 0.5 - kSampleTolerance;
+    double previous = -1;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& pose = poses[i];
+        if (!std::isfinite(pose.time) || pose.time < 0 || pose.time <= previous) return VL_EXP_CLOCK;
+        previous = pose.time;
+        if (pose.time >= begin) test.sample(pose.height, pose.feet, pose.quaternion_w);
+    }
+    *out = {last.height, test.height_span(), test.support(), test.passed()};
+    return VL_EXP_OK;
 }

@@ -32,6 +32,7 @@ _ERROR = {
     -14: (RuntimeError, "Experiment host callback failed"),
     -15: (RuntimeError, "Experiment is already running"),
     -16: (MemoryError, "Cannot allocate the native experiment"),
+    -18: (ValueError, "Robot runs require a duration of 0.02 to 60 seconds"),
     -17: (RuntimeError, "Retry the pending frame with append() before issuing another command"),
 }
 
@@ -101,6 +102,25 @@ class _Branch(c.Structure):
     ]
 
 
+class _StandPose(c.Structure):
+    _fields_ = [
+        ("time", c.c_double),
+        ("height", c.c_double),
+        ("quaternion_w", c.c_double),
+        ("feet", c.c_uint),
+    ]
+
+
+class _StandReport(c.Structure):
+    _fields_ = [
+        ("end_height", c.c_double),
+        ("height_span", c.c_double),
+        ("support", c.c_uint),
+        ("success", c.c_int),
+    ]
+
+
+_RobotFrame = c.CFUNCTYPE(c.c_int, c.py_object, c.c_double, c.c_int, c.POINTER(c.c_double))
 _Policy = c.CFUNCTYPE(c.c_int, c.py_object, c.c_int64, c.POINTER(_Action))
 _Advance = c.CFUNCTYPE(c.c_int, c.py_object, c.POINTER(_Action), c.POINTER(c.c_double))
 _Sample = c.CFUNCTYPE(c.c_int, c.py_object, c.POINTER(_Frame), c.POINTER(_Action))
@@ -195,6 +215,8 @@ def _api():
     lib.vl_experiment_drive.argtypes = [*host, c.POINTER(_Action), c.c_int]
     lib.vl_experiment_preview.argtypes = [handle, c.POINTER(_Action), c.POINTER(_Action)]
     lib.vl_experiment_segments.argtypes = [handle, c.POINTER(c.c_double), c.c_size_t]
+    lib.vl_experiment_robot.argtypes = [c.c_double, c.c_int, _RobotFrame, c.py_object]
+    lib.vl_experiment_stand.argtypes = [c.POINTER(_StandPose), c.c_size_t, c.POINTER(_StandReport)]
     return lib
 
 
@@ -335,3 +357,35 @@ class Experiment:
             if history:
                 definition["offset_history"] = history
         return run
+
+
+@_RobotFrame
+@_guard
+def _robot_frame(record, step, checkpoint, time):
+    time[0] = record(step, checkpoint)
+
+
+def robot_record(seconds, verified_go2, record):
+    ctx = _Context(record)
+    status = _api().vl_experiment_robot(seconds, verified_go2, _robot_frame, ctx)
+    ctx.check(status)
+    return bool(status)
+
+
+def stand_result(frames):
+    """Project the recorded pose and foot names onto the native hold test."""
+    from .robots._control import LEGS
+
+    poses = (_StandPose * len(frames))()
+    for i, frame in enumerate(frames):
+        support = sum(1 << k for k, name in enumerate(LEGS) if name in frame["feet"])
+        poses[i] = _StandPose(frame["time"], frame["height"], frame["qpos"][3], support)
+    result = _StandReport()
+    _check(_api().vl_experiment_stand(poses, len(poses), result))
+    return dict(
+        success=bool(result.success),
+        reason="standing" if result.success else "not_standing",
+        support=sorted(leg for i, leg in enumerate(LEGS) if result.support & (1 << i)),
+        end_height=result.end_height,
+        height_span=result.height_span,
+    )

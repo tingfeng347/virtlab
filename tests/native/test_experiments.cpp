@@ -170,6 +170,46 @@ void branches() {
     assert(!vl_experiment_can_fork(5.04, 10.0, 5.04, 1, 0));
     assert(vl_experiment_can_fork(5.04, 10.0, 5.04, 1, 1));
 }
+
+struct Robot {
+    int samples = 0;
+    int snapshots = 0;
+    double t = 0;
+};
+
+int robot_frame(void* ctx, double step, int checkpoint, double* time) {
+    auto& robot = *static_cast<Robot*>(ctx);
+    assert(step == (robot.samples == 0 ? 0 : 0.02));
+    ++robot.samples;
+    robot.snapshots += checkpoint;
+    robot.t += step;
+    *time = robot.t;
+    return 0;
+}
+
+void timed_stand() {
+    Robot tiny, exact, unnamed;
+    assert(vl_experiment_robot(0.01, 1, robot_frame, &tiny) == VL_EXP_ROBOT_DURATION);
+    assert(vl_experiment_robot(0.05, 1, robot_frame, &tiny) == 0);
+    assert(tiny.samples == 3 && tiny.snapshots == 1);
+    assert(vl_experiment_robot(3, 1, robot_frame, &exact) == 1);
+    assert(exact.samples == 151 && exact.snapshots == 3);
+    assert(vl_experiment_robot(3, 0, robot_frame, &unnamed) == 0);
+
+    VlStandPose poses[] = {{0, 0.10, 0.2, 0}, {2, 0.30, 0.99, 15}, {2.5, 0.305, -0.99, 15}};
+    VlStandReport grade;
+    assert(!vl_experiment_stand(poses, 3, &grade) && grade.success && grade.support == 15);
+    poses[1].quaternion_w = 0.97;
+    assert(!vl_experiment_stand(poses, 3, &grade) && !grade.success);
+    poses[1].quaternion_w = 1;
+    poses[1].feet = 7;
+    assert(!vl_experiment_stand(poses, 3, &grade) && !grade.success && grade.support == 7);
+    poses[1].feet = 15;
+    poses[1].height = 0.29;
+    assert(!vl_experiment_stand(poses, 3, &grade) && !grade.success && grade.height_span > 0.01);
+    poses[1].time = 2.5;
+    assert(vl_experiment_stand(poses, 3, &grade) == VL_EXP_CLOCK);
+}
 }  // namespace
 
 int main() {
@@ -178,4 +218,5 @@ int main() {
     clock_and_recovery();
     control_boundaries();
     branches();
+    timed_stand();
 }
