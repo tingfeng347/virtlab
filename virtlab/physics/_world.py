@@ -1,0 +1,182 @@
+"""ctypes adapter for a single native Panda world and its versioned state."""
+
+import ctypes as c
+import weakref
+from functools import lru_cache
+
+import numpy as np
+
+from .control import _Vec3, _Vec4, _vector
+from .native import _checked, _load
+from .scoring import Evaluation, _Geometry, _Task
+
+
+class _Parameters(c.Structure):
+    _fields_ = [
+        ("timestep", c.c_double),
+        ("frequency", c.c_double),
+        ("gravity", c.c_double),
+        ("stable_time", c.c_double),
+        ("timeout", c.c_double),
+        ("release_in_bin", c.c_int),
+    ]
+
+
+class _Layout(c.Structure):
+    _fields_ = [
+        ("geometry", _Geometry),
+        ("cube", _Vec3),
+        ("bin", _Vec3),
+        ("table_top", c.c_double),
+    ]
+
+
+class _Observation(c.Structure):
+    _fields_ = [
+        ("time", c.c_double),
+        ("joints", c.c_double * 9),
+        ("ee", _Vec3),
+        ("gap", c.c_double),
+        ("pick", _Vec3),
+        ("place", _Vec3),
+        ("action", _Vec4),
+    ]
+
+    def record(self):
+        return dict(
+            time=self.time,
+            joints=list(self.joints),
+            ee=list(self.ee),
+            grip=self.gap,
+            pick=list(self.pick),
+            place=list(self.place),
+        )
+
+
+class _Checkpoint(c.Structure):
+    _fields_ = [
+        ("cycle", c.c_int64),
+        ("action", _Vec4),
+        ("pick", _Vec3),
+        ("place", _Vec3),
+        ("evaluation", _Task),
+        ("memory", c.c_double * 7),
+    ]
+
+
+@lru_cache(maxsize=1)
+def _api():
+    lib = _load()[0]
+    ptr = c.c_void_p
+    lib.vl_panda_world.argtypes = [
+        ptr,
+        ptr,
+        ptr,
+        ptr,
+        c.c_int,
+        c.POINTER(c.c_uint8),
+        c.POINTER(c.c_double),
+        c.POINTER(ptr),
+    ]
+    lib.vl_panda_world_delete.argtypes = [ptr]
+    lib.vl_panda_world_delete.restype = None
+    lib.vl_panda_reset.argtypes = [ptr, c.POINTER(_Parameters), c.POINTER(_Layout), _Vec4]
+    lib.vl_panda_cycle.argtypes = [ptr]
+    lib.vl_panda_cycle.restype = c.c_int64
+    lib.vl_panda_observe.argtypes = [ptr, c.POINTER(_Observation)]
+    lib.vl_panda_observe.restype = None
+    lib.vl_panda_step.argtypes = [ptr, ptr, c.c_int, c.POINTER(_Observation)]
+    lib.vl_panda_score.argtypes = [ptr, c.POINTER(_Task)]
+    lib.vl_panda_score.restype = c.c_char_p
+    lib.vl_panda_snapshot.argtypes = lib.vl_panda_restore.argtypes = [
+        ptr,
+        c.POINTER(_Checkpoint),
+        ptr,
+        c.c_int,
+    ]
+    return lib
+
+
+class WorldSession:
+    """Keep the host allocations alive for exactly as long as their native borrower."""
+
+    def __init__(self, runtime, drive):
+        self._runtime = runtime
+        self._drive = drive
+        self._flags, self._events, self._work = runtime.flags, runtime.events, runtime.work
+        self._handle = c.c_void_p()
+        self._lib = _api()
+        _checked(
+            self._lib.vl_panda_world(
+                drive._handle,
+                runtime.model._address,
+                runtime.data._address,
+                self._flags.ctypes.data,
+                self._flags.size,
+                self._events,
+                self._work,
+                self._handle,
+            )
+        )
+        weakref.finalize(self, self._lib.vl_panda_world_delete, self._handle)
+
+    def reset(self, config, scene, half_cube, half_bin, rng):
+        params = _Parameters(*(config[name] for name, _ in _Parameters._fields_))
+        table = scene["table"]
+        layout = _Layout(
+            _Geometry(half_cube, half_bin),
+            _vector(_Vec3, scene["cube"]["position"]),
+            _vector(_Vec3, scene["bin"]["position"]),
+            table["position"][2] + table["size"][2] / 2,
+        )
+        noise = _Vec4(*rng.normal(0, 0.23, size=4))
+        _checked(self._lib.vl_panda_reset(self._handle, params, layout, noise))
+
+    @property
+    def cycle(self):
+        return self._lib.vl_panda_cycle(self._handle)
+
+    def observe(self):
+        output = _Observation()
+        self._lib.vl_panda_observe(self._handle, output)
+        return output
+
+    def step(self, action):
+        command = np.ascontiguousarray(action, dtype=np.float64)
+        if command.shape != (4,):
+            raise ValueError("Expected XYZ and gripper gap in metres")
+        output = _Observation()
+        _checked(self._lib.vl_panda_step(self._handle, command.ctypes.data, command.size, output))
+        return output
+
+    def score(self):
+        task = _Task()
+        reason = self._lib.vl_panda_score(self._handle, task).decode()
+        return task.record(), reason
+
+    def snapshot(self):
+        checkpoint, state = _Checkpoint(), np.empty(self._runtime.size)
+        _checked(self._lib.vl_panda_snapshot(self._handle, checkpoint, state.ctypes.data, state.size))
+        return dict(
+            state=state.tolist(),
+            cycle=checkpoint.cycle,
+            memory=list(checkpoint.memory),
+            action=list(checkpoint.action),
+            pick=list(checkpoint.pick),
+            place=list(checkpoint.place),
+            evaluation=checkpoint.evaluation.record(),
+        )
+
+    def restore(self, saved):
+        state = np.ascontiguousarray(saved["state"], dtype=np.float64)
+        if state.shape != (self._runtime.size,):
+            raise ValueError("invalid physics state")
+        checkpoint = _Checkpoint(
+            saved["cycle"],
+            _vector(_Vec4, saved["action"]),
+            _vector(_Vec3, saved["pick"]),
+            _vector(_Vec3, saved["place"]),
+            Evaluation(**saved["evaluation"])._state(),
+            _vector(c.c_double * 7, saved["memory"]),
+        )
+        _checked(self._lib.vl_panda_restore(self._handle, checkpoint, state.ctypes.data, state.size))

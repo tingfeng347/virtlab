@@ -73,3 +73,53 @@ def test_empty_model_accepts_zero_controls_and_no_joint_state():
     assert runtime.step([], 0, 50) == 10
     runtime.restore(saved)
     assert runtime.capture() == saved
+
+
+def test_independent_clocks_and_controller_memory_across_threads():
+    from concurrent.futures import ThreadPoolExecutor
+
+    worlds = [PandaWorld(seed=seed, config={"frequency": hz}) for seed, hz in [(71, 37), (42, 60)]]
+    starts = [world.snapshot() for world in worlds]
+
+    def run(world):
+        for _ in range(4 * world.frequency):
+            obs = world.step(world.expert())
+            assert obs["time"] == world.time
+        assert world.time == pytest.approx(4)
+        return world.snapshot()
+
+    reference = [run(world) for world in worlds]
+    for world, saved in zip(worlds, starts):
+        world.restore(saved)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(run, worlds)) == reference
+    assert worlds[0].cycle == 148
+    assert worlds[1].cycle == 240
+
+
+def test_native_checkpoint_admission_is_atomic():
+    from copy import deepcopy
+
+    world = PandaWorld(config={"frequency": 60})
+    world.step(world.expert())
+    saved = world.snapshot()
+    for key in ("memory", "action", "pick", "place", "state"):
+        broken = deepcopy(saved)
+        broken[key][-1] = float("inf")
+        with pytest.raises(ValueError, match="replay only"):
+            world.restore(broken)
+        assert world.snapshot() == saved
+    for change in ({"energy": float("nan")}, {"release_valid": True, "released": False}):
+        broken = deepcopy(saved)
+        broken["evaluation"].update(change)
+        with pytest.raises(ValueError, match="replay only"):
+            world.restore(broken)
+        assert world.snapshot() == saved
+
+
+def test_native_time_rounds_as_recorded_at_decimal_boundaries():
+    world = PandaWorld()
+    # Multiplying by 1e12 loses the low bit on these real MuJoCo times.
+    for t in (6.5599999999995, 3.8066666666665, 8.4759999999995, 10.0):
+        world.data.time = t
+        assert world.observe()["time"] == round(t, 12)

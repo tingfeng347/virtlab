@@ -9,11 +9,12 @@ from pathlib import Path
 import mujoco as mj
 import numpy as np
 
+from ._world import WorldSession
 from .control import PandaDrive, expert_action
-from .model import BIN_FLOOR, PANDA, compile_model
+from .model import PANDA, compile_model
 from .native import Runtime
 from .scene import default_scene
-from .scoring import Evaluation, contact_flags, location
+from .scoring import Evaluation, contact_flags
 
 DEFAULT_CONFIG = dict(
     timestep=0.002,
@@ -32,21 +33,6 @@ def _layout(scene):
     for key in ("cube", "bin"):
         value[key].pop("position")
     return value
-
-
-def _centroid(data, body, z, rng):
-    """Synthetic overhead marker sensor. Quantise the projected centroid to one
-    pixel and add independent sub-pixel noise. No per-step simulator pose feed."""
-    camera = data.camera("overhead")
-    p = data.body(body).xpos
-    axes = camera.xmat.reshape(3, 3)
-    local = axes.T @ (p - camera.xpos)
-    if not np.isfinite(local).all() or local[2] >= -1e-6:
-        raise ValueError(f"Object {body!r} is behind the overhead marker sensor")
-    focal = 480.0 / np.tan(np.radians(55.0) / 2)
-    pixels = np.rint(focal * local[:2] / -local[2]) + rng.normal(0, 0.23, size=2)
-    xy = camera.xpos[:2] + pixels * (camera.xpos[2] - z) / focal
-    return [*xy.tolist(), float(z)]
 
 
 def _parameters(config):
@@ -90,86 +76,60 @@ class PandaWorld:
         new_scene = deepcopy(scene if scene is not None else self.scene or default_scene())
         if not {"table", "panda", "cube", "bin", "camera"}.issubset(new_scene):
             raise ValueError("Incomplete Panda scene")
+        next_seed = int(seed if seed is not None else self.seed)
+        rng = np.random.default_rng(next_seed)
+        half_cube = np.array(new_scene["cube"]["size"]) / 2
+        half_bin = np.array(new_scene["bin"]["size"]) / 2
         if not self.scene or _layout(new_scene) != _layout(self.scene):
-            self.model, self.model_digest = compile_model(new_scene, self.path)
-            self.data = mj.MjData(self.model)
-            self.drive = PandaDrive(self.model)
-            self.runtime = Runtime(self.model, self.data, contact_flags(self.model))
-        self.scene = new_scene
-        self.config = next_config
-        self.seed = int(seed if seed is not None else self.seed)
-        self.rng = np.random.default_rng(self.seed)
-        m, d = self.model, self.data
+            model, model_digest = compile_model(new_scene, self.path)
+            data = mj.MjData(model)
+            drive = PandaDrive(model)
+            runtime = Runtime(model, data, contact_flags(model))
+            session = WorldSession(runtime, drive)
+            session.reset(next_config, new_scene, half_cube, half_bin, rng)
+            self.model, self.model_digest, self.data = model, model_digest, data
+            self.drive, self.runtime, self._session = drive, runtime, session
+        else:
+            self._session.reset(next_config, new_scene, half_cube, half_bin, rng)
+        self.seed, self.rng = next_seed, rng
+        self.scene, self.config = new_scene, next_config
+        self.half_cube, self.half_bin = half_cube, half_bin
         self.frequency = self.config["frequency"]
-        m.opt.timestep = self.config["timestep"]
-        m.opt.gravity[:] = [0, 0, self.config["gravity"]]
-        self.cycle = 0
-        self.half_cube = np.array(self.scene["cube"]["size"]) / 2
-        self.half_bin = np.array(self.scene["bin"]["size"]) / 2
-        for key in ("cube", "bin"):
-            position = self.scene[key]["position"]
-            m.body(key).pos[:] = position
-            if not self.scene[key]["fixed"]:
-                address = m.joint(key + "_joint").qposadr[0]
-                m.qpos0[address : address + 3] = position
-        mj.mj_setConst(m, d)
-        mj.mj_resetData(m, d)
-        mj.mj_forward(m, d)
-        table = self.scene["table"]
-        top = table["position"][2] + table["size"][2] / 2
-        self.pick = _centroid(d, "cube", top + self.half_cube[2], self.rng)
-        self.place = _centroid(d, "bin", top + self.half_bin[2], self.rng)
-        self.place[2] = float(top + BIN_FLOOR + self.half_cube[2])
-        self.action = expert_action(dict(time=0.0, pick=self.pick, place=self.place))
-        self.drive.initialize(d, self.action)
-        mj.mj_forward(m, d)
-        d.ctrl[:] = self.drive.command(d, self.action)
-        mj.mj_forward(m, d)
-        self.evaluation = Evaluation(initial_z=float(d.body("cube").xpos[2]))
         return self.observe()
 
+    @property
+    def cycle(self):
+        return self._session.cycle
+
+    @property
+    def action(self):
+        return list(self._session.observe().action)
+
+    @property
+    def pick(self):
+        return list(self._session.observe().pick)
+
+    @property
+    def place(self):
+        return list(self._session.observe().place)
+
+    @property
+    def evaluation(self):
+        return Evaluation(**self._session.score()[0])
+
     def observe(self):
-        return dict(
-            time=self.time,
-            joints=self.data.qpos[self.drive.observation_q].tolist(),
-            ee=self.data.site_xpos[self.drive.site].tolist(),
-            grip=float(self.data.qpos[self.drive.finger_q].sum()),
-            pick=self.pick.copy(),
-            place=self.place.copy(),
-        )
+        return self._session.observe().record()
 
     def expert(self):
         return expert_action(self.observe(), self.config["pick_offset"], self.config["place_offset"])
 
     def step(self, action):
-        action = np.asarray(action, dtype=float)
-        if action.shape != (4,) or not np.isfinite(action).all():
-            raise ValueError("Expected XYZ and gripper gap in metres")
-        action = action.copy()
-        action[3] = np.clip(action[3], 0.0, 0.08)
-        d = self.data
-        ctrl = self.drive.command(d, action)
-        ticks = self.runtime.step(ctrl, self.cycle, self.frequency)
-        self.action = action.tolist()
-        self.cycle += 1
-        inside, error = location(d, self.half_cube, self.half_bin)
-        self.evaluation.update(
-            height=float(d.body("cube").xpos[2]),
-            events=self.runtime.events.value,
-            gap=float(d.qpos[self.drive.finger_q].sum()),
-            inside=inside,
-            speed=np.linalg.norm(d.body("cube").cvel[3:]),
-            error=error,
-            work=self.runtime.work.value,
-            dt=ticks * self.model.opt.timestep,
-            time=self.time,
-            stable_time=self.config["stable_time"],
-            release_in_bin=self.config["release_in_bin"],
-        )
-        return self.observe()
+        return self._session.step(action).record()
 
     def score(self):
-        return self.evaluation.score(self.config["timeout"])
+        task, reason = self._session.score()
+        del task["release_valid"]
+        return dict(task, success=reason == "success", reason=reason)
 
     def frame(self):
         d, m = self.data, self.model
@@ -179,14 +139,15 @@ class PandaWorld:
                 continue
             parts = [m.body(m.geom_bodyid[g]).name for g in contact.geom]
             contacts.add(":".join(sorted(parts)))
+        observed = self._session.observe()
         return dict(
-            **self.observe(),
+            **observed.record(),
             qpos=d.qpos.tolist(),
             qvel=d.qvel.tolist(),
             ctrl=d.ctrl.tolist(),
             cube=d.body("cube").xpos.tolist(),
             contacts=sorted(contacts),
-            action=self.action.copy(),
+            action=list(observed.action),
         )
 
     def snapshot(self):
@@ -199,13 +160,7 @@ class PandaWorld:
                 seed=self.seed,
                 config=self.config,
                 rng=self.rng.bit_generator.state,
-                state=self.runtime.capture(),
-                cycle=self.cycle,
-                memory=self.drive.memory.tolist(),
-                action=self.action,
-                pick=self.pick,
-                place=self.place,
-                evaluation=vars(self.evaluation),
+                **self._session.snapshot(),
             )
         )
 
@@ -225,10 +180,6 @@ class PandaWorld:
             raise ValueError("model or engine changed")
         if not isinstance(snap["cycle"], int) or not 0 <= snap["cycle"] <= 2**45:
             raise ValueError("invalid clock")
-        for key, length in (("memory", 7), ("pick", 3), ("place", 3), ("action", 4)):
-            vector = np.asarray(snap[key], dtype=float)
-            if vector.shape != (length,) or not np.isfinite(vector).all():
-                raise ValueError(f"invalid {key}")
         rng = np.random.default_rng(snap["seed"])
         rng.bit_generator.state = snap["rng"]
         if snap["version"] == 1:
@@ -239,20 +190,10 @@ class PandaWorld:
             snap["evaluation"]["release_valid"] = snap["evaluation"]["released"]
         elif "release_in_bin" not in snap["config"]:
             raise ValueError("missing release rule")
-        if snap["evaluation"].keys() != vars(self.evaluation).keys():
+        if snap["evaluation"].keys() != Evaluation.__dataclass_fields__.keys():
             raise ValueError("missing task state")
-        evaluation = Evaluation(**snap["evaluation"])
-        if (
-            type(evaluation.release_valid) is not bool
-            or evaluation.release_valid
-            and not evaluation.released
-        ):
+        if type(snap["evaluation"]["release_valid"]) is not bool:
             raise ValueError("invalid release state")
-        for key, value in vars(evaluation).items():
-            if key == "completion_time" and value is None:
-                continue
-            if not math.isfinite(value):
-                raise ValueError("invalid task state")
         config = _parameters(snap["config"])
         target = self
         # Recompile only when the frozen task differs from the active task.
@@ -260,20 +201,8 @@ class PandaWorld:
             target = PandaWorld(snap["scene"], snap["seed"], config, self.path)
             if target.model_digest != snap["model"]:
                 raise ValueError("robot asset changed")
-        state = np.asarray(snap["state"], dtype=float)
-        if state.shape != (target.runtime.size,) or not np.isfinite(state).all():
-            raise ValueError("invalid physics state")
-        dt = config["timestep"]
-        ticks = math.floor(snap["cycle"] * (1 / (dt * config["frequency"])) + 0.5)
-        if not math.isclose(state[0], dt * ticks, abs_tol=1e-9):
-            raise ValueError("inconsistent simulation and control clocks")
-        target.runtime.restore(state)
+        target._session.restore(snap)
         if target is not self:
             self.__dict__.update(vars(target))
         self.seed, self.rng = snap["seed"], rng
-        self.cycle = snap["cycle"]
-        self.drive.memory = np.array(snap["memory"], dtype=float)
-        self.action = snap["action"]
-        self.pick, self.place = snap["pick"], snap["place"]
-        self.evaluation = evaluation
         return self.observe()

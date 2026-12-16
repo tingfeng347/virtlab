@@ -76,6 +76,10 @@ def _checked(result: int) -> int:
                 -6: "Panda requires position-actuated joints",
                 -7: "Panda inverse kinematics failed",
                 -8: "Cannot allocate native controller or world",
+                -9: "Invalid physics, control or evaluation parameters",
+                -10: "Object is behind the overhead marker sensor",
+                -11: "Inconsistent simulation and control clocks",
+                -12: "Invalid controller state or task state",
             }[result]
         )
     return result
