@@ -384,8 +384,7 @@ Json annotate(const Json& request) {
         for (const auto& segment : segments) {
             require(segment.contains("start") && segment.contains("end") &&
                         bounded(segment.at("start"), 0, end) && bounded(segment.at("end"), 0, end) &&
-                        segment.at("start") < segment.at("end") &&
-                        segment.value("label", "").find_first_not_of(" \t\r\n\f\v") != std::string::npos,
+                        segment.at("start") < segment.at("end") && has_text(segment.value("label", "")),
                     error);
         }
         labels["segments"] = segments;
