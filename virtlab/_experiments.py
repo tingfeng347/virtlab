@@ -32,8 +32,10 @@ _ERROR = {
     -14: (RuntimeError, "Experiment host callback failed"),
     -15: (RuntimeError, "Experiment is already running"),
     -16: (MemoryError, "Cannot allocate the native experiment"),
-    -18: (ValueError, "Robot runs require a duration of 0.02 to 60 seconds"),
     -17: (RuntimeError, "Retry the pending frame with append() before issuing another command"),
+    -18: (ValueError, "Robot runs require a duration of 0.02 to 60 seconds"),
+    -19: (ValueError, "Invalid episode timeout"),
+    -20: (RuntimeError, "Simulation clock is not advancing as configured"),
 }
 
 
@@ -120,6 +122,7 @@ class _StandReport(c.Structure):
     ]
 
 
+_RolloutStep = c.CFUNCTYPE(c.c_int, c.py_object, c.POINTER(c.c_double))
 _RobotFrame = c.CFUNCTYPE(c.c_int, c.py_object, c.c_double, c.c_int, c.POINTER(c.c_double))
 _Policy = c.CFUNCTYPE(c.c_int, c.py_object, c.c_int64, c.POINTER(_Action))
 _Advance = c.CFUNCTYPE(c.c_int, c.py_object, c.POINTER(_Action), c.POINTER(c.c_double))
@@ -217,6 +220,16 @@ def _api():
     lib.vl_experiment_segments.argtypes = [handle, c.POINTER(c.c_double), c.c_size_t]
     lib.vl_experiment_robot.argtypes = [c.c_double, c.c_int, _RobotFrame, c.py_object]
     lib.vl_experiment_stand.argtypes = [c.POINTER(_StandPose), c.c_size_t, c.POINTER(_StandReport)]
+    lib.vl_experiment_limit.argtypes = [c.c_double, c.c_double]
+    lib.vl_experiment_limit.restype = c.c_int64
+    lib.vl_experiment_rollout.argtypes = [
+        c.c_double,
+        c.c_double,
+        c.c_int64,
+        _RolloutStep,
+        c.py_object,
+    ]
+    lib.vl_experiment_rollout.restype = c.c_int64
     return lib
 
 
@@ -389,3 +402,20 @@ def stand_result(frames):
         end_height=result.end_height,
         height_span=result.height_span,
     )
+
+
+@_RolloutStep
+@_guard
+def _rollout_step(advance, time):
+    time[0] = advance()
+
+
+def rollout_limit(timeout, frequency):
+    return _check(_api().vl_experiment_limit(timeout, frequency))
+
+
+def rollout(start, timeout, limit, advance):
+    ctx = _Context(advance)
+    steps = _api().vl_experiment_rollout(start, timeout, limit, _rollout_step, ctx)
+    ctx.check(steps)
+    return steps

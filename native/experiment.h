@@ -29,6 +29,8 @@ enum VlExpError : int {
     VL_EXP_MEMORY = -16,
     VL_EXP_PENDING = -17,
     VL_EXP_ROBOT_DURATION = -18,
+    VL_EXP_TIMEOUT = -19,
+    VL_EXP_LIMIT = -20,
 };
 
 enum VlExpKind : int { VL_DEBUG, VL_DEMO, VL_EVALUATION, VL_BRANCH };
@@ -125,3 +127,11 @@ using VlRobotFrame = int (*)(void*, double step, int checkpoint, double* time);
 // Return 1 when a verified Go2 trajectory is long enough for the formal test.
 VL_API int vl_experiment_robot(double seconds, int verified_go2, VlRobotFrame, void* context) noexcept;
 VL_API int vl_experiment_stand(const VlStandPose* poses, std::size_t count, VlStandReport*) noexcept;
+
+// Training uses a leaner callback. Each tick performs one policy decision and
+// physics step and returns the *measured* simulation time, never wall time.
+// The Python host owns policy weights, reward shaping and random sampling.
+using VlRolloutStep = int (*)(void*, double* effective);
+VL_API std::int64_t vl_experiment_limit(double timeout, double frequency) noexcept;
+VL_API std::int64_t vl_experiment_rollout(double time, double timeout, std::int64_t limit,
+                                         VlRolloutStep, void* context) noexcept;

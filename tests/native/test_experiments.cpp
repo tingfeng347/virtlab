@@ -210,6 +210,29 @@ void timed_stand() {
     poses[1].time = 2.5;
     assert(vl_experiment_stand(poses, 3, &grade) == VL_EXP_CLOCK);
 }
+
+int rollout_tick(void* ctx, double* time) {
+    auto& t = *static_cast<Trace*>(ctx);
+    if (t.fail_capture) return 1;
+    if (!t.stall) t.time += 0.02;
+    *time = t.time;
+    return 0;
+}
+
+void rollout_budget() {
+    assert(vl_experiment_limit(1.0, 50) == 51);
+    assert(vl_experiment_limit(1.01, 50) == 52);
+    assert(vl_experiment_limit(0, 50) == VL_EXP_TIMEOUT);
+    assert(vl_experiment_limit(3601, 50) == VL_EXP_TIMEOUT);
+    Trace t;
+    assert(vl_experiment_rollout(0, 0.04 + 1e-9, 3, rollout_tick, &t) == 2);
+    assert(vl_experiment_rollout(t.time, 0.04 + 1e-7, 3, rollout_tick, &t) == 1);
+    assert(vl_experiment_rollout(t.time, 1.0, 1, rollout_tick, &t) == VL_EXP_LIMIT);
+    t.stall = true;
+    assert(vl_experiment_rollout(t.time, 1.0, 50, rollout_tick, &t) == VL_EXP_LIMIT);
+    t.fail_capture = true;
+    assert(vl_experiment_rollout(t.time, 1.0, 50, rollout_tick, &t) == VL_EXP_CALLBACK);
+}
 }  // namespace
 
 int main() {
@@ -219,4 +242,5 @@ int main() {
     control_boundaries();
     branches();
     timed_stand();
+    rollout_budget();
 }

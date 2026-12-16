@@ -293,3 +293,30 @@ VL_API int vl_experiment_stand(const VlStandPose* poses, std::size_t count, VlSt
     *out = {last.height, test.height_span(), test.support(), test.passed()};
     return VL_EXP_OK;
 }
+
+VL_API std::int64_t vl_experiment_limit(double timeout, double frequency) noexcept {
+    if (!(timeout > 0 && timeout <= 3600.0)) return VL_EXP_TIMEOUT;
+    const double count = std::ceil(timeout * frequency);
+    if (!(count > 0 && count < double(std::int64_t{1} << 45))) return VL_EXP_LIMIT;
+    // One extra control tick accommodates boundaries between physics steps.
+    return static_cast<std::int64_t>(count) + 1;
+}
+
+VL_API std::int64_t vl_experiment_rollout(double time, double timeout, std::int64_t limit,
+                                         VlRolloutStep advance, void* ctx) noexcept {
+    if (!advance || limit <= 0) return VL_EXP_INVALID;
+    if (!(timeout > 0 && timeout <= 3600.0)) return VL_EXP_TIMEOUT;
+    if (!std::isfinite(time) || time < 0) return VL_EXP_LIMIT;
+    std::int64_t steps = 0;
+    // Legacy training samples use the sensor tolerance. Keep their trajectories
+    // reproducible independently of the UI recorder's coarser end tolerance.
+    while (time < timeout - kSampleTolerance) {
+        if (steps >= limit) return VL_EXP_LIMIT;
+        double next = std::numeric_limits<double>::quiet_NaN();
+        if (advance(ctx, &next)) return VL_EXP_CALLBACK;
+        if (!std::isfinite(next) || next <= time) return VL_EXP_LIMIT;
+        time = next;
+        ++steps;
+    }
+    return steps;
+}

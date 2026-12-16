@@ -120,3 +120,17 @@ def test_manual_replay_previews_and_terminal_rules(project):
         live.step()
     live.step(command)
     assert project.run(live.save())["result"]["duration"] == pytest.approx(0.22)
+
+
+def test_training_driver_uses_measured_time_and_reports_bad_clocks():
+    from virtlab._experiments import rollout, rollout_limit
+
+    # Nearest 500 Hz physics ticks for a nominal 60 Hz controller.
+    times = iter([0.016, 0.034, 0.050])
+    assert rollout(0.0, 0.050, rollout_limit(0.050, 60), times.__next__) == 3
+    with pytest.raises(RuntimeError, match="clock"):
+        rollout(0.0, 0.050, 4, lambda: 0.0)
+    with pytest.raises(StopIteration):
+        rollout(0.0, 0.050, 4, times.__next__)
+    with pytest.raises(ValueError, match="timeout"):
+        rollout_limit(float("nan"), 25)
