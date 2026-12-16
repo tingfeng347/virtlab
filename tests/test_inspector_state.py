@@ -37,13 +37,16 @@ def desktop(qtbot, tmp_path):
     return start
 
 
-def click(qtbot, button, area=None):
+def click(qtbot, button, area=None, *, ready=None):
     if area is not None:
         area.ensureWidgetVisible(button, 0, 0)
         QApplication.processEvents()
     assert button.isVisible() and not button.visibleRegion().isEmpty()
     qtbot.mouseClick(button, Qt.LeftButton)
-    qtbot.wait(25)
+    if ready is None:
+        qtbot.wait(25)
+    else:
+        qtbot.waitUntil(ready)
 
 
 def fold_section(w, qtbot, name):
@@ -53,8 +56,15 @@ def fold_section(w, qtbot, name):
 
 
 def select(w, qtbot, key):
+    def inspector_ready():
+        # The new dock queues its scroll restoration from showEvent.
+        inspector = w.page.inspector
+        return (
+            inspector.key == key and inspector.scroller.isVisible() and not inspector.scroller.restoring
+        )
+
     tree = w.page.tree
-    click(qtbot, tree.rows[key][1], tree.scroller)
+    click(qtbot, tree.rows[key][1], tree.scroller, ready=inspector_ready)
     assert w.selection == key
 
 
