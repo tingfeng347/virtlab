@@ -348,6 +348,8 @@ def _channels(mask):
 class Experiment:
     """Own one native driver. Runtime state and frame deadlines come from C++."""
 
+    _choosing_action = False
+
     def __init__(self, kind, definition, *, intervention=False, branch=None):
         handle = c.c_void_p()
         self.frame = _Frame()
@@ -372,7 +374,22 @@ class Experiment:
         self.channels = _channels(self.frame.observations)
         self._applied = _settings_key(definition)
 
+    def clock(self, episode):
+        """Inspect a pending deadline without submitting edits inside a policy callback."""
+        frame = self.frame
+        if episode.kind == "evaluation" or self.control == "replay":
+            return frame.duration, bool(frame.done)
+        timeout = episode._definition["state"]["protocol"]["timeout"]
+        if timeout == frame.duration:
+            return frame.duration, bool(frame.done)
+        # The stateless fork predicate uses the same end tolerance as stepping.
+        # The driver validates the whole edit before the next physical step.
+        running = _api().vl_experiment_can_fork(frame.time, timeout, 0.0, False, False)
+        return timeout, not running
+
     def sync(self, episode):
+        if self._choosing_action:
+            _check(-15)
         if episode.kind == "evaluation":
             return
         key = _settings_key(episode._definition)
@@ -398,6 +415,8 @@ class Experiment:
     def drive(self, episode, action=None, *, finish=False):
         self.sync(episode)
         ctx = _Context(episode)
+        if episode._branch_override and action is None:
+            return self._drive_branch_policy(episode, ctx, finish)
         manual = _command(action) if action is not None else None
         args = self._handle, _CALLBACKS, ctx, manual, finish
         if episode.kind == "evaluation" or manual is not None or self.control in ("manual", "replay"):
@@ -408,6 +427,25 @@ class Experiment:
         ctx.check(_api().vl_experiment_drive_live(*args, ctx.settings))
         if self._applied is None:
             self.sync(episode)
+
+    def _drive_branch_policy(self, episode, ctx, finish):
+        # A replacement policy supplies the final command. It may call the
+        # original preview (including replay and offsets) before each step.
+        # Sending that command as external input avoids applying shifts twice.
+        if episode._pending_frame is not None:
+            _check(-17)
+        while not self.frame.done:
+            if episode._policy is None:
+                _check(-4)
+            self._choosing_action = True
+            try:
+                command = _command(episode._infer(self.frame.index))
+            finally:
+                self._choosing_action = False
+            self.sync(episode)
+            ctx.check(_api().vl_experiment_drive(self._handle, _CALLBACKS, ctx, command, False))
+            if not finish:
+                break
 
     def segments(self):
         ends = (c.c_double * 4)()
