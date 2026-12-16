@@ -61,6 +61,50 @@ def test_propagate_callback_errors_without_consuming_a_step(project):
     assert len(event.frames) == 2
 
 
+@pytest.mark.parametrize("fork", [False, True], ids=["debug", "branch"])
+def test_live_protocol_applies_before_the_next_policy_call(project, fork):
+    event = Episode(project, interval=0.1)
+    if fork:
+        event = Episode.branch(project, event.finish(), 0.2)
+    event.step()
+    assert "joints" in event.frames[-1]["obs"]
+    allowed = {"time", "pick", "place"}
+    event.definition["state"]["protocol"].update(timeout=0.5, observations=sorted(allowed))
+    event.definition["interval"] = 0.2
+    received = []
+
+    def policy(obs):
+        received.append(set(obs))
+        return [0.5, -0.15, 0.25, 0.075]
+
+    event.policy = policy
+    saved = project.run(event.finish())
+    # The frame used for the first decision predates the narrower authorization.
+    assert received[0] == allowed
+    assert all(keys == allowed for keys in received)
+    assert saved["result"]["duration"] == event.duration == 0.5
+    assert len(saved["frames"]) == 26
+    assert set(saved["frames"][-1]["obs"]) == allowed
+    # Keep the already scheduled checkpoint, then apply the new 0.2 s interval.
+    expected = [0, 5, 10, 15, 25] if fork else [0, 5, 15, 25]
+    assert sorted(map(int, saved["checkpoints"])) == expected
+
+
+def test_manual_demo_uses_live_deadline_channels_and_checkpoint_spacing(project):
+    event = Episode(project, kind="demo", action_source="manual", interval=0.1)
+    command = [0.5, -0.15, 0.25, 0.075]
+    event.step(command)
+    event.definition["state"]["protocol"].update(timeout=0.5, observations=["grip"])
+    event.definition["interval"] = 0.2
+    for _ in range(24):
+        event.step(command)
+    assert event.done
+    saved = project.run(event.save())
+    assert saved["result"]["duration"] == 0.5
+    assert all(set(frame["obs"]) == {"grip"} for frame in saved["frames"][2:])
+    assert sorted(map(int, saved["checkpoints"])) == [0, 5, 15, 25]
+
+
 def test_evaluation_uses_frozen_permissions_and_simulation_deadline(project, monkeypatch):
     received = []
 
@@ -111,6 +155,7 @@ def test_evaluation_keeps_its_starting_definition_when_saved_and_forked(project)
     state["scene"]["cube"].clear()
     source["version"]["seeds"].append(10)
     view = event.definition
+    view["interval"] = 0.5
     view["state"]["protocol"]["timeout"] = 0.1
     view["state"]["protocol"]["observations"].append("joints")
     view["source"]["version"]["seeds"].clear()
