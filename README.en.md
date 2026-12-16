@@ -41,4 +41,4 @@ The [C++20 core](native/) manages scenes, robot control, simulation time, branch
 
 The base install runs on CPU. With optional PyTorch support, VirtLab prefers an NVIDIA CUDA device that passes its compute check. Physics and scoring stay on CPU. The CUDA path still needs validation on NVIDIA hardware.
 
-More documentation in Chinese · [PyTorch API](docs/PyTorch.md) · [CUDA and devices](docs/硬件适配.md) · [Training](virtlab/learning/README.md) · [Validation](docs/实现与验收.md)
+More documentation in Chinese · [PyTorch API](docs/PyTorch.md) · [CUDA and devices](docs/硬件适配.md) · [Training](virtlab/learning/README.md) · [Validation](docs/平台核心.md#构建和验收结果)

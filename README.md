@@ -41,4 +41,4 @@ UV_PROJECT_ENVIRONMENT=.dev uv sync --locked
 
 基础环境使用 CPU。可选装 PyTorch，优先使用通过检测的 NVIDIA CUDA 设备。物理仿真与评分仍在 CPU 上运行。CUDA 路径尚未在 NVIDIA 实机上验收。
 
-[PyTorch 接口](docs/PyTorch.md) · [CUDA 与设备选择](docs/硬件适配.md) · [训练方法](virtlab/learning/README.md) · [验收记录](docs/实现与验收.md)
+[PyTorch 接口](docs/PyTorch.md) · [CUDA 与设备选择](docs/硬件适配.md) · [训练方法](virtlab/learning/README.md) · [验收记录](docs/平台核心.md#构建和验收结果)
