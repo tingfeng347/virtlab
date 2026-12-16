@@ -67,6 +67,14 @@ def test_blank_names_follow_unicode_whitespace_rules(tmp_path):
     assert not p.preview({"cube": {"name": "\u3000方块\u3000"}})["errors"]
 
 
+def test_blank_segment_label_cannot_hide_an_incomplete_annotation(tmp_path):
+    p = Project.create(tmp_path / "labels")
+    rid = p.record("demo", p.state(), {"duration": 1.0}, [{"time": 0.0}], {}, labels={})
+    with pytest.raises(ValueError, match="Invalid segment range"):
+        p.annotate(rid, segments=[{"start": 0.2, "end": 0.4, "label": "\u3000"}])
+    assert p.run(rid)["labels"] == {}
+
+
 @pytest.mark.parametrize("bad", [float("inf"), -float("inf"), float("nan")])
 def test_nonfinite_edits_have_field_diagnostics_and_never_commit(tmp_path, bad):
     p = Project.create(tmp_path / "numbers")

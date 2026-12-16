@@ -119,6 +119,14 @@ void control_boundaries() {
 void branches() {
     VlExpSpec spec{5.04, 0.1, VL_BRANCH, VL_EXPERT, kAllowed, 0};
     VlExpCheckpoint points[] = {{3, 5.04, 5.04, 1}, {0, 0, 0, 1}, {1, 5.0, 5.0, 1}};
+    VlExpCheckpoint found{};
+    assert(!vl_experiment_checkpoint(points, 3, 4, nullptr, &found) && found.index == 0);
+    assert(vl_experiment_checkpoint(nullptr, 0, 4, nullptr, &found) == VL_EXP_NO_CHECKPOINT);
+    const double cursor = 4.9999999;
+    assert(!vl_experiment_checkpoint(points, 3, 4, &cursor, &found) && found.index == 1);
+    points[2].frame_time += 0.01;
+    assert(vl_experiment_checkpoint(points, 3, 4, &cursor, &found) == VL_EXP_BAD_CHECKPOINT);
+    points[2].frame_time = 5;
     VlExpOffset previous{5.02, 1, 0};
     VlExpBranch b{};
     b.at = 4.9999999;

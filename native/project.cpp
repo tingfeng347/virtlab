@@ -77,16 +77,9 @@ bool identifier(const std::string& key) {
 }
 
 Vec vector3(const Json& item, const std::string& field) {
-    require(item.contains(field), field);
-    const auto& v = item.at(field);
-    require(v.is_array() && v.size() == 3, field);
-    Vec result{};
-    for (int i = 0; i < 3; ++i) {
-        require(v.at(i).is_number(), field);
-        result[i] = v.at(i).get<double>();
-        require(field == "inertia" ? result[i] > 0 : std::abs(result[i]) < 10000, field);
-    }
-    return result;
+    const auto values = virtlab::coordinates(item, field);
+    for (double v : values) require(field == "inertia" ? v > 0 : std::abs(v) < 10000, field);
+    return values;
 }
 
 // MuJoCo MJCF lowercase "xyz" denotes intrinsic rotations (Rx Ry Rz).
@@ -391,8 +384,7 @@ Json annotate(const Json& request) {
         for (const auto& segment : segments) {
             require(segment.contains("start") && segment.contains("end") &&
                         bounded(segment.at("start"), 0, end) && bounded(segment.at("end"), 0, end) &&
-                        segment.at("start") < segment.at("end") &&
-                        segment.value("label", "").find_first_not_of(" \t\r\n\f\v") != std::string::npos,
+                        segment.at("start") < segment.at("end") && has_text(segment.value("label", "")),
                     error);
         }
         labels["segments"] = segments;
@@ -403,10 +395,12 @@ Json annotate(const Json& request) {
 
 Json execute(const Json& request) {
     const auto& op = request.at("op");
+    if (op == "archive") return virtlab::archive_index(request);
     if (op == "job") return virtlab::schedule(request);
     if (op == "create") return create(request);
     if (op == "simulation") return simulation(request.at("defaults"), request.at("values"));
     if (op == "validate") return validate(request.at("scene")).errors;
+    if (op == "scene_model") return virtlab::scene_model(request);
     if (op == "repair") return repair(request.at("scene"));
     if (op == "plan") return plan(request);
     if (op == "protocol") return protocol(request.at("current"), request.at("patch"));

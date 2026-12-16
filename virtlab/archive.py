@@ -13,6 +13,8 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import bundle_limits, compute
+from ._experiments import branch_checkpoint, can_branch_at
+from ._project import command
 from .dependencies import MissingModel, asset_path, model_source
 from .jobs import ACTIVE, folder, jobs, metrics, verified_policy, verify_initial
 from .project import Project
@@ -136,37 +138,32 @@ class _TrainingLinks:
         return self.links[rid]
 
 
-def _check_lineage(data):
-    records = {r["id"]: r for r in data["runs"]}
-    for row in records.values():
-        definition = row["definition"]
-        if parent := definition.get("parent"):
-            if parent not in records or definition.get("parent_sha256") != records[parent]["digest"]:
-                raise ValueError(f"Missing or mismatched parent run: {parent}")
-    for task in data["jobs"]:
-        for source in task["definition"]["demos"]:
-            row = records.get(source["id"])
-            if not row or row["kind"] != "demo" or row["digest"] != source["digest"]:
-                raise ValueError(f"Missing or mismatched training demonstration: {source['id']}")
-
-
-def _focus(data):
-    """Derive the landing view from a known recording, never from a stored desktop layout."""
-    key = data.get("focus")
-    if not isinstance(key, str):
-        return None
-    if any(task["id"] == key for task in data["jobs"]):
-        return {"mode": "training", "job": key}
-    records = {r["id"]: r for r in data["runs"]}
-    if key not in records:
-        return None
-    row = records[key]
-    if row["kind"] == "demo":
-        return {"mode": "datasets", "demo": key}
-    parent = row["definition"].get("parent")
-    if row["kind"] == "branch" and parent:
-        return {"mode": "experiments", "original": parent, "branch": key}
-    return {"mode": "debug", "debug": key, "debug_time": 0.0}
+def _archive_index(data):
+    """Send references only. Frames, policies and checkpoints stay with the storage adapter."""
+    return command(
+        "archive",
+        focus=data.get("focus"),
+        runs=[
+            {
+                "id": row["id"],
+                "kind": row["kind"],
+                "digest": row["digest"],
+                "parent": row["definition"].get("parent"),
+                "parent_sha256": row["definition"].get("parent_sha256"),
+            }
+            for row in data["runs"]
+        ],
+        jobs=[
+            {
+                "id": job["id"],
+                "status": job["status"],
+                "demos": [
+                    {"id": demo["id"], "digest": demo["digest"]} for demo in job["definition"]["demos"]
+                ],
+            }
+            for job in data["jobs"]
+        ],
+    )
 
 
 def export(project, path, *, run=None, job=None, include_assets=False):
@@ -198,13 +195,15 @@ def export(project, path, *, run=None, job=None, include_assets=False):
     required = set()
 
     def collect(rid):
-        if rid in required:
-            return
-        required.add(rid)
-        row = project.run(rid)
-        if parent := row["definition"].get("parent"):
-            collect(parent)
-        data["runs"].append(row)
+        # Branch chains may outgrow the interpreter stack. Keep parents
+        # ahead of children so a legacy child can inherit a policy link.
+        chain = []
+        while rid and rid not in required:
+            required.add(rid)
+            row = project.run(rid)
+            chain.append(row)
+            rid = row["definition"].get("parent")
+        data["runs"].extend(reversed(chain))
 
     requested = set()
     if run or job:
@@ -243,7 +242,7 @@ def export(project, path, *, run=None, job=None, include_assets=False):
             # Stream checkpoints into the temporary ZIP one at a time. A long
             # training run can contain up to 100,000 separate checkpoints.
             files[key] = child(project.root, key)
-    _check_lineage(data)
+    _archive_index(data)
     # Do not leak unrelated episode labels or worker messages into a scoped bundle.
     data["events"] = [
         e
@@ -355,7 +354,7 @@ def unpack(path, destination):
         if sorted(z.namelist()) != sorted(["manifest.json", *data["files"]]):
             raise ValueError("Unexpected files")
         _check(data)
-        _check_lineage(data)
+        layout = _archive_index(data)
         for key, sha in data["files"].items():
             if not (JOB_FILE.fullmatch(key) or ASSET_FILE.fullmatch(key) or SKILL_FILE.fullmatch(key)):
                 raise ValueError("Unexpected file type")
@@ -422,8 +421,6 @@ def unpack(path, destination):
                 if r["kind"] == "demo":
                     db.execute("insert into labels values (?,?)", (r["id"], encode(r["labels"])))
             for t in data["jobs"]:
-                if t["status"] not in {"completed", "paused", "interrupted", "stopped", "failed"}:
-                    raise ValueError("Invalid job state in bundle")
                 folder(obj, t["id"])
                 db.execute(
                     "insert into jobs values(?,?,?,?,?,?,NULL,NULL,?)",
@@ -441,7 +438,7 @@ def unpack(path, destination):
                     db.execute(
                         "insert into metrics values (?,?,?)", (t["id"], m["iteration"], encode(m))
                     )
-        if layout := _focus(data):
+        if layout:
             obj.put("layout", layout)
         _publish(tmp, destination)
     return Project(destination)
@@ -510,6 +507,15 @@ def resume_status(project, task):
         return "blocked", prefix + (str(error) or type(error).__name__)
 
 
+def _branch_available(run):
+    try:
+        time = branch_checkpoint(run)
+        return time is not None and can_branch_at(run, time, manual=True)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        # A viewable legacy recording can have an incomplete checkpoint index.
+        return False
+
+
 def capabilities(project):
     """Report dependency failures per recording, not globally across scene revisions."""
     missing = {}
@@ -536,12 +542,12 @@ def capabilities(project):
     for row in project.runs():
         d = row["definition"]
         playback = available(d["state"]["robot"])
-        checkpoints = project.run(row["id"])["checkpoints"]
+        run = project.run(row["id"])
         branch = (
             playback
             and d.get("env", {}).get("mujoco") == environment()["mujoco"]
             and row["kind"] != "robot"
-            and any(cp.get("control") and cp.get("state") for cp in checkpoints.values())
+            and _branch_available(run)
         )
         report = {"id": row["id"], "playback": playback, "branch": branch}
         if d.get("policy"):

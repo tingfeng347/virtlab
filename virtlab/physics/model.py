@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import math
 import xml.etree.ElementTree as et
 from functools import lru_cache
 from pathlib import Path
@@ -12,6 +11,8 @@ import mujoco as mj
 import numpy as np
 from PIL import Image
 
+from .._project import command
+
 PANDA = Path(__file__).resolve().parents[1] / "models" / "panda" / "panda.xml"
 BIN_WALL = 0.008
 BIN_FLOOR = 0.008
@@ -19,10 +20,6 @@ BIN_FLOOR = 0.008
 
 def _vec(values):
     return " ".join(f"{v:.13g}" for v in values)
-
-
-def _color(text):
-    return _vec([*(c / 255.0 for c in bytes.fromhex(text.lstrip("#"))), 1.0])
 
 
 def _eyes(position, target):
@@ -318,9 +315,8 @@ def _bead(body, name, centre, axis, radius, length, material):
     _geom(body, name, (radius, length), material, centre, visual=True, type="capsule", quat=quat)
 
 
-def _table(body, key, half, material, options):
+def _table_trim(body, key, half):
     x, y, z = half
-    _geom(body, key, half, material, **options)
     if min(x, y) <= 0.04 or z < 0.0015:
         return  # No space for the frame and chamfer on a miniature worktop.
     for i in (-1, 1):
@@ -366,95 +362,135 @@ def _table(body, key, half, material, options):
         )
 
 
-def _bin(body, key, half, material, options):
+def _rim(body, key, half, material, sign):
     x, y, z = half
-    w, bottom = BIN_WALL / 2, BIN_FLOOR / 2
-    # Split the total specified mass by solid volume across the floor and walls.
-    volume = x * y * bottom + (x * y - (x - 2 * w) * (y - 2 * w)) * (z - bottom)
+    for axis, length, offset in ((0, x, y), (1, y, x)):
+        tag = f"{key}_{axis}_{sign}"
+        loc = [0.0, 0.0, z - 0.0045]
+        loc[1 - axis] = sign * (offset - 0.0014)
+        _bead(body, tag + "_rim", loc, axis, 0.0054, length - 0.003, material + "_edge")
+        loc[2] = z - 0.010
+        _bead(body, tag + "_recess", loc, axis, 0.0027, length - 0.003, material + "_recess")
+        loc[2] = -z + 0.0035
+        _bead(body, tag + "_lower", loc, axis, 0.0034, length - 0.003, material + "_rib")
+        for side in (-1, 1):
+            loc[axis] = side * length * 0.72
+            loc[1 - axis] = sign * offset
+            loc[2] = -0.003
+            _bead(body, f"{tag}_rib_{side}", loc, 2, 0.0034, z - 0.009, material + "_rib")
 
-    def piece(name, size, pos):
-        props = {**options, "mass": str(float(options["mass"]) * math.prod(size) / volume)}
-        _geom(body, key + "_" + name, size, material, pos, **props)
 
-    piece("floor", (x, y, bottom), (0, 0, -z + bottom))
-    for sign in (-1, 1):
-        piece(f"x{sign}", (w, y, z - bottom), (sign * (x - w), 0, bottom))
-        piece(f"y{sign}", (x - 2 * w, w, z - bottom), (0, sign * (y - w), bottom))
-        for axis, length, offset in ((0, x, y), (1, y, x)):
-            tag = f"{key}_{axis}_{sign}"
-            loc = [0.0, 0.0, z - 0.0045]
-            loc[1 - axis] = sign * (offset - 0.0014)
-            _bead(body, tag + "_rim", loc, axis, 0.0054, length - 0.003, material + "_edge")
-            loc[2] = z - 0.010
-            _bead(body, tag + "_recess", loc, axis, 0.0027, length - 0.003, material + "_recess")
-            loc[2] = -z + 0.0035
-            _bead(body, tag + "_lower", loc, axis, 0.0034, length - 0.003, material + "_rib")
-            for side in (-1, 1):
-                loc[axis] = side * length * 0.72
-                loc[1 - axis] = sign * offset
-                loc[2] = -0.003
-                _bead(body, f"{tag}_rib_{side}", loc, 2, 0.0034, z - 0.009, material + "_rib")
+def _decimal(value, single):
+    return str(np.float32(value) if single else value)
+
+
+def _materials(assets, surfaces, kind, single):
+    main, *accents = surfaces
+
+    def decimal(value):
+        return f"{value:.13g}" if kind == "table" else _decimal(value, single)
+
+    et.SubElement(
+        assets,
+        "material",
+        name=main["name"],
+        rgba=_vec(main["rgba"]),
+        specular=decimal(main["specular"]),
+        shininess=decimal(main["shininess"]),
+        texture=main["texture"],
+        texuniform="false",
+        texrepeat="1 1",
+    )
+    for accent in accents:
+        et.SubElement(
+            assets,
+            "material",
+            name=accent["name"],
+            rgba=_vec(accent["rgba"]),
+            specular=str(accent["specular"]).lstrip("0"),
+        )
+    return main["name"]
+
+
+def _native_value(value):
+    # Direct simulation clients may use NumPy rather than JSON vectors.
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, (np.ndarray, np.integer, np.bool_)):
+        return value.tolist()
+    raise TypeError(f"Expected numeric scene values, got {type(value).__name__}")
+
+
+def _scene_inputs(scene):
+    # JSON alone loses NumPy scalar promotion and shortest decimal formatting.
+    # Each editable field can arrive from a different tensor or Python list.
+    inputs = dict(scene)
+    precision = {}
+    for key, item in scene.items():
+        if item.get("kind") in ("camera", "robot"):
+            continue
+        fields = {
+            field: True
+            for field in ("size", "rotation", "roughness", "mass")
+            if np.asarray(item.get(field)).dtype.type is np.float32
+        }
+        if fields:
+            precision[key] = fields
+        if "mass" in fields:
+            # The original MJCF used the printed mass before splitting a bin.
+            inputs[key] = {**item, "mass": float(str(item["mass"]))}
+    return inputs, precision
 
 
 def _objects(root, scene):
+    """Serialize the native rigid bodies and interleave non-contact visual trim."""
     assets, world = root.find("asset"), root.find("worldbody")
-    for key in sorted(scene):
-        item = scene[key]
-        if item["kind"] in ("robot", "camera"):
-            continue
-        position = item["position"]
-        half = np.array(item["size"]) / 2
-        material = "vl_" + key
-        roughness = item["roughness"]
-        color = et.SubElement(
-            assets,
-            "material",
-            name=material,
-            rgba=_color(item["color"]),
-            specular=str(0.68 * (1 - roughness)),
-            shininess=str(0.7 * (1 - roughness)),
-        )
+    inputs, precision = _scene_inputs(scene)
+    objects = command(
+        "scene_model",
+        scene=inputs,
+        wall=BIN_WALL,
+        floor=BIN_FLOOR,
+        float32=precision,
+        default=_native_value,
+    )
+    for item in objects:
+        key, half = item["name"], item["half"]
+        single = precision.get(key, {})
+        if "size" in single:
+            half = np.asarray(half, dtype=np.float32)
+        material = _materials(assets, item["materials"], item["kind"], "roughness" in single)
         body = et.SubElement(
-            world, "body", pos=_vec(position), name=key, euler=_vec(np.radians(item["rotation"]))
+            world, "body", pos=_vec(item["position"]), name=key, euler=_vec(item["angles"])
         )
-        if not item["fixed"]:
-            et.SubElement(body, "freejoint", name=key + "_joint")
-        if item.get("inertia"):
+        if item["joint"]:
+            et.SubElement(body, "freejoint", name=item["joint"])
+        if item["inertia"]:
             et.SubElement(
-                body, "inertial", pos="0 0 0", mass=str(item["mass"]), diaginertia=_vec(item["inertia"])
+                body,
+                "inertial",
+                pos="0 0 0",
+                mass=_decimal(item["mass"], "mass" in single),
+                diaginertia=_vec(item["inertia"]),
             )
-        options = dict(
-            mass=str(item["mass"]),
-            friction=f"{item['friction']} 0.004 0.0001",
-            solref="0.006 1",
-            solimp="0.96 0.995 0.001",
-        )
+        # For a bin, each mass is an arithmetic result in the size vector's dtype.
+        mass_field = "size" if item["kind"] == "bin" else "mass"
+        for part in item["boxes"]:
+            _geom(
+                body,
+                part["name"],
+                part["half"],
+                material,
+                part["offset"],
+                mass=_decimal(part["mass"], mass_field in single),
+                friction=" ".join(map(str, item["friction"])),
+                solref=_vec(item["solref"]),
+                solimp=_vec(item["solimp"]),
+            )
+            if "rim" in part:
+                _rim(body, key, half, material, part["rim"])
         if item["kind"] == "table":
-            # Preserve the brushed metal finish at the original roughness.
-            finish = (1 - roughness) / (1 - 0.32)
-            color.attrib.update(
-                shininess=f"{0.65 * finish:.13g}",
-                specular=f"{0.13 * finish:.13g}",
-                texture="vl_holes",
-                texuniform="false",
-                texrepeat="1 1",
-            )
-            _table(body, key, half, material, options)
-        elif item["kind"] == "bin":
-            color.attrib.update(texture="vl_satin", texuniform="false", texrepeat="1 1")
-            rgb = np.frombuffer(bytes.fromhex(item["color"][1:]), dtype=np.uint8) / 255
-            for name, factor in (("_edge", 1.41), ("_rib", 1.16), ("_recess", 0.65)):
-                et.SubElement(
-                    assets,
-                    "material",
-                    name=material + name,
-                    rgba=_vec([*np.minimum(rgb * factor, 1.0), 1.0]),
-                    specular=".52",
-                )
-            _bin(body, key, half, material, options)
-        else:
-            color.attrib.update(texture="vl_finish", texuniform="false", texrepeat="1 1")
-            _geom(body, key, half, material, **options)
+            _table_trim(body, key, half)
 
 
 def compile_model(scene, model_path=PANDA):

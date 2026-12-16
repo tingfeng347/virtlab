@@ -8,6 +8,7 @@ import mujoco as mj
 import numpy as np
 from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel
 
+from .._experiments import branch_checkpoint
 from ..access import Access
 from ..compute import gamepad_ready
 from ..dependencies import MissingModel, restore_builtin
@@ -413,13 +414,18 @@ class Transport:
                 )
             )
             return
-        times = [v["time"] for v in run["checkpoints"].values() if v["time"] <= at + 1e-6]
-        if not times:
+        try:
+            checkpoint = branch_checkpoint(run, at)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            self.message(
+                self.t("保存点不完整，只能回放或重新开始。", "Incomplete checkpoint. Replay or restart.")
+            )
+            return
+        if checkpoint is None:
             self.message(self.t("该时间之前没有保存点。", "No checkpoint before this time."))
             return
         self.set_playing(False)
         t = self.t
-        checkpoint = max(times)
         if not can_branch_at(run, checkpoint, manual=True):
             self.message(
                 t("已到运行终点，请选择更早的保存点。", "Run ended. Select an earlier checkpoint.")

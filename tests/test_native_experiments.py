@@ -61,12 +61,7 @@ def test_propagate_callback_errors_without_consuming_a_step(project):
     assert len(event.frames) == 2
 
 
-def test_evaluation_uses_frozen_permissions_and_simulation_deadline(project):
-    project.configure(protocol={"observations": ["time", "pick", "place"]})
-    event = Episode(project, kind="evaluation", interval=0.13)
-    event.definition["state"]["protocol"]["timeout"] = 0.1
-    event.definition["state"]["protocol"]["observations"].append("joints")
-    assert event.duration == 1.0
+def test_evaluation_uses_frozen_permissions_and_simulation_deadline(project, monkeypatch):
     received = []
 
     def learner(obs):
@@ -74,7 +69,14 @@ def test_evaluation_uses_frozen_permissions_and_simulation_deadline(project):
         obs["pick"].clear()
         return [0.5, -0.15, 0.25, 0.075]
 
-    event.policy = learner
+    monkeypatch.setattr("virtlab.runs.controller", lambda definition: learner)
+    project.configure(protocol={"observations": ["time", "pick", "place"]})
+    event = Episode(project, kind="evaluation", interval=0.13)
+    event.definition["state"]["protocol"]["timeout"] = 0.1
+    event.definition["state"]["protocol"]["observations"].append("joints")
+    assert event.duration == 1.0
+    with pytest.raises(PermissionError):
+        event.policy = lambda obs: [0, 0, 0, 0]
     with pytest.raises(PermissionError):
         event.step([0, 0, 0, 0])
     event.step()
@@ -83,6 +85,106 @@ def test_evaluation_uses_frozen_permissions_and_simulation_deadline(project):
     for args in ({"action_source": "manual"}, {"place_offset": (0, 0.01)}):
         with pytest.raises(PermissionError):
             Episode(project, kind="evaluation", **args)
+
+
+def test_evaluation_keeps_its_starting_definition_when_saved_and_forked(project):
+    from virtlab.agent import Tools
+
+    project.configure(protocol={"observations": ["time", "pick", "place"]})
+    state = project.state()
+    source = {"version": {"seeds": [9]}}
+    args = dict(kind="evaluation", seed=9, interval=0.2, state=state, source=source)
+    clean = project.run(Episode(project, **args).finish())
+    event = Episode(project, **args)
+    event.step()
+
+    state["scene"]["cube"].clear()
+    source["version"]["seeds"].append(10)
+    view = event.definition
+    view["state"]["protocol"]["timeout"] = 0.1
+    view["state"]["protocol"]["observations"].append("joints")
+    view["source"]["version"]["seeds"].clear()
+    view["controller"] = "idle"
+    view["pick_offset"][0] = 0.04
+    view["state"]["scene"]["cube"].clear()
+    with pytest.raises(AttributeError):
+        event.kind = "debug"
+    assert event.definition == clean["definition"]
+
+    rid = event.finish()
+    reopened = Project(project.root)
+    saved = reopened.run(rid)
+    assert saved["definition"] == clean["definition"]
+    assert saved["checkpoints"] == clean["checkpoints"]
+    assert saved["frames"] == clean["frames"]
+    assert saved["result"]["duration"] == 1.0
+    robot = Tools(reopened, "robot")
+    assert robot.call("observe", {"run": rid, "index": 0}) == clean["frames"][0]["obs"]
+    with pytest.raises(PermissionError):
+        robot.call("observe", {"run": rid, "index": 0, "keys": ["joints"]})
+    for at in (0.0, 0.4):
+        branch = Episode.branch(reopened, rid, at)
+        assert reopened.run(branch.finish())["frames"] == clean["frames"]
+
+
+def test_evaluation_keeps_the_policy_bound_at_start_through_replay(project):
+    from virtlab.learning.policy import KNOTS, Policy
+
+    policy = Policy("bc", [[0, 0, 0, 0.16, 0.075]] * KNOTS)
+    payload = policy.as_dict()
+    args = dict(kind="evaluation", policy=payload, interval=0.2)
+    clean = project.run(Episode(project, **args).finish())
+    event = Episode(project, **args)
+    event.step()
+    with pytest.raises(PermissionError):
+        event.policy = lambda obs: [0, 0, 0, 0]
+
+    payload["weights"][0][1] = 0.1
+    view = event.definition
+    view["policy"]["weights"][0][1] = 0.2
+    view["policy"]["interface"]["observations"].clear()
+    view["policy_sha256"] = "modified"
+    exposed = event.policy
+    exposed.weights.setflags(write=True)
+    exposed.weights[:, 1] = 0.3
+    assert event.policy.sha256 == policy.sha256
+    rid = event.finish()
+    reopened = Project(project.root)
+    saved = reopened.run(rid)
+    assert saved["definition"]["policy"] == policy.as_dict()
+    assert saved["definition"]["policy_sha256"] == policy.sha256
+    assert saved["digest"] == clean["digest"]
+    branch = Episode.branch(reopened, rid, 0.4)
+    assert reopened.run(branch.finish())["frames"] == clean["frames"]
+    edited = Episode.branch(reopened, rid, 0.4)
+    edited.policy = lambda obs: [0.5, -0.15, 0.25, 0.075]
+    edited.step()
+    assert edited.frames[-2]["action"] == [0.5, -0.15, 0.25, 0.075]
+    assert reopened.run(rid)["digest"] == clean["digest"]
+
+
+def test_evaluation_batch_keeps_one_policy_and_source_for_all_seeds(project, monkeypatch):
+    from virtlab.learning import Policy
+    from virtlab.runs import evaluate
+
+    policy = Policy("ppo", [0, 1])
+    payload = policy.as_dict()
+    source = {"model": {"version": 1}}
+    record = project.record
+
+    def change_inputs_after_save(*args, **kwargs):
+        rid = record(*args, **kwargs)
+        source["model"]["version"] = 2
+        payload["weights"][0] = 1
+        return rid
+
+    monkeypatch.setattr(project, "record", change_inputs_after_save)
+    results = evaluate(project, payload, [12, 13], source=source)
+    assert [r["seed"] for r in results] == [12, 13]
+    for result in results:
+        saved = project.run(result["id"])["definition"]
+        assert saved["source"] == {"model": {"version": 1}}
+        assert saved["policy_sha256"] == policy.sha256
 
 
 def test_branch_previews_and_legacy_shift_are_exact(tmp_path):
@@ -95,6 +197,8 @@ def test_branch_previews_and_legacy_shift_are_exact(tmp_path):
     assert shifted.frames[-2]["action"] == before
     shifted.definition["post_offset"] = shifted.definition.pop("offset_history")[0][1]
     legacy = shifted.finish()
+    stored = p.run(legacy)["definition"]
+    assert stored["post_offset"] == [0, 0.03] and "offset_history" not in stored
     again = Episode.branch(p, legacy, 4.1)
     assert again.definition["offset_history"] == [[4.5, [0, 0.03]]]
     assert p.run(again.finish())["frames"] == p.run(legacy)["frames"]

@@ -179,13 +179,13 @@ class _Replay(Viewport):
     def _initial_view(self):
         if not self.renderer.panda:
             return super()._initial_view()
-        # Look across the open end of the gripper so the near bin wall
-        # doesn't hide a released cube. Both runs keep this same camera.
+        # Look through the open end of the gripper. A straight-on view
+        # hides the landing behind the bin rim, a steeper one behind a finger.
         return {
-            "target": [0.26, -0.11, 0.19],
+            "target": [0.25, -0.125, 0.195],
             "distance": 2.4,
-            "azimuth": 22.0,
-            "elevation": -43.0,
+            "azimuth": 16.0,
+            "elevation": -37.0,
             "fovy": 21.5,
             "min_aspect": 1.1,
             "ortho": False,

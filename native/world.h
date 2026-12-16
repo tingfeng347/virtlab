@@ -28,6 +28,15 @@ struct Layout {
     double cube[3], bin[3], table_top;
 };
 
+// Optional NumPy-compatible precision for sums and bin limits. Reading and
+// storing state, projecting camera pixels and advancing physics remain double.
+enum ScenePrecision : unsigned {
+    FloorHeight32 = 1,  // table top + bin floor
+    CubeHeight32 = 2,   // table top or bin floor surface + cube half-height
+    BinHeight32 = 4,    // table top + bin half-height
+    BinBounds32 = 8     // bin dimensions with wall, floor and scoring tolerances
+};
+
 struct Observation {
     double time, joints[9], ee[3], gap, pick[3], place[3], action[4];
 };
@@ -87,6 +96,11 @@ VL_API void vl_panda_world_delete(virtlab::panda::World* world) noexcept;
 // zeros for deterministic noise-free markers, or N(0, 0.23^2) for the demo.
 VL_API int vl_panda_reset(virtlab::panda::World* world, const virtlab::panda::Parameters* config,
                           const virtlab::panda::Layout* layout, const double* noise) noexcept;
+// Same reset contract. A combination of ScenePrecision flags selects the
+// operations that round to float32. Zero is equivalent to vl_panda_reset.
+VL_API int vl_panda_reset_mixed(virtlab::panda::World* world, const virtlab::panda::Parameters* config,
+                                const virtlab::panda::Layout* layout, const double* noise,
+                                unsigned precision) noexcept;
 VL_API std::int64_t vl_panda_cycle(const virtlab::panda::World* world) noexcept;
 VL_API void vl_panda_observe(const virtlab::panda::World* world,
                              virtlab::panda::Observation* result) noexcept;

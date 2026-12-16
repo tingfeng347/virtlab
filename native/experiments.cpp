@@ -42,6 +42,33 @@ VL_API int vl_experiment_can_fork(double time, double timeout, double recorded_u
     return std::isfinite(time) && time >= 0 && std::isfinite(end) && time < end - kEndTolerance;
 }
 
+VL_API int vl_experiment_checkpoint(const VlExpCheckpoint* points, std::size_t count,
+                                    std::int64_t frames, const double* at,
+                                    VlExpCheckpoint* out) noexcept {
+    if (!out || (count && !points) || frames < 0) return VL_EXP_INVALID;
+    if (at && !std::isfinite(*at)) return VL_EXP_BRANCH_INPUT;
+    const auto valid = [frames](const VlExpCheckpoint& c) {
+        return c.complete && c.index >= 0 && c.index < frames && std::isfinite(c.time) &&
+               c.time >= 0 && std::isfinite(c.frame_time) &&
+               std::abs(c.frame_time - c.time) <= kSampleTolerance;
+    };
+    const VlExpCheckpoint* selected = nullptr;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& c = points[i];
+        if (at) {
+            // An explicit seek may not silently skip a broken checkpoint.
+            if (c.time <= *at + kSeekTolerance && (!selected || c.index > selected->index))
+                selected = &c;
+        } else if (valid(c) && (!selected || c.index < selected->index)) {
+            selected = &c;
+        }
+    }
+    if (!selected) return VL_EXP_NO_CHECKPOINT;
+    if (!valid(*selected)) return VL_EXP_BAD_CHECKPOINT;
+    *out = *selected;
+    return VL_EXP_OK;
+}
+
 struct VlExperiment {
     std::atomic_flag busy = ATOMIC_FLAG_INIT;
     VlExpSpec spec{};
@@ -63,23 +90,18 @@ struct VlExperiment {
         if ((b.checkpoint_count && !b.checkpoints) || (b.history_count && !b.history)
             || (b.replay_count && !b.replay) || b.frame_count <= 0) return VL_EXP_INVALID;
 
-        const VlExpCheckpoint* cp = nullptr;
-        for (std::size_t i = 0; i < b.checkpoint_count; ++i) {
-            const auto& c = b.checkpoints[i];
-            if (c.time <= b.at + kSeekTolerance && (!cp || c.index > cp->index)) cp = &c;
-        }
-        if (!cp) return VL_EXP_NO_CHECKPOINT;
-        if (!cp->complete || cp->index < 0 || cp->index >= b.frame_count
-            || !std::isfinite(cp->time) || cp->time < 0 || !std::isfinite(cp->frame_time)
-            || std::abs(cp->frame_time - cp->time) > kSampleTolerance) return VL_EXP_BAD_CHECKPOINT;
+        VlExpCheckpoint cp{};
+        const int status = vl_experiment_checkpoint(b.checkpoints, b.checkpoint_count, b.frame_count,
+                                                    &b.at, &cp);
+        if (status != VL_EXP_OK) return status;
         const bool recorded = spec.control == VL_MANUAL;
-        if (!vl_experiment_can_fork(cp->time, spec.timeout, b.recorded_until, recorded, b.manual))
+        if (!vl_experiment_can_fork(cp.time, spec.timeout, b.recorded_until, recorded, b.manual))
             return VL_EXP_TERMINAL;
 
-        frame.index = cp->index;
-        frame.time = cp->time;
+        frame.index = cp.index;
+        frame.time = cp.time;
         frame.duration = limit(spec.timeout, b.recorded_until, recorded, b.manual);
-        frame.next_checkpoint = cp->time + spec.interval;
+        frame.next_checkpoint = cp.time + spec.interval;
         if (b.manual) {
             frame.control = VL_MANUAL;
             return VL_EXP_OK;
@@ -87,11 +109,11 @@ struct VlExperiment {
         if (recorded) {
             // The recording already includes every earlier intervention.
             if (b.replay_count != static_cast<std::size_t>(b.frame_count - 1)
-                || cp->index >= b.frame_count - 1) return VL_EXP_BAD_CHECKPOINT;
+                || cp.index >= b.frame_count - 1) return VL_EXP_BAD_CHECKPOINT;
             frame.control = VL_REPLAY;
             // Legacy tapes can have a view-only prefix. Only commands from
             // the chosen checkpoint onward are required or retained.
-            replay_from = cp->index;
+            replay_from = cp.index;
             recording.assign(b.replay + replay_from, b.replay + b.replay_count);
             if (!std::ranges::all_of(recording, valid_action)) return VL_EXP_BAD_CHECKPOINT;
         } else {
@@ -102,7 +124,7 @@ struct VlExperiment {
                 changes.push_back(b.history[i]);
             }
         }
-        if (shifted) changes.push_back({cp->time, b.x, b.y});
+        if (shifted) changes.push_back({cp.time, b.x, b.y});
         return VL_EXP_OK;
     }
 

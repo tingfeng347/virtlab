@@ -214,6 +214,7 @@ int exercise(const Backend& backend, const char* scene_path, double shift) {
 
 int main(int argc, char** argv) try {
     if (argc != 3 && argc != 4) return 1;
+    if (vl_platform_abi() != VL_PLATFORM_ABI) throw std::runtime_error("VirtLab ABI mismatch");
     Backend backend(std::filesystem::absolute(argv[1]));
     if (argc == 3) return exercise(backend, argv[2], 0);
     if (std::string_view(argv[3]) != "--parallel") return 1;

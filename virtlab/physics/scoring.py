@@ -75,7 +75,6 @@ def _api():
     lib.vl_panda_sample.restype = None
     lib.vl_panda_reason.argtypes = [c.POINTER(_Task), c.c_double]
     lib.vl_panda_reason.restype = c.c_char_p
-    lib.vl_panda_location.argtypes = [ptr, ptr, ptr, c.POINTER(_Geometry), c.POINTER(c.c_double)]
     lib.vl_panda_contacts.argtypes = [ptr, ptr, ptr, c.c_size_t]
     return lib, c.byref(engine)
 
@@ -138,10 +137,20 @@ class Evaluation:
         return result
 
 
+@lru_cache(maxsize=2)
+def _location_api(single_bin_bounds):
+    lib, engine = _api()
+    locate = lib.vl_panda_location_f32 if single_bin_bounds else lib.vl_panda_location
+    ptr = c.c_void_p
+    locate.argtypes = [ptr, ptr, ptr, c.POINTER(_Geometry), c.POINTER(c.c_double)]
+    locate.restype = c.c_int
+    return locate, engine
+
+
 def location(data, half_cube, half_bin):
     """Containment and placement error for the complete oriented block."""
-    lib, engine = _api()
+    locate, engine = _location_api(np.asarray(half_bin).dtype.type is np.float32)
     error = c.c_double()
     geometry = _Geometry(half_cube, half_bin)
-    inside = lib.vl_panda_location(engine, data.model._address, data._address, geometry, error)
+    inside = locate(engine, data.model._address, data._address, geometry, error)
     return bool(_checked(inside)), error.value

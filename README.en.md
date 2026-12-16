@@ -35,6 +35,8 @@ UV_PROJECT_ENVIRONMENT=.dev uv sync --locked
 
 The first launch creates a pick-and-place example. Open Debug, press Space to play, and pause near 4.20 seconds. Open Agent in the top right and choose the example that creates a debug branch. Check the save point and offset before confirming. For a quadruped task, import the Unitree Go2 model and try the stand-up experiment.
 
+The [C++20 core](native/) manages scenes, robot control, simulation time, branching and scoring. Python hosts the training algorithms and Agent integrations. See the [standalone C++ example](tests/integration/native_panda.cpp).
+
 The base install runs on CPU. With optional PyTorch support, VirtLab prefers an NVIDIA CUDA device that passes its compute check. Physics and scoring stay on CPU. The CUDA path still needs validation on NVIDIA hardware.
 
 More documentation in Chinese · [PyTorch API](docs/PyTorch.md) · [CUDA and devices](docs/硬件适配.md) · [Training](virtlab/learning/README.md) · [Validation](docs/实现与验收.md)

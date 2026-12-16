@@ -53,11 +53,11 @@ def default_view(model, data, *, tabletop=False):
     """Start on the studio camera, with a freely orbitable orbit target."""
     if tabletop:
         return dict(
-            target=[0.307, 0, 0.264],
-            distance=1.22,
-            azimuth=84.0,
-            elevation=-6.6,
-            fovy=47.0,
+            target=[0.295, 0, 0.26],
+            distance=1.04,
+            azimuth=93.0,
+            elevation=-9.0,
+            fovy=54.5,
             ortho=False,
             style="solid",
         )
@@ -138,11 +138,11 @@ def _transform(geom, pivot, patch, item):
         geom.mat[:] = matrix @ geom.mat
 
 
-def _bench_lighting(scene):
+def _bench_lighting(scene, *, tabletop):
     """Soften hard key shadows and keep the white arm legible in the studio."""
     for light in scene.lights[: scene.nlight]:
         if light.headlight:
-            light.ambient[:] = (0.345, 0.339, 0.34)
+            light.ambient[:] = (0.39, 0.375, 0.38) if tabletop else (0.345, 0.339, 0.34)
             light.diffuse[:] = (0.235, 0.229, 0.228)
         elif light.castshadow:
             light.diffuse[:] *= 0.42
@@ -208,7 +208,7 @@ def _contact_shadows(rgb, depth, camera, table, boxes):
 class ViewRenderer:
     """Keep one offscreen context while the widget is resized or scrubbed."""
 
-    def __init__(self, model, prefs):
+    def __init__(self, model, prefs, *, tabletop=False):
         self.source = model
         self.model = model
         self.scene = mj.MjvScene(model, maxgeom=max(512, model.ngeom * 2 + 128))
@@ -223,6 +223,7 @@ class ViewRenderer:
             )
             and mj.mj_name2id(model, mj.mjtObj.mjOBJ_SITE, "tcp") >= 0
         )
+        self.tabletop = self.panda and tabletop
         self.keys = [self._key(int(i)) for i in model.geom_bodyid]
         self.names = [model.geom(i).name for i in range(model.ngeom)]
         requested = max(0, int(prefs.get("msaa", 4)))
@@ -230,23 +231,31 @@ class ViewRenderer:
         try:
             with self.gl.as_current():
                 info = graphics.describe(self.gl)
-                # A driver may advertise more samples than it can allocate for
-                # this framebuffer. Only downgrade the private display model.
+                # MuJoCo bakes the horizon into the GL context on creation.
+                # Configure a temporary copy so a sensor never sees this palette.
+                display = model
+                if self.tabletop:
+                    display = copy.copy(model)
+                    display.vis.rgba.fog[:3] = (0.555, 0.565, 0.61)
+                    display.vis.map.fogstart = 3.2
+                    display.vis.map.fogend = 13.0
+                # A driver may advertise more samples than the framebuffer supports.
                 for samples in (8, 4, 2, 0):
                     if samples > min(requested, info["max_samples"]):
                         continue
-                    if self.model.vis.quality.offsamples != samples:
-                        if self.model is model:
-                            self.model = copy.copy(model)
-                        self.model.vis.quality.offsamples = samples
+                    if display.vis.quality.offsamples != samples:
+                        if display is model:
+                            display = copy.copy(model)
+                        display.vis.quality.offsamples = samples
                     try:
-                        self.context = graphics.offscreen(self.model, mj.mjtFontScale.mjFONTSCALE_100)
+                        self.context = graphics.offscreen(display, mj.mjtFontScale.mjFONTSCALE_100)
                         break
                     except (RuntimeError, mj.FatalError):
                         if not samples:
                             raise
-                # The offscreen MSAA fallback can require a private model.
-                # Only bind replay storage once that choice is final.
+                # Retain a model copy only when MSAA actually changed.
+                if display.vis.quality.offsamples != model.vis.quality.offsamples:
+                    self.model = display
                 self.data = mj.MjData(self.model)
                 self.context.readDepthMap = mj.mjtDepthMap.mjDEPTH_ZERONEAR
                 graphics.remember_viewport(info, requested, self.context)
@@ -300,7 +309,13 @@ class ViewRenderer:
         self.table, self.boxes = None, []
         studio = self.panda and not view.get("camera") and view["style"] == "solid"
         if studio:
-            _bench_lighting(scene)
+            _bench_lighting(scene, tabletop=self.tabletop)
+        if self.tabletop:
+            # Keep haze behind every workpiece. Zooming out, switching to a
+            # sensor or changing display style must never obscure the subject.
+            eye = scene.camera[0]
+            far_edges = (self.data.geom_xpos - eye.pos) @ eye.forward + self.model.geom_rbound
+            scene.flags[mj.mjtRndFlag.mjRND_FOG] = studio and far_edges.max() < self.context.fogStart
         for g in scene.geoms[: scene.ngeom]:
             if g.objtype != mj.mjtObj.mjOBJ_GEOM:
                 continue
@@ -320,11 +335,16 @@ class ViewRenderer:
                     elif name in ("plate", "bin_floor") or name == key:
                         self.boxes.append(g)
                 if name == "table":
-                    g.emission += 0.188
+                    g.emission += 0.35 if self.tabletop else 0.188
                     g.specular *= 0.22
                 elif key == "bin" and "rim" not in name:
                     g.rgba[:3] *= 0.97
                     g.specular *= 0.28
+                elif self.tabletop and key in ("base", "arm") and min(g.rgba[:3]) > 0.8:
+                    # Lift the shaded white shell while preserving bright rim detail.
+                    g.rgba[:3] *= 0.84
+                    g.emission += 0.21
+                    g.specular *= 0.5
                 elif key == "arm":
                     g.specular *= 1.28
                 elif key == "gripper":
@@ -333,7 +353,7 @@ class ViewRenderer:
                     g.specular *= 1.7
                     g.shininess *= 0.65
                 elif name == "floor":
-                    g.emission += 0.065
+                    g.emission += 0.225 if self.tabletop else 0.065
                 elif key == name:
                     g.emission += 0.309
             if not prefs.get("grid", True) and g.type == mj.mjtGeom.mjGEOM_PLANE:
@@ -412,6 +432,7 @@ class ViewRenderer:
                 self.scene.flags[mj.mjtRndFlag.mjRND_SEGMENT] = True
                 self.scene.flags[mj.mjtRndFlag.mjRND_IDCOLOR] = True
                 self.scene.flags[mj.mjtRndFlag.mjRND_WIREFRAME] = False
+                self.scene.flags[mj.mjtRndFlag.mjRND_FOG] = False
                 with self.gl.as_current():
                     mj.mjr_render(self.rect, self.scene, self.context)
                     mj.mjr_readPixels(pixels, None, self.rect, self.context)
