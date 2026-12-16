@@ -12,14 +12,9 @@ sys.path.insert(0, str(ROOT))
 
 
 def verify(build: Path):
-    from virtlab.physics import default_scene
-    from virtlab.physics.model import compile_model
-
     build = build.resolve()
     build.mkdir(parents=True, exist_ok=True)
-    model, _ = compile_model(default_scene())
     scene = build / "tabletop.mjb"
-    mujoco.mj_saveModel(model, str(scene))
     package = Path(mujoco.__file__).resolve().parent
     pattern = {"win32": "mujoco.dll", "darwin": "libmujoco*.dylib"}.get(sys.platform, "libmujoco.so*")
     library = next(package.glob(pattern), None)
@@ -41,6 +36,17 @@ def verify(build: Path):
         check=True,
     )
     subprocess.run(["cmake", "--build", build, "--config", "Release", "--parallel", "4"], check=True)
+    # A clean checkout has no installed VirtLab runtime. The fixture must
+    # use exactly the same native code as the C++ host that will replay it.
+    from virtlab import _native
+
+    _native.RUNTIME_PATH = Path((build / "runtime-Release.txt").read_text(encoding="utf-8"))
+    _native.library()
+    from virtlab.physics import default_scene
+    from virtlab.physics.model import compile_model
+
+    model, _ = compile_model(default_scene())
+    mujoco.mj_saveModel(model, str(scene))
     subprocess.run(["ctest", "--test-dir", build, "-C", "Release", "--output-on-failure"], check=True)
 
 

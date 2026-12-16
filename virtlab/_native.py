@@ -5,11 +5,13 @@ import platform
 from functools import lru_cache
 from pathlib import Path
 
+_SUFFIX = {"Windows": ".dll", "Darwin": ".dylib"}.get(platform.system(), ".so")
+RUNTIME_PATH = Path(__file__).with_name("physics") / ("virtlab_runtime" + _SUFFIX)
+
 
 @lru_cache(maxsize=1)
 def library() -> ctypes.CDLL:
-    suffix = {"Windows": ".dll", "Darwin": ".dylib"}.get(platform.system(), ".so")
-    path = Path(__file__).with_name("physics") / ("virtlab_runtime" + suffix)
+    path = RUNTIME_PATH
     try:
         runtime = ctypes.CDLL(str(path))
         runtime.vl_platform_abi.argtypes = []

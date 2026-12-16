@@ -50,6 +50,8 @@ endif()
 set(MUJOCO_LIBRARY "" CACHE FILEPATH "MuJoCo shared library")
 set(VIRTLAB_TEST_SCENE "" CACHE FILEPATH "Compiled default Panda scene (.mjb)")
 if(BUILD_TESTING AND MUJOCO_LIBRARY AND VIRTLAB_TEST_SCENE)
+    # Let the scene compiler load this build, even with multi-config generators.
+    file(GENERATE OUTPUT "runtime-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:virtlab_runtime>")
     add_executable(native_panda tests/integration/native_panda.cpp)
     target_link_libraries(native_panda PRIVATE virtlab_core ${CMAKE_DL_LIBS})
     add_test(NAME native_panda COMMAND native_panda "${MUJOCO_LIBRARY}" "${VIRTLAB_TEST_SCENE}")
