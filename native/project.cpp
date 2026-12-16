@@ -8,7 +8,6 @@
 #include <limits>
 #include <locale>
 #include <new>
-#include <nlohmann/json.hpp>
 #include <numbers>
 #include <set>
 #include <sstream>
@@ -16,24 +15,15 @@
 #include <string_view>
 #include <vector>
 
+#include "document.h"
+
 namespace {
-using Json = nlohmann::ordered_json;
+using virtlab::Conflict;
+using virtlab::Denied;
+using virtlab::Json;
+using virtlab::one_of;
+using virtlab::require;
 using Vec = std::array<double, 3>;
-
-struct Denied : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
-struct Conflict : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
-
-void require(bool valid, const std::string& message) {
-    if (!valid) throw std::invalid_argument(message);
-}
-
-bool one_of(std::string_view key, std::initializer_list<std::string_view> allowed) {
-    return std::find(allowed.begin(), allowed.end(), key) != allowed.end();
-}
 
 bool bounded(const Json& v, double lo, double hi) {
     return v.is_number() && lo <= v.get<double>() && v.get<double>() <= hi;
@@ -394,6 +384,7 @@ Json annotate(const Json& request) {
 
 Json execute(const Json& request) {
     const auto& op = request.at("op");
+    if (op == "job") return virtlab::schedule(request);
     if (op == "create") return create(request);
     if (op == "simulation") return simulation(request.at("defaults"), request.at("values"));
     if (op == "validate") return validate(request.at("scene")).errors;
