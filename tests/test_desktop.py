@@ -1,7 +1,7 @@
 """End-to-end Qt inputs against a real temporary project."""
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from virtlab.access import Preferences
@@ -55,6 +55,36 @@ def test_debug_state(host, qtbot):
     qtbot.wait(160)
     w.play()
     assert w.current_time() > 3.8
+
+
+def test_debug_reference_layout_with_and_without_agent(host, qtbot):
+    """Window coordinates from docs/原型图/GUI/界面标注.md, at the reference scale."""
+    host.resize(1586, 992)
+    page = host.page
+
+    def bounds(widget):
+        origin = widget.mapTo(host, QPoint())
+        return origin.x(), origin.y(), widget.width(), widget.height()
+
+    def check_layout():
+        assert bounds(page.left) == (0, 88, 260, 683)
+        # The five-pixel divider puts the viewport one pixel inside the sketch.
+        assert bounds(page.center) == (265, 88, 976, 683)
+        assert host.current_time() == 4.2
+        if host.chat:
+            assert page.right.isHidden()
+            assert bounds(host.chat.widget) == (1246, 88, 340, 869)
+            assert bounds(page.bottom) == (0, 776, 1241, 181)
+        else:
+            assert page.right.isVisible()
+            assert bounds(page.right) == (1246, 88, 340, 683)
+            assert bounds(page.bottom) == (0, 776, 1586, 181)
+
+    qtbot.waitUntil(check_layout)
+    for opened in (True, False):
+        qtbot.mouseClick(host.agent_button, Qt.LeftButton)
+        assert bool(host.chat) == opened
+        qtbot.waitUntil(check_layout)
 
 
 def test_manual_override(host, qtbot, monkeypatch):
