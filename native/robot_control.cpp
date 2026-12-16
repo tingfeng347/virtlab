@@ -9,10 +9,8 @@
 namespace virtlab::robot {
 namespace {
 constexpr const char* kGo2[] = {
-    "FR_hip_joint", "FR_thigh_joint", "FR_calf_joint",
-    "FL_hip_joint", "FL_thigh_joint", "FL_calf_joint",
-    "RR_hip_joint", "RR_thigh_joint", "RR_calf_joint",
-    "RL_hip_joint", "RL_thigh_joint", "RL_calf_joint",
+    "FR_hip_joint", "FR_thigh_joint", "FR_calf_joint", "FL_hip_joint", "FL_thigh_joint", "FL_calf_joint",
+    "RR_hip_joint", "RR_thigh_joint", "RR_calf_joint", "RL_hip_joint", "RL_thigh_joint", "RL_calf_joint",
 };
 constexpr double kCrouch[] = {0, 1.25, -2.50};
 constexpr double kStand[] = {0, 0.73, -1.49};
@@ -41,12 +39,14 @@ Kind identify(const Engine& engine, const mjModel& m) {
     auto found = [&](const char* name) { return engine.name_to_id(&m, mjOBJ_JOINT, name) >= 0; };
     if (std::count_if(std::begin(kGo2), std::end(kGo2), found) >= 6) return Kind::Go2;
     if (std::all_of(std::begin(kArm), std::end(kArm), found) &&
-        std::any_of(std::begin(kFingers), std::end(kFingers), found)) return Kind::Panda;
+        std::any_of(std::begin(kFingers), std::end(kFingers), found))
+        return Kind::Panda;
     return Kind::Generic;
 }
 
 void Controls::validate(const Targets& targets) const {
-    if (targets.mask >> count) throw std::invalid_argument("No verified position controller for this model");
+    if (targets.mask >> count)
+        throw std::invalid_argument("No verified position controller for this model");
     for (int i = 0; i < count; ++i) {
         if (!(targets.mask & (1u << i))) continue;
         const auto& binding = channel[i];
@@ -60,20 +60,24 @@ void Controls::validate(const Targets& targets) const {
 
 Controller::Controller(const Engine& engine, const mjModel& m, Kind kind)
     : engine_(engine), model_(m), kind_(kind) {
-    if (kind == Kind::Go2) bind_go2();
-    else if (kind == Kind::Panda) bind_panda();
-    else throw std::invalid_argument("No compatible robot controller");
+    if (kind == Kind::Go2)
+        bind_go2();
+    else if (kind == Kind::Panda)
+        bind_panda();
+    else
+        throw std::invalid_argument("No compatible robot controller");
 }
 
-int Controller::joint(const char* name, mjtJoint kind, std::array<double, 3> axis,
-                      double first, double last) const {
+int Controller::joint(const char* name, mjtJoint kind, std::array<double, 3> axis, double first,
+                      double last) const {
     const auto& m = model_;
     const int id = engine_.name_to_id(&m, mjOBJ_JOINT, name);
     if (id < 0) throw std::invalid_argument(std::string(name) + ": missing joint");
     if (m.jnt_type[id] != kind || !std::equal(axis.begin(), axis.end(), m.jnt_axis + 3 * id, close))
         throw std::invalid_argument(std::string(name) + ": incompatible type or axis");
     const double* bounds = m.jnt_range + 2 * id;
-    if (!m.jnt_limited[id] || !(bounds[0] <= std::min(first, last) && std::max(first, last) <= bounds[1]))
+    if (!m.jnt_limited[id] ||
+        !(bounds[0] <= std::min(first, last) && std::max(first, last) <= bounds[1]))
         throw std::invalid_argument(std::string(name) + ": motion outside joint limits " +
                                     range(bounds[0], bounds[1]));
     return id;
@@ -100,7 +104,8 @@ int Controller::motor(int joint, const char* name, const char* expected) const {
     if (!gear_is_direct(m, index))
         throw std::invalid_argument(std::string(name) + ": incompatible transmission ratio");
     if (!m.actuator_ctrllimited[index] || m.actuator_dyntype[index] != mjDYN_NONE)
-        throw std::invalid_argument(std::string(name) + ": unsupported command limits or actuator dynamics");
+        throw std::invalid_argument(std::string(name) +
+                                    ": unsupported command limits or actuator dynamics");
     return index;
 }
 
@@ -123,7 +128,8 @@ void Controller::bind_go2() {
         if (part == 0) {
             const auto* pos = m.body_pos + 3 * body;
             if ((pos[0] > 0) != (leg[0] == 'F') || (pos[1] > 0) != (leg[1] == 'L'))
-                throw std::invalid_argument(std::string(name) + ": base location and leg label disagree");
+                throw std::invalid_argument(std::string(name) +
+                                            ": base location and leg label disagree");
         } else if (m.body_parentid[body] != parent) {
             throw std::invalid_argument(std::string(name) + ": joint is on a different leg");
         }
@@ -131,7 +137,8 @@ void Controller::bind_go2() {
         if (part == 2) {
             const int foot = engine_.name_to_id(&m, mjOBJ_GEOM, leg);
             if (foot < 0 || m.geom_bodyid[foot] != body)
-                throw std::invalid_argument(std::string(name) + ": missing or mismatched foot contact " + leg);
+                throw std::invalid_argument(std::string(name) + ": missing or mismatched foot contact " +
+                                            leg);
             feet_[i / 3] = foot;
         }
         const std::string label(name);
@@ -186,7 +193,8 @@ void Controller::bind_gripper() {
             std::equal(std::begin(sync), std::end(sync), m.eq_data + mjNEQDATA * i, close))
             synchronized = true;
     }
-    if (!synchronized) throw std::invalid_argument("finger_joint1 and finger_joint2 must be synchronized");
+    if (!synchronized)
+        throw std::invalid_argument("finger_joint1 and finger_joint2 must be synchronized");
 
     int motor_count = 0;
     int a = -1;
@@ -214,10 +222,11 @@ void Controller::bind_gripper() {
     const auto* bias = m.actuator_biasprm + mjNBIAS * a;
     if (!m.actuator_ctrllimited[a] || !close(m.actuator_ctrlrange[2 * a], 0) ||
         !close(m.actuator_ctrlrange[2 * a + 1], maximum) || !gear_is_direct(m, a) ||
-        m.actuator_dyntype[a] != mjDYN_NONE || m.actuator_biastype[a] != mjBIAS_AFFINE ||
-        !(gain > 0) || bias[0] != 0 || !close(gain * maximum, -bias[1] * 0.04))
-        throw std::invalid_argument(std::string("Panda finger_joint1: incompatible input units, expected 0..") +
-                                    (motor_count == 1 ? "255" : "0.04"));
+        m.actuator_dyntype[a] != mjDYN_NONE || m.actuator_biastype[a] != mjBIAS_AFFINE || !(gain > 0) ||
+        bias[0] != 0 || !close(gain * maximum, -bias[1] * 0.04))
+        throw std::invalid_argument(
+            std::string("Panda finger_joint1: incompatible input units, expected 0..") +
+            (motor_count == 1 ? "255" : "0.04"));
     controls_.channel[7] = {"gripper", a, 0, 0.08};
     controls_.input_per_metre = maximum / 0.08;
 }
@@ -251,8 +260,7 @@ void Controller::command(const mjData& d, const Targets& targets, double* contro
             controls[a] = std::clamp(torque, range[0], range[1]);
         }
     } else {
-        for (int i = 0; i < 7; ++i)
-            controls[controls_.channel[i].actuator] = targets.get(i, kHome[i]);
+        for (int i = 0; i < 7; ++i) controls[controls_.channel[i].actuator] = targets.get(i, kHome[i]);
         controls[controls_.channel[7].actuator] = targets.get(7, 0.08) * controls_.input_per_metre;
     }
 }

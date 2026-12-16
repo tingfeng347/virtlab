@@ -1,10 +1,10 @@
 #include "robot_session.h"
 
-#include "experiment_stand.h"
-
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+
+#include "experiment_stand.h"
 
 namespace virtlab::robot {
 namespace {
@@ -30,7 +30,8 @@ Session::Session(const Engine& engine, mjModel& m, mjData& d, bool collisions, b
     report.kind = kind_ == Kind::Go2 ? "go2" : (kind_ == Kind::Panda ? "panda" : "generic");
     report.state_size = vl_state_size(&engine_, &m);
     if (!(m.opt.timestep >= 1e-5 && m.opt.timestep <= 0.1))
-        throw std::invalid_argument("Unsupported simulation timestep: " + std::to_string(m.opt.timestep) + " s");
+        throw std::invalid_argument(
+            "Unsupported simulation timestep: " + std::to_string(m.opt.timestep) + " s");
     if (!collisions) {
         m.opt.disableflags |= mjDSBL_CONTACT;
         std::fill_n(m.geom_contype, m.ngeom, 0);
@@ -70,8 +71,10 @@ Session::Session(const Engine& engine, mjModel& m, mjData& d, bool collisions, b
         report.failure = failure_.c_str();
     }
     reset();
-    if (report.trial.passed) report.controls = controller_->controls();
-    else controller_.reset();
+    if (report.trial.passed)
+        report.controls = controller_->controls();
+    else
+        controller_.reset();
 }
 
 Trial Session::probe() {
@@ -110,8 +113,8 @@ Trial Session::probe() {
         step(0.65, &open);
         trial.opened = controller_->opening(data_);
         trial.input_per_metre = controller_->controls().input_per_metre;
-        trial.passed = std::abs(trial.closed) < 0.002 && trial.opened > 0.078 &&
-                       trial.opened < 0.082 && trial.hand_displacement > 0.04;
+        trial.passed = std::abs(trial.closed) < 0.002 && trial.opened > 0.078 && trial.opened < 0.082 &&
+                       trial.hand_displacement > 0.04;
     }
     trial.duration = data_.time;
     return trial;
@@ -138,8 +141,10 @@ void Session::initialize_controller(mjData& data) {
 }
 
 void Session::validate(const Targets& targets) const {
-    if (controller_) controller_->controls().validate(targets);
-    else if (targets.mask) throw std::invalid_argument("No verified position controller for this model");
+    if (controller_)
+        controller_->controls().validate(targets);
+    else if (targets.mask)
+        throw std::invalid_argument("No verified position controller for this model");
 }
 
 void Session::set_targets(const Targets& targets) {
@@ -148,7 +153,8 @@ void Session::set_targets(const Targets& targets) {
 }
 
 void Session::command(const mjData& data, std::span<double> out) const {
-    if (!controller_ || std::ssize(out) != model_.nu) throw std::invalid_argument("Invalid command buffer");
+    if (!controller_ || std::ssize(out) != model_.nu)
+        throw std::invalid_argument("Invalid command buffer");
     controller_->command(data, targets_, out.data());
 }
 
@@ -164,8 +170,10 @@ std::int64_t Session::boundary(double elapsed) const {
 }
 
 void Session::step(double seconds, const Targets* replace) {
-    if (replay_) throw std::invalid_argument("Replay frame only. Restore a checkpoint or reset before stepping.");
-    if (!(seconds > 0 && seconds <= 60)) throw std::invalid_argument("Expected a finite interval in (0, 60] seconds");
+    if (replay_)
+        throw std::invalid_argument("Replay frame only. Restore a checkpoint or reset before stepping.");
+    if (!(seconds > 0 && seconds <= 60))
+        throw std::invalid_argument("Expected a finite interval in (0, 60] seconds");
     const auto next = elapsed_ + seconds;
     const auto end = boundary(next);
     if (replace) set_targets(*replace);
@@ -205,8 +213,9 @@ void Session::pose(std::span<const JointEdit> positions) {
         if (id < 0 || id >= model_.njnt ||
             (model_.jnt_type[id] != mjJNT_HINGE && model_.jnt_type[id] != mjJNT_SLIDE))
             throw std::invalid_argument("Expected a hinge or sliding joint");
-        if (!std::isfinite(value) || (model_.jnt_limited[id] &&
-            !(value >= model_.jnt_range[2 * id] && value <= model_.jnt_range[2 * id + 1]))) {
+        if (!std::isfinite(value) ||
+            (model_.jnt_limited[id] &&
+             !(value >= model_.jnt_range[2 * id] && value <= model_.jnt_range[2 * id + 1]))) {
             const int address = model_.name_jntadr[id];
             std::string name = address < 0 ? "" : model_.names + address;
             if (name.empty()) name = "joint_" + std::to_string(id);
@@ -252,7 +261,8 @@ void Session::capture(Checkpoint& checkpoint, std::span<double> state) const {
 
 void Session::restore(const Checkpoint& checkpoint, std::span<const double> state) {
     validate(checkpoint.targets);
-    if (checkpoint.cycle < 0 || checkpoint.cycle > kMaxCycle || boundary(checkpoint.elapsed) != checkpoint.cycle)
+    if (checkpoint.cycle < 0 || checkpoint.cycle > kMaxCycle ||
+        boundary(checkpoint.elapsed) != checkpoint.cycle)
         throw std::invalid_argument("Inconsistent checkpoint time");
     const int size = vl_state_size(&engine_, &model_);
     if (std::ssize(state) != size || state.empty() || !std::isfinite(state[0]))

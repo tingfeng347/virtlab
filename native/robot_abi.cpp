@@ -1,17 +1,17 @@
 // Narrow C boundary for the asset host. No Python callbacks in the physics loop.
-#include "api.h"
-#include "robot_session.h"
-
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
+
+#include "api.h"
+#include "robot_session.h"
 
 namespace {
 using namespace virtlab::robot;
 
 // The caller converts the message to a host string upon return. No cross-heap
 // allocation, including when native construction fails before a session exists.
-template<class Operation>
+template <class Operation>
 const char* checked(Operation operation) noexcept {
     try {
         operation();
@@ -25,7 +25,7 @@ const char* checked(Operation operation) noexcept {
     }
 }
 
-template<class T>
+template <class T>
 std::span<T> buffer(T* ptr, std::size_t count) {
     if (!ptr && count) throw std::invalid_argument("Missing robot buffer");
     return {ptr, count};
@@ -39,7 +39,8 @@ VL_API int vl_robot_abi(std::size_t report, std::size_t checkpoint, std::size_t 
 }
 
 VL_API const char* vl_robot_create(const virtlab::Engine* engine, mjModel* model, mjData* data,
-                                   int collisions, int limits, Inspection* report, Session** out) noexcept {
+                                   int collisions, int limits, Inspection* report,
+                                   Session** out) noexcept {
     if (!engine || !model || !data || !report || !out) return "Missing robot or engine";
     *out = nullptr;
     return checked([&] { *out = new Session(*engine, *model, *data, collisions, limits, *report); });
@@ -62,27 +63,27 @@ VL_API const char* vl_robot_pose(Session* s, const JointEdit* edits, std::size_t
     return checked([&] { s->pose(buffer(edits, count)); });
 }
 
-VL_API const char* vl_robot_observe(const Session* s, Observation* observation,
-                                    double* channels, std::size_t count) noexcept {
+VL_API const char* vl_robot_observe(const Session* s, Observation* observation, double* channels,
+                                    std::size_t count) noexcept {
     if (!s || !observation) return "Missing robot or observation";
     return checked([&] { s->observe(*observation, buffer(channels, count)); });
 }
 
-VL_API const char* vl_robot_capture(const Session* s, Checkpoint* checkpoint,
-                                    double* state, std::size_t count) noexcept {
+VL_API const char* vl_robot_capture(const Session* s, Checkpoint* checkpoint, double* state,
+                                    std::size_t count) noexcept {
     if (!s || !checkpoint) return "Missing robot or checkpoint";
     return checked([&] { s->capture(*checkpoint, buffer(state, count)); });
 }
 
-VL_API const char* vl_robot_restore(Session* s, const Checkpoint* checkpoint,
-                                    const double* state, std::size_t count) noexcept {
+VL_API const char* vl_robot_restore(Session* s, const Checkpoint* checkpoint, const double* state,
+                                    std::size_t count) noexcept {
     if (!s || !checkpoint) return "Missing robot or checkpoint";
     return checked([&] { s->restore(*checkpoint, buffer(state, count)); });
 }
 
 VL_API const char* vl_robot_replay(Session* s, double time, const double* qpos, std::size_t nq,
-                                   const double* qvel, std::size_t nv,
-                                   const double* ctrl, std::size_t nu) noexcept {
+                                   const double* qvel, std::size_t nv, const double* ctrl,
+                                   std::size_t nu) noexcept {
     if (!s) return "Missing robot";
     return checked([&] { s->replay(time, buffer(qpos, nq), buffer(qvel, nv), buffer(ctrl, nu)); });
 }
@@ -101,13 +102,15 @@ VL_API const char* vl_robot_get_targets(const Session* s, Targets* out) noexcept
 VL_API const char* vl_robot_targets(Session* s, const Targets* in, int apply) noexcept {
     if (!s || !in) return "Missing robot or targets";
     return checked([&] {
-        if (apply) s->set_targets(*in);
-        else s->validate(*in);
+        if (apply)
+            s->set_targets(*in);
+        else
+            s->validate(*in);
     });
 }
 
-VL_API const char* vl_robot_command(const Session* s, const mjData* data,
-                                    double* out, std::size_t count) noexcept {
+VL_API const char* vl_robot_command(const Session* s, const mjData* data, double* out,
+                                    std::size_t count) noexcept {
     if (!s || !data) return "Missing robot or data";
     return checked([&] { s->command(*data, buffer(out, count)); });
 }

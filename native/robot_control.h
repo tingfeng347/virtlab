@@ -1,9 +1,9 @@
 #pragma once
 
-#include "world_engine.h"
-
 #include <array>
 #include <cstdint>
+
+#include "world_engine.h"
 
 namespace virtlab::robot {
 
@@ -46,7 +46,7 @@ Kind identify(const Engine& engine, const mjModel& model);
 // Conventionally named controls, verified against the compiled transmissions.
 // The model and engine must outlive this object.
 class Controller {
-public:
+   public:
     Controller(const Engine& engine, const mjModel& model, Kind kind);
 
     [[nodiscard]] const Controls& controls() const noexcept { return controls_; }
@@ -55,7 +55,7 @@ public:
     [[nodiscard]] double opening(const mjData& data) const noexcept;
     [[nodiscard]] const double* hand_position(const mjData& data) const noexcept;
 
-private:
+   private:
     const Engine& engine_;
     const mjModel& model_;
     Kind kind_;
@@ -68,8 +68,8 @@ private:
     void bind_go2();
     void bind_panda();
     void bind_gripper();
-    int joint(const char* name, mjtJoint kind, std::array<double, 3> axis,
-              double first, double last) const;
+    int joint(const char* name, mjtJoint kind, std::array<double, 3> axis, double first,
+              double last) const;
     int motor(int joint, const char* name, const char* expected) const;
 };
 

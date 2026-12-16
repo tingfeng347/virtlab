@@ -1,10 +1,10 @@
 #pragma once
 
-#include "robot_control.h"
-
 #include <optional>
 #include <span>
 #include <string>
+
+#include "robot_control.h"
 
 namespace virtlab::robot {
 
@@ -57,7 +57,7 @@ struct JointEdit {
 };
 
 class Session {
-public:
+   public:
     Session(const Engine& engine, mjModel& model, mjData& data, bool collisions, bool limits,
             Inspection& report);
     Session(const Session&) = delete;
@@ -78,7 +78,7 @@ public:
     [[nodiscard]] const Targets& targets() const noexcept { return targets_; }
     void command(const mjData& data, std::span<double> out) const;
 
-private:
+   private:
     const Engine engine_;
     const mjModel& model_;
     mjData& data_;
