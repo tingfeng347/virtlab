@@ -131,6 +131,7 @@ class PandaWorld:
         self.scene, self.config = new_scene, next_config
         self._half_sizes = half_cube, half_bin
         self._custom_bounds = None
+        self._rates = []
         self.frequency = self.config["frequency"]
         self._applied = self._rules()
         self._discard_views()
@@ -177,6 +178,11 @@ class PandaWorld:
         if bounds is not None:
             self._custom_bounds = None if _same(bounds, self._half_sizes) else bounds
         if rules[0] != self._applied[0]:
+            cycle = self.cycle
+            if cycle and (not self._rates or self._rates[-1][0] != cycle):
+                self._rates.append([cycle, float(self._applied[0])])
+            if self._rates and self._rates[-1][1] == self.frequency:
+                self._rates.pop()
             self.config["frequency"] = self.frequency
         self._applied = rules
 
@@ -260,6 +266,8 @@ class PandaWorld:
             rng=self.rng.bit_generator.state,
             **self._session.snapshot(),
         )
+        if self._rates:
+            state["control_rates"] = self._rates
         # Interactive scoring bounds do not modify the physical mesh. Preserve
         # them only when explicitly edited, keeping ordinary archives identical.
         if self._custom_bounds is not None:
@@ -309,6 +317,7 @@ class PandaWorld:
         if (
             not _same(snap["scene"], self.scene)
             or not _same(config, self.config)
+            or config["frequency"] != self._applied[0]
             or "scoring_bounds" in snap
             or self._custom_bounds is not None
         ):
@@ -329,4 +338,6 @@ class PandaWorld:
         if target is not self:
             self.__dict__.update(vars(target))
         self.seed, self.rng = snap["seed"], rng
+        self.frequency = config["frequency"]
+        self._rates = snap.get("control_rates", [])
         return self.observe()

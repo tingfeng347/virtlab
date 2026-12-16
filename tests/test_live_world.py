@@ -120,3 +120,42 @@ def test_invalid_debug_edits_do_not_advance_or_partially_replace_state():
     assert world._session.snapshot()["pick"] == saved["pick"]
     world.restore(saved)
     assert world.snapshot() == saved
+
+
+def test_control_rate_changes_restore_each_clock_segment_exactly():
+    import json
+
+    world = PandaWorld(seed=7)
+    for hz, cycles in ((50, 7), (25, 9), (60, 13), (37, 11)):
+        world.frequency = hz
+        for _ in range(cycles):
+            world.step(world.expert())
+    saved = json.loads(json.dumps(world.snapshot()))
+    assert saved["control_rates"] == [[7, 50], [16, 25], [29, 60]]
+    restored = PandaWorld()
+    restored.restore(saved)
+    assert restored.snapshot() == saved
+    for _ in range(14):
+        assert world.step_frame(world.expert()) == restored.step_frame(restored.expert())
+    assert world.snapshot() == restored.snapshot()
+    before = restored.snapshot()
+    for bad in ([], [[1, 0]], [[7, 25]], [[41, 50]], [[7, 50], [6, 25]], [[7.5, 50]]):
+        with pytest.raises(ValueError, match="checkpoint"):
+            restored.restore({**saved, "control_rates": bad})
+        assert restored.snapshot() == before
+    restored.reset()
+    assert "control_rates" not in restored.snapshot()
+
+
+def test_rate_selection_before_a_step_does_not_add_empty_segments():
+    world = PandaWorld()
+    world.step(world.expert())
+    world.frequency = 25
+    first = world.snapshot()
+    world.frequency = 60
+    second = world.snapshot()
+    assert first["control_rates"] == second["control_rates"] == [[1, 50]]
+    world.frequency = 50
+    assert "control_rates" not in world.snapshot()
+    world.restore(second)
+    assert world.step(world.expert())["time"] == 0.038

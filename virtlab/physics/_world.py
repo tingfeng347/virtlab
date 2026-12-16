@@ -87,6 +87,10 @@ class _Checkpoint(c.Structure):
     ]
 
 
+class _RateSpan(c.Structure):
+    _fields_ = [("end_cycle", c.c_int64), ("frequency", c.c_double)]
+
+
 @lru_cache(maxsize=1)
 def _api():
     lib = _load()[0]
@@ -118,6 +122,11 @@ def _api():
         c.POINTER(_Checkpoint),
         ptr,
         c.c_int,
+    ]
+    lib.vl_panda_restore_rates.argtypes = [
+        *lib.vl_panda_restore.argtypes,
+        c.POINTER(_RateSpan),
+        c.c_size_t,
     ]
     return lib
 
@@ -301,5 +310,17 @@ class WorldSession:
             Evaluation(**saved["evaluation"])._state(),
             _vector(c.c_double * 7, saved["memory"]),
         )
-        _checked(self._lib.vl_panda_restore(self._handle, checkpoint, state.ctypes.data, state.size))
+        args = self._handle, checkpoint, state.ctypes.data, state.size
+        if "control_rates" in saved:
+            rates = saved["control_rates"]
+            if not isinstance(rates, list) or not 0 < len(rates) <= saved["cycle"]:
+                raise ValueError("Invalid rate history")
+            spans = (_RateSpan * len(rates))()
+            for index, (end, hz) in enumerate(rates):
+                if type(end) is not int or not 0 < end <= saved["cycle"] or type(hz) not in (int, float):
+                    raise ValueError("Invalid rate history")
+                spans[index] = _RateSpan(end, hz)
+            _checked(self._lib.vl_panda_restore_rates(*args, spans, len(spans)))
+        else:
+            _checked(self._lib.vl_panda_restore(*args))
         self._drive._memory = None

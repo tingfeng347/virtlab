@@ -57,6 +57,12 @@ struct Checkpoint {
     double memory[7];
 };
 
+// The control interval [previous end, end_cycle) used this frequency.
+struct RateSpan {
+    std::int64_t end_cycle;
+    double frequency;
+};
+
 // Live controls for an interactive host. Optional fields are copied during
 // the call. No edit changes the physical model or advances its clock.
 struct Edit {
@@ -143,3 +149,8 @@ VL_API int vl_panda_snapshot(const virtlab::panda::World* world, virtlab::panda:
                               double* physics, int count) noexcept;
 VL_API int vl_panda_restore(virtlab::panda::World* world, const virtlab::panda::Checkpoint* saved,
                              const double* physics, int count) noexcept;
+// The current frequency applies after the last span. The host records a span
+// only when an interactive change ends a nonempty interval.
+VL_API int vl_panda_restore_rates(virtlab::panda::World* world, const virtlab::panda::Checkpoint* saved,
+                                   const double* physics, int count,
+                                   const virtlab::panda::RateSpan* rates, std::size_t length) noexcept;
