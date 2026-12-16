@@ -98,7 +98,10 @@ Trial Session::probe() {
         std::copy_n(controller_->hand_position(data_), 3, before);
         Targets close{};
         close.mask = (1u << 0) | (1u << 7);
-        close.value[0] = 0.18;
+        // Only the import probe adapts to the joint and actuator limits.
+        // User targets still pass through strict validation in step().
+        const auto& joint = controller_->controls().channel[0];
+        close.value[0] = std::clamp(0.18, joint.lower, joint.upper);
         step(0.65, &close);
         trial.closed = controller_->opening(data_);
         double sum = 0;
