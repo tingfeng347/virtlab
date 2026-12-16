@@ -14,6 +14,16 @@ constexpr double kSampleTolerance = 1e-8;
 constexpr double kSeekTolerance = 1e-6;
 constexpr unsigned kSensors = VL_TIME | VL_JOINTS | VL_EE | VL_GRIP | VL_PICK | VL_PLACE;
 
+unsigned required_channels(int control) noexcept {
+    if (control == VL_MANUAL || control == VL_REPLAY) return 0;
+    return control == VL_IDLE ? VL_EE : VL_TIME | VL_PICK | VL_PLACE;
+}
+
+bool authorized(int control, unsigned mask) noexcept {
+    const unsigned required = required_channels(control);
+    return !required || ((mask & required) == required && !(mask & ~kSensors));
+}
+
 bool valid_action(const VlExpAction& command) noexcept {
     return std::ranges::all_of(command.xyz_gap, [](double value) { return std::isfinite(value); });
 }
@@ -143,13 +153,30 @@ struct VlExperiment {
         if (frame.control < VL_EXPERT || frame.control > VL_MANUAL) {
             if (!(frame.control == VL_REPLAY && !recording.empty())) return VL_EXP_CONTROLLER;
         }
-        if (frame.control != VL_MANUAL && frame.control != VL_REPLAY) {
-            const unsigned required = frame.control == VL_IDLE ? VL_EE : VL_TIME | VL_PICK | VL_PLACE;
-            if ((s.observations & required) != required || (s.observations & ~kSensors)) {
-                frame.observations = required & ~s.observations;
-                return VL_EXP_OBSERVATIONS;
-            }
+        if (!authorized(frame.control, s.observations)) {
+            frame.observations = required_channels(frame.control) & ~s.observations;
+            return VL_EXP_OBSERVATIONS;
         }
+        return VL_EXP_OK;
+    }
+
+    int update(const VlExpSettings& s) noexcept {
+        if (spec.kind == VL_EVALUATION) return VL_EXP_INTERVENTION;
+        if (publishing) return VL_EXP_PENDING;
+        if (spec.timeout == s.timeout && spec.interval == s.interval
+            && spec.observations == s.observations) return VL_EXP_OK;
+        if (!std::isfinite(s.timeout) || s.timeout <= 0) return VL_EXP_TIMEOUT;
+        if (!std::isfinite(s.interval) || s.interval < 0) return VL_EXP_INTERVAL;
+        if (!authorized(frame.control, s.observations)) return VL_EXP_OBSERVATIONS;
+
+        // Validate the full edit first. A replay can only last as long as
+        // the recorded tape. Manual takeover uses the task deadline instead.
+        spec.timeout = s.timeout;
+        spec.interval = s.interval;
+        spec.observations = s.observations;
+        frame.observations = s.observations & kSensors;
+        if (frame.control != VL_REPLAY) frame.duration = s.timeout;
+        frame.done = frame.time >= frame.duration - kEndTolerance;
         return VL_EXP_OK;
     }
 
@@ -242,17 +269,37 @@ VL_API int vl_experiment_sample(VlExperiment* e, const VlExpHost* host, void* ct
     return e->publish(*host, ctx, time, nullptr);
 }
 
-VL_API int vl_experiment_drive(VlExperiment* e, const VlExpHost* host, void* ctx,
-                               const VlExpAction* manual, int finish) noexcept {
+VL_API int vl_experiment_update(VlExperiment* e, const VlExpSettings* settings,
+                                VlExpFrame* state) noexcept {
+    if (!e || !settings || !state) return VL_EXP_INVALID;
+    Lease lease(e->busy);
+    if (!lease.acquired) return VL_EXP_BUSY;
+    const int status = e->update(*settings);
+    if (status == VL_EXP_OK) *state = e->frame;
+    return status;
+}
+
+VL_API int vl_experiment_drive_live(VlExperiment* e, const VlExpHost* host, void* ctx,
+                                    const VlExpAction* manual, int finish,
+                                    const VlExpSettings* settings) noexcept {
     if (!e || !host || !host->sample || !host->advance || (finish && manual)) return VL_EXP_INVALID;
     Lease lease(e->busy);
     if (!lease.acquired) return VL_EXP_BUSY;
     if (e->publishing) return VL_EXP_PENDING;
     if (e->frame.index < 0) return VL_EXP_INVALID;
+    if (settings) {
+        const int status = e->update(*settings);
+        if (status) return status;
+    }
     while (!e->frame.done) {
         VlExpAction command{};
         const int error = e->command(*host, ctx, manual, command);
         if (error) return error;
+        if (settings) {
+            const int status = e->update(*settings);
+            if (status) return status;
+            if (e->frame.done) break;
+        }
         double time = std::numeric_limits<double>::quiet_NaN();
         if (host->advance(ctx, &command, &time)) return VL_EXP_CALLBACK;
         const int status = e->publish(*host, ctx, time, &command);
@@ -260,6 +307,11 @@ VL_API int vl_experiment_drive(VlExperiment* e, const VlExpHost* host, void* ctx
         if (!finish) break;
     }
     return VL_EXP_OK;
+}
+
+VL_API int vl_experiment_drive(VlExperiment* e, const VlExpHost* host, void* ctx,
+                               const VlExpAction* manual, int finish) noexcept {
+    return vl_experiment_drive_live(e, host, ctx, manual, finish, nullptr);
 }
 
 VL_API int vl_experiment_preview(VlExperiment* e, const VlExpAction* base, VlExpAction* out) noexcept {

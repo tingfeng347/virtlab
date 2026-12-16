@@ -12,5 +12,5 @@
 #define VL_API extern "C" __attribute__((visibility("default")))
 #endif
 
-inline constexpr int VL_PLATFORM_ABI = 1;
+inline constexpr int VL_PLATFORM_ABI = 2;
 VL_API int vl_platform_abi() noexcept;
