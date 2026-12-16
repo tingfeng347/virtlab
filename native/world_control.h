@@ -14,6 +14,9 @@ struct LeastSquares {
     int (*solve)(double lambda);
 };
 
+// Standalone 7-DOF numerical provider. The transpose is row-major, 7x6.
+bool damped_step(const double* transpose, const double* error, double damping, double* delta) noexcept;
+
 struct Drive {
     const Engine& engine;
     const mjModel& model;

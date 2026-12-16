@@ -32,6 +32,41 @@ void expert(double t, const double* pick, const double* place, const double* pic
     action[3] = 0.075 * (1.0 - smooth(t, 2.45, 2.75) + smooth(t, 7.08, 7.36));
 }
 
+bool damped_step(const double* jt, const double* error, double damping, double* delta) noexcept {
+    // Cholesky factor of JJ^T + damping I. Positive damping also handles a
+    // rank-deficient Jacobian at a singular arm pose. No heap or host callback.
+    if (!(damping > 0.0) || !std::isfinite(damping)) return false;
+    double lower[6][6] = {}, y[6] = {}, x[6] = {};
+    for (int i = 0; i < 6; ++i) {
+        for (int j = 0; j <= i; ++j) {
+            double value = 0;
+            for (int k = 0; k < 7; ++k) value += jt[6 * k + i] * jt[6 * k + j];
+            if (i == j) value += damping;
+            for (int k = 0; k < j; ++k) value -= lower[i][k] * lower[j][k];
+            if (i == j) {
+                if (!(value > 0.0) || !std::isfinite(value)) return false;
+                lower[i][i] = std::sqrt(value);
+            } else {
+                lower[i][j] = value / lower[j][j];
+            }
+        }
+        double value = error[i];
+        for (int k = 0; k < i; ++k) value -= lower[i][k] * y[k];
+        y[i] = value / lower[i][i];
+    }
+    for (int i = 5; i >= 0; --i) {
+        double value = y[i];
+        for (int k = i + 1; k < 6; ++k) value -= lower[k][i] * x[k];
+        x[i] = value / lower[i][i];
+    }
+    for (int i = 0; i < 7; ++i) {
+        delta[i] = 0;
+        for (int k = 0; k < 6; ++k) delta[i] += jt[6 * i + k] * x[k];
+        if (!std::isfinite(delta[i])) return false;
+    }
+    return true;
+}
+
 int Drive::bind() noexcept {
     auto id = [&](int kind, const char* name) { return engine.name_to_id(&model, kind, name); };
     site = id(mjOBJ_SITE, "tcp");
@@ -79,6 +114,10 @@ int Drive::initialize(mjData& data, const double* action) noexcept {
 int Drive::solve(const double* action, int iterations) noexcept {
     for (int i = 0; i < 4; ++i)
         if (!std::isfinite(action[i])) return -2;
+    double local_jt[42], local_error[6], local_delta[7];
+    double* jt = solver.solve ? solver.transpose : local_jt;
+    double* e = solver.solve ? solver.error : local_error;
+    double* correction = solver.solve ? solver.delta : local_delta;
     double target[7];
     std::copy_n(memory, 7, target);
     for (int step = 0; step < iterations; ++step) {
@@ -89,7 +128,6 @@ int Drive::solve(const double* action, int iterations) noexcept {
         // from the hand frame and align its axes with [+Y, +X, -Z].
         const double* rot = scratch.xmat + 9 * hand;
         double pos[3];
-        double* e = solver.error;
         for (int i = 0; i < 3; ++i) {
             pos[i] = scratch.xpos[3 * hand + i] + 0.103 * rot[3 * i + 2];
             e[i] = action[i] - pos[i];
@@ -103,12 +141,15 @@ int Drive::solve(const double* action, int iterations) noexcept {
         engine.jac(&model, &scratch, jacobian, jacobian + 3 * model.nv, pos, hand);
         for (int i = 0; i < 7; ++i)
             for (int j = 0; j < 6; ++j)
-                solver.transpose[6 * i + j] = jacobian[j * model.nv + v[i]];
-        if (solver.solve(2e-5) != 0) return -7;
+                jt[6 * i + j] = jacobian[j * model.nv + v[i]];
+        constexpr double damping = 2e-5;
+        const bool solved = solver.solve ? solver.solve(damping) == 0
+                                         : damped_step(jt, e, damping, correction);
+        if (!solved) return -7;
         for (int i = 0; i < 7; ++i) {
-            if (!std::isfinite(solver.delta[i])) return -7;
+            if (!std::isfinite(correction[i])) return -7;
             const double* bounds = model.jnt_range + 2 * joint[i];
-            const double delta = std::clamp(solver.delta[i], -0.12, 0.12);
+            const double delta = std::clamp(correction[i], -0.12, 0.12);
             target[i] = std::clamp(target[i] + delta, bounds[0], bounds[1]);
         }
     }
@@ -142,7 +183,11 @@ VL_API void vl_panda_expert(double t, const double* pick, const double* place, c
 
 VL_API int vl_panda_drive(const virtlab::Engine* engine, const mjModel* model, mjData* scratch,
                           double* jacobian, const LeastSquares* solver, Drive** out) noexcept {
-    auto* drive = new (std::nothrow) Drive{*engine, *model, *scratch, jacobian, *solver};
+    if (!engine || !model || !scratch || !jacobian || !out) return -1;
+    if (solver && (!solver->solve || !solver->transpose || !solver->error || !solver->delta)) return -1;
+    auto* drive = new (std::nothrow) Drive{
+        *engine, *model, *scratch, jacobian, solver ? *solver : LeastSquares{}};
+
     if (!drive) return -8;
     if (int status = drive->bind()) {
         delete drive;
