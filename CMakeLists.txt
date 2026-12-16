@@ -44,3 +44,13 @@ if(BUILD_TESTING)
         add_test(NAME ${test_name} COMMAND ${test_name})
     endforeach()
 endif()
+
+# Optional: run the C++ host against the real MuJoCo shared library and a
+# compiled Panda tabletop. Neither Qt nor Python is linked into this program.
+set(MUJOCO_LIBRARY "" CACHE FILEPATH "MuJoCo shared library")
+set(VIRTLAB_TEST_SCENE "" CACHE FILEPATH "Compiled default Panda scene (.mjb)")
+if(BUILD_TESTING AND MUJOCO_LIBRARY AND VIRTLAB_TEST_SCENE)
+    add_executable(native_panda tests/integration/native_panda.cpp)
+    target_link_libraries(native_panda PRIVATE virtlab_core ${CMAKE_DL_LIBS})
+    add_test(NAME native_panda COMMAND native_panda "${MUJOCO_LIBRARY}" "${VIRTLAB_TEST_SCENE}")
+endif()
