@@ -34,6 +34,22 @@ class _Layout(c.Structure):
     ]
 
 
+class _Edit(c.Structure):
+    _fields_ = [
+        ("frequency", c.c_double),
+        ("stable_time", c.c_double),
+        ("timeout", c.c_double),
+        ("release_in_bin", c.c_int),
+        ("bounds", c.POINTER(_Geometry)),
+        ("single_bin_bounds", c.c_int),
+        ("pick", c.POINTER(c.c_double)),
+        ("place", c.POINTER(c.c_double)),
+        ("action", c.POINTER(c.c_double)),
+        ("evaluation", c.POINTER(_Task)),
+        ("memory", c.POINTER(c.c_double)),
+    ]
+
+
 class _Observation(c.Structure):
     _fields_ = [
         ("time", c.c_double),
@@ -88,6 +104,7 @@ def _api():
     lib.vl_panda_world_delete.argtypes = [ptr]
     lib.vl_panda_world_delete.restype = None
     lib.vl_panda_reset.argtypes = [ptr, c.POINTER(_Parameters), c.POINTER(_Layout), _Vec4]
+    lib.vl_panda_edit.argtypes = [ptr, c.POINTER(_Edit)]
     lib.vl_panda_cycle.argtypes = [ptr]
     lib.vl_panda_cycle.restype = c.c_int64
     lib.vl_panda_observe.argtypes = [ptr, c.POINTER(_Observation)]
@@ -167,6 +184,30 @@ class WorldSession:
         else:
             status = self._lib.vl_panda_reset(self._handle, params, layout, noise)
         self._drive._check(status)
+        self._drive._memory = None
+
+    def edit(self, rules, *, bounds=None, pick=None, place=None, action=None, evaluation=None):
+        edit = _Edit(*rules)
+        if bounds is not None:
+            cube, box = bounds
+            if cube.shape != (3,) or box.shape != (3,):
+                raise ValueError("Invalid cube or bin geometry")
+            edit.bounds = c.pointer(_Geometry(cube, box))
+            edit.single_bin_bounds = box.dtype.type is np.float32
+        if pick is not None:
+            edit.pick = _vector(_Vec3, pick)
+        if place is not None:
+            edit.place = _vector(_Vec3, place)
+        if action is not None:
+            edit.action = _vector(_Vec4, action)
+        if evaluation is not None:
+            edit.evaluation = c.pointer(evaluation._state())
+        memory = self._drive._memory
+        if memory is not None:
+            if memory.shape != (7,):
+                raise ValueError("Invalid controller state")
+            edit.memory = _vector(c.c_double * 7, memory)
+        _checked(self._lib.vl_panda_edit(self._handle, edit))
 
     @property
     def cycle(self):
@@ -190,6 +231,7 @@ class WorldSession:
         self._drive._check(
             self._lib.vl_panda_step(self._handle, command.ctypes.data, command.size, output)
         )
+        self._drive._memory = None
         return output
 
     def frame(self, action=None):
@@ -208,6 +250,8 @@ class WorldSession:
                     len(self._pairs),
                 )
             )
+            if command is not None:
+                self._drive._memory = None
             if count <= len(self._pairs):
                 break
             # A dense contact patch can exceed the reusable buffer. Re-read
@@ -258,3 +302,4 @@ class WorldSession:
             _vector(c.c_double * 7, saved["memory"]),
         )
         _checked(self._lib.vl_panda_restore(self._handle, checkpoint, state.ctypes.data, state.size))
+        self._drive._memory = None

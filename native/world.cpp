@@ -254,6 +254,36 @@ VL_API int vl_panda_reset_mixed(World* world, const Parameters* config, const La
     return world->reset(*config, *layout, noise, precision);
 }
 
+VL_API int vl_panda_edit(World* world, const Edit* edit) noexcept {
+    if (!world || !world->ready || !edit) return -1;
+    auto config = world->config;
+    config.frequency = edit->frequency;
+    config.stable_time = edit->stable_time;
+    config.timeout = edit->timeout;
+    config.release_in_bin = edit->release_in_bin;
+    if (!config.valid()) return -9;
+    if (edit->bounds && !valid_geometry(*edit->bounds)) return -13;
+
+    auto state = world->state;
+    if (edit->pick) std::copy_n(edit->pick, 3, state.pick);
+    if (edit->place) std::copy_n(edit->place, 3, state.place);
+    if (edit->action) std::copy_n(edit->action, 4, state.action);
+    if (edit->evaluation) state.evaluation = *edit->evaluation;
+    if (!finite(state.pick) || !finite(state.place) || !finite(state.action)) return -2;
+    if (!valid_task(state.evaluation)) return -12;
+    if (edit->memory && !std::all_of(edit->memory, edit->memory + 7,
+                                     [](double x) { return std::isfinite(x); })) return -12;
+
+    world->config = config;
+    world->state = state;
+    if (edit->memory) std::copy_n(edit->memory, 7, world->drive.memory);
+    if (edit->bounds) {
+        world->geometry = *edit->bounds;
+        world->single_bin_bounds = edit->single_bin_bounds != 0;
+    }
+    return 0;
+}
+
 VL_API std::int64_t vl_panda_cycle(const World* world) noexcept {
     return world && world->ready ? world->state.cycle : -1;
 }

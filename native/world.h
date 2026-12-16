@@ -57,6 +57,20 @@ struct Checkpoint {
     double memory[7];
 };
 
+// Live controls for an interactive host. Optional fields are copied during
+// the call. No edit changes the physical model or advances its clock.
+struct Edit {
+    double frequency, stable_time, timeout;
+    int release_in_bin;
+    const Geometry* bounds;
+    int single_bin_bounds;
+    const double* pick;    // 3
+    const double* place;   // 3
+    const double* action;  // 4
+    const Evaluation* evaluation;
+    const double* memory;  // 7
+};
+
 }  // namespace virtlab::panda
 
 // All pointers are borrowed for the duration of a call unless marked otherwise.
@@ -101,6 +115,9 @@ VL_API int vl_panda_reset(virtlab::panda::World* world, const virtlab::panda::Pa
 VL_API int vl_panda_reset_mixed(virtlab::panda::World* world, const virtlab::panda::Parameters* config,
                                 const virtlab::panda::Layout* layout, const double* noise,
                                 unsigned precision) noexcept;
+// Reject the whole edit if any field is invalid. Use before an observation,
+// step or checkpoint, outside an active step. Official trials keep fixed rules.
+VL_API int vl_panda_edit(virtlab::panda::World* world, const virtlab::panda::Edit* edit) noexcept;
 VL_API std::int64_t vl_panda_cycle(const virtlab::panda::World* world) noexcept;
 VL_API void vl_panda_observe(const virtlab::panda::World* world,
                              virtlab::panda::Observation* result) noexcept;

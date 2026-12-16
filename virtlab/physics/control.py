@@ -95,6 +95,8 @@ class PandaDrive:
 
     def __init__(self, model):
         self.model = model
+        self._memory = None
+        self._frozen = False
         self.scratch = mj.MjData(model)
         self.jac = np.empty((6, model.nv))
         self._solver = _LeastSquares()
@@ -120,16 +122,29 @@ class PandaDrive:
 
     @property
     def memory(self):
-        result = np.empty(7)
-        self._lib.vl_panda_drive_memory(self._handle, result.ctypes.data, False)
-        return result
+        if self._memory is None:
+            result = np.empty(7)
+            self._lib.vl_panda_drive_memory(self._handle, result.ctypes.data, False)
+            if self._frozen:
+                return result
+            self._memory = result
+        return self._memory
 
     @memory.setter
     def memory(self, values):
+        if self._frozen:
+            raise PermissionError("Cannot change controller state during evaluation")
         array = np.ascontiguousarray(values, dtype=np.float64)
         if array.shape != (7,) or not np.isfinite(array).all():
             raise ValueError("Invalid controller state")
         self._lib.vl_panda_drive_memory(self._handle, array.ctypes.data, True)
+        self._memory = array
+
+    def _commit_memory(self):
+        # The next solve replaces the array. Until then, callers can tune it
+        # in place, without acquiring a raw pointer into the C++ controller.
+        if self._memory is not None:
+            self.memory = self._memory
 
     def _data(self, data):
         if data.model._address != self.model._address:
@@ -140,16 +155,21 @@ class PandaDrive:
         self._check(
             self._lib.vl_panda_initialize(self._handle, self._data(data), _vector(_Vec4, action))
         )
+        self._memory = None
 
     def solve(self, action, iterations=4):
+        self._commit_memory()
         self._check(self._lib.vl_panda_solve(self._handle, _vector(_Vec4, action), iterations))
+        self._memory = None
         return self.memory
 
     def command(self, data, action):
         ctrl = np.empty(self.model.nu)
+        self._commit_memory()
         self._check(
             self._lib.vl_panda_command(
                 self._handle, self._data(data), _vector(_Vec4, action), ctrl.ctypes.data
             )
         )
+        self._memory = None
         return ctrl

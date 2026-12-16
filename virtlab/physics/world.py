@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from copy import deepcopy
+from functools import cached_property
 from pathlib import Path
 
 import mujoco as mj
@@ -90,11 +91,14 @@ def _parameters(config):
 
 
 class PandaWorld:
+    _views = frozenset(("action", "pick", "place", "evaluation", "half_cube", "half_bin"))
+
     def __init__(self, scene=None, seed=0, config=None, model_path=None):
         self.path = Path(model_path or PANDA)
         self.seed = 0
         self.scene = None
         self.config = deepcopy(DEFAULT_CONFIG)
+        self._frozen = None
         self.reset(seed=seed, scene=scene, config=config)
 
     @property
@@ -102,6 +106,8 @@ class PandaWorld:
         return round(self.data.time, 12)
 
     def reset(self, seed=None, scene=None, config=None):
+        if self._frozen is not None:
+            raise PermissionError("Cannot reset a running evaluation")
         next_config = _parameters(config if config is not None else self.config)
         new_scene = deepcopy(scene if scene is not None else self.scene or default_scene())
         if not {"table", "panda", "cube", "bin", "camera"}.issubset(new_scene):
@@ -123,69 +129,152 @@ class PandaWorld:
             self._session.reset(next_config, new_scene, half_cube, half_bin, rng)
         self.seed, self.rng = next_seed, rng
         self.scene, self.config = new_scene, next_config
-        self.half_cube, self.half_bin = half_cube, half_bin
+        self._half_sizes = half_cube, half_bin
+        self._custom_bounds = None
         self.frequency = self.config["frequency"]
+        self._applied = self._rules()
+        self._discard_views()
         return self.observe()
+
+    def _freeze_evaluation(self):
+        self._frozen = deepcopy((self.config, self.scene))
+        self.drive._frozen = True
+
+    def _rules(self):
+        config = self.config
+        if type(config["release_in_bin"]) is not bool:
+            raise ValueError("Invalid release rule")
+        return self.frequency, config["stable_time"], config["timeout"], config["release_in_bin"]
+
+    def _discard_views(self):
+        for key in self._views:
+            vars(self).pop(key, None)
+
+    def _sync(self):
+        # Most callers never request mutable diagnostics. Keep their steps
+        # entirely on the existing path unless an interactive edit is possible.
+        if self._frozen is not None:
+            return
+        rules = self._rules()
+        views = vars(self)
+        if (
+            self._applied == rules
+            and self.drive._memory is None
+            and views.keys().isdisjoint(self._views)
+        ):
+            return
+        bounds = None
+        if "half_cube" in views or "half_bin" in views:
+            bounds = np.asarray(self.half_cube), np.asarray(self.half_bin)
+        self._session.edit(
+            rules,
+            bounds=bounds,
+            pick=views.get("pick"),
+            place=views.get("place"),
+            action=views.get("action"),
+            evaluation=views.get("evaluation"),
+        )
+        if bounds is not None:
+            self._custom_bounds = None if _same(bounds, self._half_sizes) else bounds
+        if rules[0] != self._applied[0]:
+            self.config["frequency"] = self.frequency
+        self._applied = rules
+
+    def _advanced(self):
+        # Old scripts retain a live evaluator, but a step replaces the action.
+        vars(self).pop("action", None)
+        if "evaluation" in vars(self):
+            vars(self.evaluation).update(self._session.score()[0])
 
     @property
     def cycle(self):
         return self._session.cycle
 
-    @property
+    @cached_property
+    def half_cube(self):
+        return self._half_sizes[0].copy()
+
+    @cached_property
+    def half_bin(self):
+        return self._half_sizes[1].copy()
+
+    @cached_property
     def action(self):
         return list(self._session.observe().action)
 
-    @property
+    @cached_property
     def pick(self):
         return list(self._session.observe().pick)
 
-    @property
+    @cached_property
     def place(self):
         return list(self._session.observe().place)
 
-    @property
+    @cached_property
     def evaluation(self):
         return Evaluation(**self._session.score()[0])
 
     def observe(self):
+        self._sync()
         return self._session.observe().record()
 
     def expert(self):
-        return expert_action(self.observe(), self.config["pick_offset"], self.config["place_offset"])
+        config = self._frozen[0] if self._frozen else self.config
+        return expert_action(self.observe(), config["pick_offset"], config["place_offset"])
 
     def step(self, action):
-        return self._session.step(action).record()
+        self._sync()
+        result = self._session.step(action)
+        self._advanced()
+        return result.record()
 
     def score(self):
+        self._sync()
         task, reason = self._session.score()
         del task["release_valid"]
         return dict(task, success=reason == "success", reason=reason)
 
     def frame(self):
+        self._sync()
         return self._session.frame()
 
     def step_frame(self, action):
         """Advance one control interval and return a complete, independently owned frame."""
         if action is None:
             raise ValueError("Expected XYZ and gripper gap in metres")
-        return self._session.frame(action)
+        self._sync()
+        result = self._session.frame(action)
+        self._advanced()
+        return result
 
     def snapshot(self):
-        return deepcopy(
-            dict(
-                version=2,
-                engine=mj.mj_versionString(),
-                model=self.model_digest,
-                scene=self.scene,
-                seed=self.seed,
-                config=self.config,
-                rng=self.rng.bit_generator.state,
-                **self._session.snapshot(),
-            )
+        self._sync()
+        config, scene = self._frozen or (self.config, self.scene)
+        state = dict(
+            version=2,
+            engine=mj.mj_versionString(),
+            model=self.model_digest,
+            scene=scene,
+            seed=self.seed,
+            config=config,
+            rng=self.rng.bit_generator.state,
+            **self._session.snapshot(),
         )
+        # Interactive scoring bounds do not modify the physical mesh. Preserve
+        # them only when explicitly edited, keeping ordinary archives identical.
+        if self._custom_bounds is not None:
+            cube, box = self._custom_bounds
+            state["scoring_bounds"] = {
+                "cube": cube.tolist(),
+                "bin": box.tolist(),
+                "single_bin": box.dtype.type is np.float32,
+            }
+        return deepcopy(state)
 
     def restore(self, snapshot):
         """Reject partial or incompatible state without resetting the current run."""
+        if self._frozen is not None:
+            raise PermissionError("Cannot restore over a running evaluation")
         try:
             return self._restore(deepcopy(snapshot))
         except (ValueError, TypeError, KeyError, IndexError, OverflowError, AttributeError) as exc:
@@ -217,11 +306,26 @@ class PandaWorld:
         config = _parameters(snap["config"])
         target = self
         # Recompile only when the frozen task differs from the active task.
-        if not _same(snap["scene"], self.scene) or not _same(config, self.config):
+        if (
+            not _same(snap["scene"], self.scene)
+            or not _same(config, self.config)
+            or "scoring_bounds" in snap
+            or self._custom_bounds is not None
+        ):
             target = PandaWorld(snap["scene"], snap["seed"], config, self.path)
             if target.model_digest != snap["model"]:
                 raise ValueError("robot asset changed")
+            if "scoring_bounds" in snap:
+                bounds = snap["scoring_bounds"]
+                if type(bounds["single_bin"]) is not bool:
+                    raise ValueError("Invalid scoring precision")
+                target.half_cube = np.asarray(bounds["cube"], dtype=float)
+                target.half_bin = np.asarray(
+                    bounds["bin"], dtype=np.float32 if bounds["single_bin"] else float
+                )
+                target._sync()
         target._session.restore(snap)
+        self._discard_views()
         if target is not self:
             self.__dict__.update(vars(target))
         self.seed, self.rng = snap["seed"], rng
