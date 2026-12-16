@@ -50,13 +50,14 @@ def test_rights_and_separation(p):
         p.annotate(d, segments=[{"label": "移动", "start": 0.65, "end": 1.1}])
 
 
-def test_estimated_inertia_roundtrip_preserves_manual_override(p):
+@pytest.mark.parametrize("missing", [None, 0, 0.0])
+def test_estimated_inertia_roundtrip_preserves_manual_override(p, missing):
     from virtlab.agent import Tools
     from virtlab.runs import make_world
 
     modeler = Tools(p, "modeler", writes=True)
     scene = modeler.call("scene", {})
-    scene["cube"].update(mass=None, inertia=None, friction=None)
+    scene["cube"].update(mass=missing, inertia=missing, friction=None)
     proposal = modeler.call("repair", {"scene": scene})
     assert not proposal["errors"]
     estimates = proposal["estimates"]
@@ -73,6 +74,14 @@ def test_estimated_inertia_roundtrip_preserves_manual_override(p):
     with pytest.raises(Conflict):
         modeler.call("apply", {"changes": estimates, "base": 3})
     assert p.state()["scene"]["cube"]["inertia"] == manual
+
+
+def test_repair_does_not_replace_an_invalid_inertia_vector(p):
+    scene = p.state()["scene"]
+    scene["cube"]["inertia"] = [0, 0, 0]
+    fixed, changes = repair(scene)
+    assert fixed == scene and not changes
+    assert validate(fixed) == ["cube · inertia"]
 
 
 @pytest.mark.parametrize(

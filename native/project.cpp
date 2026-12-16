@@ -206,7 +206,9 @@ Json repair(Json scene) {
             patch["mass"] = size[0] * size[1] * size[2] * 1000.0;
         }
         if (!item.contains("friction") || item.at("friction").is_null()) patch["friction"] = 0.6;
-        if (item.contains("inertia") && item.at("inertia").empty()) {
+        // Legacy modelling inputs use a scalar zero for missing inertia.
+        const auto inertia = item.find("inertia");
+        if (inertia != item.end() && (inertia->empty() || *inertia == 0)) {
             const auto [a, b, c] = vector3(item, "size");
             const auto mass = (patch.contains("mass") ? patch : item).at("mass").get<double>();
             patch["inertia"] = {mass * (b * b + c * c) / 12, mass * (a * a + c * c) / 12,
