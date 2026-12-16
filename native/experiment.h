@@ -95,6 +95,11 @@ VL_API int vl_experiment_open(const VlExpSpec*, const VlExpBranch*, VlExperiment
 VL_API void vl_experiment_close(VlExperiment*) noexcept;
 VL_API int vl_experiment_can_fork(double time, double timeout, double recorded_until,
                                   int recorded, int manual) noexcept;
+// Seek exactly as a branch would. Without a cursor, return the first usable
+// checkpoint so an archive can test whether any live takeover is possible.
+VL_API int vl_experiment_checkpoint(const VlExpCheckpoint* points, std::size_t count,
+                                    std::int64_t frames, const double* at,
+                                    VlExpCheckpoint* out) noexcept;
 // The start sample or a failed publication may be supplied without re-stepping.
 VL_API int vl_experiment_sample(VlExperiment*, const VlExpHost*, void* context, double time) noexcept;
 // One requested step or a full unattended run. The native driver synchronously

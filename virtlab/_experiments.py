@@ -213,6 +213,13 @@ def _api():
         c.c_int,
         c.c_int,
     ]
+    lib.vl_experiment_checkpoint.argtypes = [
+        c.POINTER(_Checkpoint),
+        c.c_size_t,
+        c.c_int64,
+        c.POINTER(c.c_double),
+        c.POINTER(_Checkpoint),
+    ]
     host = [handle, c.POINTER(_Callbacks), c.py_object]
     lib.vl_experiment_sample.argtypes = [*host, c.c_double]
     lib.vl_experiment_drive.argtypes = [*host, c.POINTER(_Action), c.c_int]
@@ -231,6 +238,31 @@ def _api():
     ]
     lib.vl_experiment_rollout.restype = c.c_int64
     return lib
+
+
+def _checkpoints(run):
+    frames, points = run["frames"], run["checkpoints"]
+    result = (_Checkpoint * len(points))()
+    for n, (key, cp) in enumerate(points.items()):
+        i = int(key)
+        if not 0 <= i < len(frames) or str(i) != key:
+            _check(-7)
+        result[n] = _Checkpoint(
+            i, cp["time"], frames[i]["time"], bool(cp.get("state") and cp.get("control"))
+        )
+    return result
+
+
+def branch_checkpoint(run, at=None):
+    """Query the native seek rule, or the earliest usable checkpoint without a cursor."""
+    points = _checkpoints(run)
+    out = _Checkpoint()
+    cursor = None if at is None else c.c_double(at)
+    status = _api().vl_experiment_checkpoint(points, len(points), len(run["frames"]), cursor, out)
+    if status == -6:
+        return None
+    _check(status)
+    return out.time
 
 
 def can_branch_at(run, time, *, manual):
@@ -320,18 +352,8 @@ class Experiment:
     def fork(cls, parent, definition, at, offset, manual):
         if len(offset) != 2:
             _check(-9)
-        frames, points = parent["frames"], parent["checkpoints"]
-        checkpoints = (_Checkpoint * len(points))()
-        for n, (key, cp) in enumerate(points.items()):
-            i = int(key)
-            if not 0 <= i < len(frames):
-                _check(-7)
-            checkpoints[n] = _Checkpoint(
-                i,
-                cp["time"],
-                frames[i]["time"],
-                "state" in cp and bool(cp.get("control")),
-            )
+        frames = parent["frames"]
+        checkpoints = _checkpoints(parent)
         # Read legacy post_offset once. Preserve the original JSON number types
         # when serializing history, including integer zero in pre-existing runs.
         history = list(definition.get("offset_history", []))
@@ -354,7 +376,7 @@ class Experiment:
             manual,
             len(frames),
             checkpoints,
-            len(points),
+            len(checkpoints),
             changes,
             len(history),
             replay,

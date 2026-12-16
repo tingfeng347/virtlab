@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import bundle_limits, compute
+from ._experiments import branch_checkpoint, can_branch_at
 from ._project import command
 from .dependencies import MissingModel, asset_path, model_source
 from .jobs import ACTIVE, folder, jobs, metrics, verified_policy, verify_initial
@@ -506,6 +507,15 @@ def resume_status(project, task):
         return "blocked", prefix + (str(error) or type(error).__name__)
 
 
+def _branch_available(run):
+    try:
+        time = branch_checkpoint(run)
+        return time is not None and can_branch_at(run, time, manual=True)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        # A viewable legacy recording can have an incomplete checkpoint index.
+        return False
+
+
 def capabilities(project):
     """Report dependency failures per recording, not globally across scene revisions."""
     missing = {}
@@ -532,12 +542,12 @@ def capabilities(project):
     for row in project.runs():
         d = row["definition"]
         playback = available(d["state"]["robot"])
-        checkpoints = project.run(row["id"])["checkpoints"]
+        run = project.run(row["id"])
         branch = (
             playback
             and d.get("env", {}).get("mujoco") == environment()["mujoco"]
             and row["kind"] != "robot"
-            and any(cp.get("control") and cp.get("state") for cp in checkpoints.values())
+            and _branch_available(run)
         )
         report = {"id": row["id"], "playback": playback, "branch": branch}
         if d.get("policy"):
