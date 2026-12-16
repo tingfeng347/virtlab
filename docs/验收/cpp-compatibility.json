@@ -16,8 +16,8 @@
       "runtime_sha256": "2974c1da2ab41e800180fc0008fe76f30b5a888fdd58b1de5fe19e8576f98161"
     },
     "current": {
-      "python_sha256": "b2b4c6a391dc3d9339f77a0cbb6d20fd2699dd3bc34d49d0363afc6d1830c439",
-      "runtime_sha256": "93f3a562b303ad44f026d5b4dace26b326a1448ec085c1762b6a0100ec5d91ec"
+      "python_sha256": "ea970c6ba7a4f5f9b465d796b240a96552767f256c81768a929c8a9fdecf8465",
+      "runtime_sha256": "6cd9d66b3a44e027719890b1943bc97a714e135b9e98930673c78173bae7c984"
     }
   },
   "baseline_sha256": {

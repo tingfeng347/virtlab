@@ -19,11 +19,13 @@ struct Trace {
     bool fail_capture = false;
     bool stall = false;
     VlExperiment* reenter = nullptr;
+    VlExpSettings* settings = nullptr;
 };
 
 int policy(void* user, std::int64_t index, VlExpAction* action) {
     auto& t = *static_cast<Trace*>(user);
     ++t.policy_calls;
+    if (t.settings && index == 1) *t.settings = {0.1, 0.06, kAllowed};
     *action = {{0, 0, 0.1, 0.08}};
     return index < 0;
 }
@@ -114,6 +116,39 @@ void control_boundaries() {
     t.stall = true;
     external.xyz_gap[1] = 2;
     assert(vl_experiment_drive(manual.get(), &callbacks, &t, &external, 0) == VL_EXP_CLOCK);
+}
+
+void editable_sessions() {
+    auto e = open({1.0, 0.04, VL_DEBUG, VL_EXPERT, kAllowed | VL_EE, 0});
+    Trace t;
+    assert(!vl_experiment_sample(e.get(), &callbacks, &t, 0));
+    VlExpFrame state{};
+    VlExpSettings settings{1.0, 0.04, kAllowed | VL_EE};
+    t.settings = &settings;
+    assert(!vl_experiment_drive_live(e.get(), &callbacks, &t, nullptr, 1, &settings));
+    assert(t.samples.size() == 6 && t.samples.back().done);
+    assert(t.samples[1].observations == (kAllowed | VL_EE));
+    assert(t.samples[2].observations == kAllowed && t.samples[2].checkpoint);
+    assert(!t.samples[4].checkpoint && t.samples[5].checkpoint);
+    // Invalid edits cannot reopen a finished session or move a saved deadline.
+    settings = {0.4, kNan, kAllowed};
+    assert(vl_experiment_update(e.get(), &settings, &state) == VL_EXP_INTERVAL);
+    settings = {0.4, 0.02, VL_TIME};
+    assert(vl_experiment_update(e.get(), &settings, &state) == VL_EXP_OBSERVATIONS);
+    settings = {kNan, 0.02, kAllowed};
+    assert(vl_experiment_update(e.get(), &settings, &state) == VL_EXP_TIMEOUT);
+    assert(!vl_experiment_drive(e.get(), &callbacks, &t, nullptr, 1));
+    assert(t.samples.size() == 6);
+    settings = {0.2, 0.02, kAllowed};
+    assert(!vl_experiment_update(e.get(), &settings, &state));
+    assert(!state.done && state.index == 5 && std::abs(state.next_checkpoint - 0.16) < 1e-9);
+    assert(!vl_experiment_drive(e.get(), &callbacks, &t, nullptr, 1));
+    assert(t.samples.size() == 11 && t.samples.back().done);
+    auto fixed = open({1, 0.04, VL_EVALUATION, VL_EXPERT, kAllowed, 0});
+    assert(!vl_experiment_sample(fixed.get(), &callbacks, &t, 0));
+    assert(vl_experiment_update(fixed.get(), &settings, &state) == VL_EXP_INTERVENTION);
+    assert(vl_experiment_drive_live(fixed.get(), &callbacks, &t, nullptr, 1, &settings)
+           == VL_EXP_INTERVENTION);
 }
 
 void branches() {
@@ -252,6 +287,7 @@ int main() {
     vl_experiment_close(nullptr);
     clock_and_recovery();
     control_boundaries();
+    editable_sessions();
     branches();
     timed_stand();
     rollout_budget();

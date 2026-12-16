@@ -16,7 +16,7 @@ def library() -> ctypes.CDLL:
         runtime = ctypes.CDLL(str(path))
         runtime.vl_platform_abi.argtypes = []
         runtime.vl_platform_abi.restype = ctypes.c_int
-        if runtime.vl_platform_abi() != 1:
+        if runtime.vl_platform_abi() != 2:
             raise RuntimeError("Incompatible VirtLab ABI. Rebuild with python scripts/build_native.py")
     except (AttributeError, OSError) as exc:
         raise RuntimeError(

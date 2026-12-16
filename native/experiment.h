@@ -48,6 +48,13 @@ struct VlExpSpec {
     int intervention;  // A live intervention or a non-zero scripted offset.
 };
 
+// Only these settings may change after a non-evaluation session opens.
+struct VlExpSettings {
+    double timeout;
+    double interval;
+    unsigned observations;
+};
+
 struct VlExpFrame {
     std::int64_t index;
     double time;
@@ -102,10 +109,17 @@ VL_API int vl_experiment_checkpoint(const VlExpCheckpoint* points, std::size_t c
                                     VlExpCheckpoint* out) noexcept;
 // The start sample or a failed publication may be supplied without re-stepping.
 VL_API int vl_experiment_sample(VlExperiment*, const VlExpHost*, void* context, double time) noexcept;
+// Keep the next scheduled checkpoint. Its successor uses the new interval.
+VL_API int vl_experiment_update(VlExperiment*, const VlExpSettings*, VlExpFrame* state) noexcept;
 // One requested step or a full unattended run. The native driver synchronously
 // selects each input, calls the physics host, and publishes the resulting frame.
 VL_API int vl_experiment_drive(VlExperiment*, const VlExpHost*, void* context,
                                const VlExpAction* manual, int finish) noexcept;
+// A synchronous policy may edit the borrowed settings during its callback.
+// Validate those edits before advancing. The pointer is not retained.
+VL_API int vl_experiment_drive_live(VlExperiment*, const VlExpHost*, void* context,
+                                    const VlExpAction* manual, int finish,
+                                    const VlExpSettings*) noexcept;
 // Resolve the archive controller's outgoing action without advancing the clock.
 VL_API int vl_experiment_preview(VlExperiment*, const VlExpAction* base, VlExpAction* out) noexcept;
 // Return the number of expert segments, or a negative error. Storage holds the

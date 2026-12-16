@@ -345,11 +345,13 @@ class Tools:
                 raise PermissionError(method)
             rid = args["run"]
             row = project.run(rid)
-            allowed = set(row["definition"]["state"]["protocol"]["observations"]) & set(OBSERVATIONS)
+            # Later grants cannot expose raw channels withheld at capture time.
+            obs = row["frames"][int(args["index"])].get("obs", {})
+            protocol = row["definition"]["state"]["protocol"]
+            allowed = set(OBSERVATIONS).intersection(protocol["observations"], obs)
             keys = set(args.get("keys", allowed))
             if keys - allowed:
                 raise PermissionError("Observation denied")
-            obs = row["frames"][int(args["index"])]["obs"]
             return {k: obs[k] for k in sorted(keys)}
         if self.role == "modeler":
             if method == "scene":
