@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <new>
 
 namespace virtlab::panda {
@@ -46,6 +47,7 @@ struct World {
     Parameters config{};
     Geometry geometry{};
     State state{};
+    bool ready{};
 
     void position(int body, const double* xyz) noexcept {
         std::copy_n(xyz, 3, model.body_pos + 3 * body);
@@ -71,22 +73,62 @@ struct World {
             output[i] = camera[i] + pixel * (camera[2] - z) / focal;
         }
         output[2] = z;
-        return true;
+        return std::isfinite(output[0]) && std::isfinite(output[1]) && std::isfinite(z);
     }
 
     int reset(const Parameters& params, const Layout& scene, const double* noise) noexcept {
         if (!params.valid()) return -9;
-        if (!finite(scene.cube) || !finite(scene.bin) || !finite(scene.geometry.half_cube) ||
-            !finite(scene.geometry.half_bin) || !std::isfinite(scene.table_top)) return -2;
+        if (!finite(scene.cube) || !finite(scene.bin) || !std::isfinite(scene.table_top) ||
+            !std::all_of(noise, noise + 4, [](double v) { return std::isfinite(v); })) return -2;
+        if (!valid_geometry(scene.geometry)) return -13;
+        if (!ready) return start(params, scene, noise);
+
+        // The scene can reuse the existing model, yet still fail after setConst
+        // (e.g. a marker behind the camera or an unavailable numeric provider).
+        // Save both the integration state and the mutable parts of the layout.
+        const int size = vl_state_size(&drive.engine, &model);
+        if (size <= 0) return -1;
+        std::unique_ptr<double[]> physics(new (std::nothrow) double[size]);
+        if (!physics) return -8;
+        if (int status = vl_capture(&drive.engine, &model, &data, physics.get(), size)) return status;
+        const Parameters previous_config = config;
+        const Geometry previous_geometry = geometry;
+        const State previous_state = state;
+        const auto previous_events = *events;
+        const double previous_work = *work;
+        double previous_cube[3], previous_bin[3], previous_memory[7];
+        std::copy_n(model.body_pos + 3 * cube, 3, previous_cube);
+        std::copy_n(model.body_pos + 3 * bin, 3, previous_bin);
+        std::copy_n(drive.memory, 7, previous_memory);
+
+        ready = false;
+        const int status = start(params, scene, noise);
+        if (status == 0) return 0;
+        configure(previous_config, previous_geometry, previous_cube, previous_bin);
+        if (int error = vl_restore(&drive.engine, &model, &data, physics.get(), size)) return error;
+        std::copy_n(previous_memory, 7, drive.memory);
+        state = previous_state;
+        *events = previous_events;
+        *work = previous_work;
+        ready = true;
+        return status;
+    }
+
+    void configure(const Parameters& params, const Geometry& shape, const double* cube_pos,
+                   const double* bin_pos) noexcept {
         config = params;
-        geometry = scene.geometry;
+        geometry = shape;
         model.opt.timestep = config.timestep;
         model.opt.gravity[0] = model.opt.gravity[1] = 0;
         model.opt.gravity[2] = config.gravity;
-        position(cube, scene.cube);
-        position(bin, scene.bin);
+        position(cube, cube_pos);
+        position(bin, bin_pos);
+        drive.engine.set_const(&model, &data);
+    }
+
+    int start(const Parameters& params, const Layout& scene, const double* noise) noexcept {
+        configure(params, scene.geometry, scene.cube, scene.bin);
         const Engine& engine = drive.engine;
-        engine.set_const(&model, &data);
         engine.reset_data(&model, &data);
         engine.forward(&model, &data);
         *events = 0;
@@ -102,6 +144,7 @@ struct World {
         if (int status = drive.command(data, state.action, data.ctrl)) return status;
         engine.forward(&model, &data);
         state.evaluation.initial_z = data.xpos[3 * cube + 2];
+        ready = true;
         return 0;
     }
 
@@ -164,9 +207,15 @@ using namespace virtlab::panda;
 
 VL_API int vl_panda_world(Drive* drive, mjModel* model, mjData* data, const std::uint8_t* flags,
                           int pairs, std::uint8_t* events, double* work, World** out) noexcept {
-    if (&drive->model != model || !events || !work || !flags ||
+    if (!out) return -1;
+    *out = nullptr;
+    if (!drive || !model || !data || data == &drive->scratch || &drive->model != model ||
+        !events || !work || !flags ||
         pairs != static_cast<std::int64_t>(model->ngeom) * model->ngeom) return -1;
-    const auto name = drive->engine.name_to_id;
+    const auto& engine = drive->engine;
+    if (!engine.step || !engine.forward || !engine.state_size || !engine.get_state ||
+        !engine.set_state || !engine.reset_data || !engine.set_const || !engine.name_to_id) return -1;
+    const auto name = engine.name_to_id;
     const int cube = name(model, mjOBJ_BODY, "cube");
     const int bin = name(model, mjOBJ_BODY, "bin");
     const int overhead = name(model, mjOBJ_CAMERA, "overhead");
@@ -182,15 +231,20 @@ VL_API void vl_panda_world_delete(World* world) noexcept { delete world; }
 
 VL_API int vl_panda_reset(World* world, const Parameters* config, const Layout* layout,
                           const double* noise) noexcept {
+    if (!world || !config || !layout || !noise) return -1;
     return world->reset(*config, *layout, noise);
 }
 
-VL_API std::int64_t vl_panda_cycle(const World* world) noexcept { return world->state.cycle; }
+VL_API std::int64_t vl_panda_cycle(const World* world) noexcept {
+    return world && world->ready ? world->state.cycle : -1;
+}
 
-VL_API void vl_panda_observe(const World* world, Observation* result) noexcept { world->observe(*result); }
+VL_API void vl_panda_observe(const World* world, Observation* result) noexcept {
+    if (world && world->ready && result) world->observe(*result);
+}
 
 VL_API int vl_panda_step(World* world, const double* action, int count, Observation* result) noexcept {
-    if (count != 4) return -1;
+    if (!world || !world->ready || !action || count != 4 || !result) return -1;
     if (int status = world->step(action)) return status;
     world->observe(*result);
     return 0;
@@ -198,6 +252,7 @@ VL_API int vl_panda_step(World* world, const double* action, int count, Observat
 
 VL_API int vl_panda_frame(World* world, const double* action, int count, Frame* frame,
                            double* values, int length, int* pairs, int capacity) noexcept {
+    if (!world || !world->ready) return -1;
     const auto& m = world->model;
     const auto& d = world->data;
     if (!frame || !values || length != m.nq + m.nv + m.nu || capacity < 0 ||
@@ -223,16 +278,19 @@ VL_API int vl_panda_frame(World* world, const double* action, int count, Frame* 
 }
 
 VL_API const char* vl_panda_score(const World* world, Evaluation* result) noexcept {
+    if (!world || !world->ready || !result) return nullptr;
     *result = world->state.evaluation;
     return reason(*result, world->config.timeout);
 }
 
 VL_API int vl_panda_snapshot(const World* world, Checkpoint* saved, double* physics, int count) noexcept {
+    if (!world || !world->ready || !saved || !physics) return -1;
     saved->state = world->state;
     std::copy_n(world->drive.memory, 7, saved->memory);
     return vl_capture(&world->drive.engine, &world->model, &world->data, physics, count);
 }
 
 VL_API int vl_panda_restore(World* world, const Checkpoint* saved, const double* physics, int count) noexcept {
+    if (!world || !world->ready || !saved) return -1;
     return world->restore(*saved, physics, count);
 }

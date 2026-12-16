@@ -42,6 +42,37 @@ void test_solver() {
     assert(!damped_step(jt, error, 2e-5, delta));
 }
 
+void test_abi_rejects_invalid_arguments() {
+    assert(vl_panda_drive(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) < 0);
+    assert(vl_panda_world(nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr) < 0);
+    World* rejected = nullptr;
+    assert(vl_panda_world(nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &rejected) < 0);
+    assert(rejected == nullptr);
+    assert(vl_panda_reset(nullptr, nullptr, nullptr, nullptr) < 0);
+    assert(vl_panda_cycle(nullptr) < 0);
+    assert(vl_panda_score(nullptr, nullptr) == nullptr);
+    assert(vl_panda_contacts(nullptr, nullptr, nullptr, 0) < 0);
+    assert(vl_panda_step(nullptr, nullptr, 4, nullptr) < 0);
+    assert(vl_panda_frame(nullptr, nullptr, 0, nullptr, nullptr, 0, nullptr, 0) < 0);
+    assert(vl_panda_snapshot(nullptr, nullptr, nullptr, 0) < 0);
+    assert(vl_panda_restore(nullptr, nullptr, nullptr, 0) < 0);
+    assert(vl_state_size(nullptr, nullptr) < 0);
+    assert(vl_capture(nullptr, nullptr, nullptr, nullptr, 0) < 0);
+    assert(vl_restore(nullptr, nullptr, nullptr, nullptr, 0) < 0);
+    assert(vl_advance(nullptr, nullptr, nullptr, nullptr, 0, 0, 50, nullptr, 0, nullptr, nullptr) < 0);
+
+    Geometry g{{0.02, 0.02, 0.02}, {0.12, 0.09, 0.05}, 0.008, 0.008};
+    assert(valid_geometry(g));
+    g.floor = 0.10;
+    assert(!valid_geometry(g));
+    g.floor = 0.008;
+    g.wall = 0.09;
+    assert(!valid_geometry(g));
+    g.wall = 0.008;
+    g.half_cube[0] = std::numeric_limits<double>::quiet_NaN();
+    assert(!valid_geometry(g));
+}
+
 void test_controller_and_evaluator() {
     const double pick[] = {0.39, 0.0, 0.02}, place[] = {0.53, -0.22, 0.028};
     const double zero[] = {0.0, 0.0}, offset[] = {0.0, 0.04};
@@ -63,6 +94,7 @@ void test_controller_and_evaluator() {
 }  // namespace
 
 int main() {
+    test_abi_rejects_invalid_arguments();
     test_solver();
     test_controller_and_evaluator();
 }

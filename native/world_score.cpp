@@ -51,10 +51,22 @@ const char* reason(const Evaluation& task, double timeout) noexcept {
 }
 
 bool valid_task(const Evaluation& task) noexcept {
+    for (int value : {task.lifted, task.released, task.release_valid, task.inside,
+                      task.collision, task.touch, task.completed})
+        if (value != 0 && value != 1) return false;
     return std::isfinite(task.initial_z) && std::isfinite(task.peak_height) &&
            std::isfinite(task.stable) && std::isfinite(task.position_error) &&
            std::isfinite(task.energy) && std::isfinite(task.completion_time) &&
            (!task.release_valid || task.released);
+}
+
+bool valid_geometry(const Geometry& g) noexcept {
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(g.half_cube[i]) || !(g.half_cube[i] > 0) ||
+            !std::isfinite(g.half_bin[i]) || !(g.half_bin[i] > 0)) return false;
+    }
+    return g.wall > 0 && g.wall < std::min(g.half_bin[0], g.half_bin[1]) &&
+           g.floor > 0 && g.floor / 2 < g.half_bin[2];
 }
 
 // Transform the centre and all three oriented half axes into the bin's
@@ -86,15 +98,16 @@ Location locate(const mjData& data, int cube, int bin, const Geometry& g) noexce
 using namespace virtlab::panda;
 
 VL_API void vl_panda_sample(Evaluation* task, const Sample* sample) noexcept {
-    update(*task, *sample);
+    if (task && sample) update(*task, *sample);
 }
 
 VL_API const char* vl_panda_reason(const Evaluation* task, double timeout) noexcept {
-    return reason(*task, timeout);
+    return task ? reason(*task, timeout) : nullptr;
 }
 
 VL_API int vl_panda_location(const virtlab::Engine* engine, const mjModel* m, const mjData* d,
                              const Geometry* g, double* error) noexcept {
+    if (!engine || !engine->name_to_id || !m || !d || !g || !error || !valid_geometry(*g)) return -1;
     const int cube = engine->name_to_id(m, mjOBJ_BODY, "cube");
     const int bin = engine->name_to_id(m, mjOBJ_BODY, "bin");
     if (cube < 0 || bin < 0) return -1;
@@ -107,6 +120,7 @@ VL_API int vl_panda_location(const virtlab::Engine* engine, const mjModel* m, co
 // record contacts even if they have ended by the next control observation.
 VL_API int vl_panda_contacts(const virtlab::Engine* engine, const mjModel* m,
                              std::uint8_t* flags, std::size_t count) noexcept {
+    if (!engine || !engine->name_to_id || !m) return -1;
     const auto n = static_cast<std::size_t>(m->ngeom);
     if (n * n != count || !flags) return -1;
     const int cube = engine->name_to_id(m, mjOBJ_GEOM, "cube");

@@ -24,19 +24,22 @@ bool valid(const double* values, int length) {
 VL_API int vl_version() { return mjVERSION_HEADER; }
 
 VL_API int vl_state_size(const Engine* engine, const mjModel* model) {
+    if (!engine || !engine->state_size || !model) return -1;
     return engine->state_size(model, kState);
 }
 
 VL_API int vl_capture(const Engine* engine, const mjModel* model, const mjData* data,
                       double* dest, int size) {
-    if (!dest || size != vl_state_size(engine, model)) return -1;
+    if (!engine || !engine->get_state || !data || !dest || size < 0 ||
+        size != vl_state_size(engine, model)) return -1;
     engine->get_state(model, data, dest, kState);
     return valid(dest, size) ? 0 : -2;
 }
 
 VL_API int vl_restore(const Engine* engine, const mjModel* model, mjData* data,
                       const double* source, int size) {
-    if (size != vl_state_size(engine, model)) return -1;
+    if (!engine || !engine->set_state || !engine->forward || !data || !source || size < 0 ||
+        size != vl_state_size(engine, model)) return -1;
     if (!valid(source, size)) return -2;
     engine->set_state(model, data, source, kState);
     engine->forward(model, data);
@@ -51,11 +54,13 @@ VL_API int vl_advance(const Engine* engine, const mjModel* model, mjData* data,
                       const double* controls, int count, std::int64_t cycle, double frequency,
                       const std::uint8_t* pair_flags, int pairs, std::uint8_t* events,
                       double* work) {
+    if (!engine || !engine->step || !engine->forward || !model || !data || !events || !work ||
+        count < 0 || count != model->nu) return -1;
     const double dt = model->opt.timestep;
+    if (!(frequency > 0 && dt > 0)) return -3;
     const double ratio = 1.0 / (frequency * dt);
     if (!(ratio >= 1.0 && ratio <= 100000.0) || cycle < 0 || cycle > (1LL << 45))
         return -3;
-    if (!events || !work || count != model->nu) return -1;
     if (pair_flags && pairs != static_cast<std::int64_t>(model->ngeom) * model->ngeom) return -1;
     if (!valid(controls, count)) return -2;
     const auto nsteps = std::llround((cycle + 1) * ratio) - std::llround(cycle * ratio);

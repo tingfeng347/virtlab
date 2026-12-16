@@ -19,7 +19,7 @@ struct Parameters {
         const double period = timestep * frequency;
         return timestep > 0 && frequency > 0 && period >= 1e-5 && period <= 1 &&
                std::isfinite(gravity) && std::isfinite(stable_time) && stable_time >= 0 &&
-               std::isfinite(timeout) && timeout > 0;
+               std::isfinite(timeout) && timeout > 0 && (release_in_bin == 0 || release_in_bin == 1);
     }
 };
 
@@ -78,7 +78,8 @@ VL_API int vl_panda_world(virtlab::panda::Drive* drive, mjModel* model, mjData* 
                           virtlab::panda::World** out) noexcept;
 VL_API void vl_panda_world_delete(virtlab::panda::World* world) noexcept;
 
-// Reset before first use. SI units. Gravity is the signed Z component,
+// Reset before first use. A failed reset preserves the previous live run.
+// SI units. Gravity is the signed Z component,
 // frequency in Hz, release_in_bin is 0 (legacy) or 1. Geometry is the local
 // half-size of each object and full wall/floor thicknesses. Layout positions
 // are world-space body centres and table_top is the support surface Z.
