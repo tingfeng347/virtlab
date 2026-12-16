@@ -134,3 +134,27 @@ def test_training_driver_uses_measured_time_and_reports_bad_clocks():
         rollout(0.0, 0.050, 4, times.__next__)
     with pytest.raises(ValueError, match="timeout"):
         rollout_limit(float("nan"), 25)
+
+
+def test_fused_training_records_detach_policy_inputs_and_sensor_vectors():
+    from virtlab.learning.episodes import Episodes
+    from virtlab.physics import expert_action
+
+    def learner(obs):
+        command = expert_action(obs)
+        obs["pick"].clear()
+        obs["joints"][0] = float("nan")
+        return command
+
+    records = Episodes(config={"timeout": 0.05, "frequency": 60}).run(
+        learner, 42, split="test", record=True
+    )
+    assert records["steps"] == 3
+    frames = records["frames"]
+    assert [f["time"] for f in frames] == [0.0, 0.016, 0.034, 0.05]
+    assert [f["effective"] for f in frames[:-1]] == [f["time"] for f in frames[1:]]
+    assert frames[-1]["action"] is None
+    for frame in frames:
+        assert frame["pick"] == frame["obs"]["pick"] and len(frame["pick"]) == 3
+        assert frame["obs"]["joints"] == frame["joints"]
+        assert frame["obs"]["pick"] is not frame["pick"]
