@@ -23,6 +23,8 @@ VirtLab 是一款本地机器人仿真工作台。让 Panda 把方块放进收�
 
 ## 本地体验
 
+默认安装的[预编译依赖](uv.lock)覆盖 macOS 14+（Apple Silicon）、Linux x86_64（glibc 2.34+）、Linux ARM64（glibc 2.39+）和 Windows x64。
+
 在 macOS 或 Linux 上准备 Python 3.12、uv 和支持 C++20 的编译器。Windows x64 用户可用 [PowerShell 构建脚本](scripts/windows.ps1)。
 
 ```sh

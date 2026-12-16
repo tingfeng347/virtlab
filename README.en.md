@@ -23,6 +23,8 @@ VirtLab is a desktop robotics simulator. Guide a Panda arm through a pick-and-pl
 
 ## Run locally
 
+The [wheels pinned for the default install](uv.lock) cover macOS 14+ on Apple Silicon, Linux x86_64 (glibc 2.34+), Linux ARM64 (glibc 2.39+) and Windows x64.
+
 On macOS or Linux, install Python 3.12, uv and a C++20 compiler. On Windows x64, use the [PowerShell build script](scripts/windows.ps1).
 
 ```sh
