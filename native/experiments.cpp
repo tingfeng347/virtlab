@@ -46,6 +46,7 @@ struct VlExperiment {
     std::atomic_flag busy = ATOMIC_FLAG_INIT;
     VlExpSpec spec{};
     VlExpFrame frame{};
+    std::int64_t replay_from = 0;
     std::vector<VlExpAction> recording;
     std::vector<VlExpOffset> changes;
     // Physics may have advanced when a recorder fails (e.g. no space left).
@@ -88,7 +89,11 @@ struct VlExperiment {
             if (b.replay_count != static_cast<std::size_t>(b.frame_count - 1)
                 || cp->index >= b.frame_count - 1) return VL_EXP_BAD_CHECKPOINT;
             frame.control = VL_REPLAY;
-            recording.assign(b.replay, b.replay + b.replay_count);
+            // Legacy tapes can have a view-only prefix. Only commands from
+            // the chosen checkpoint onward are required or retained.
+            replay_from = cp->index;
+            recording.assign(b.replay + replay_from, b.replay + b.replay_count);
+            if (!std::ranges::all_of(recording, valid_action)) return VL_EXP_BAD_CHECKPOINT;
         } else {
             // A fork may predate its parent's change. Keep the original
             // activation times rather than applying every offset at once.
@@ -129,7 +134,7 @@ struct VlExperiment {
     int projected(const VlExpAction* base, VlExpAction& out) const noexcept {
         if (frame.control == VL_MANUAL) return VL_EXP_MISSING_INPUT;
         if (frame.control == VL_REPLAY) {
-            const auto index = static_cast<std::size_t>(frame.index);
+            const auto index = static_cast<std::size_t>(frame.index - replay_from);
             if (index >= recording.size()) return VL_EXP_BAD_CHECKPOINT;
             out = recording[index];
         } else {

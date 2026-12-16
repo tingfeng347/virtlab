@@ -160,6 +160,10 @@ void branches() {
     VlExpAction tape[] = {{{0, 0, 0, 0}}, {{1, 0, 0, 0}}, {{2, 0, 0, 0}}};
     b.replay = tape;
     b.replay_count = 3;
+    tape[0].xyz_gap[0] = kNan;
+    b.at = 0;
+    open(spec, &b, VL_EXP_BAD_CHECKPOINT);
+    b.at = 5;
     auto replay = open(spec, &b);
     tape[2].xyz_gap[0] = 99;
     Trace copy;

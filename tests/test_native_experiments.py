@@ -158,3 +158,19 @@ def test_fused_training_records_detach_policy_inputs_and_sensor_vectors():
         assert frame["pick"] == frame["obs"]["pick"] and len(frame["pick"]) == 3
         assert frame["obs"]["joints"] == frame["joints"]
         assert frame["obs"]["pick"] is not frame["pick"]
+
+
+def test_legacy_manual_replay_needs_only_actions_after_the_checkpoint(project):
+    episode = Episode(project, kind="demo", action_source="manual", interval=0.2)
+    for _ in range(12):
+        episode.step([0.46, -0.2, 0.25, 0.045])
+    # Old imports may only contain an action stream from the resume point.
+    episode.frames[0].pop("action")
+    rid = episode.save()
+    parent = project.run(rid)
+    child = Episode.branch(project, rid, 0.2)
+    assert project.run(child.finish())["frames"] == parent["frames"]
+    with pytest.raises(ValueError, match="保存点"):
+        Episode.branch(project, rid, 0.0)
+    assert Episode.branch(project, rid, 0.0, manual=True).policy is None
+    assert can_branch_at({"definition": parent["definition"]}, 0.2, manual=True)
