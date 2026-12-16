@@ -98,6 +98,30 @@ def test_empty_research_workspaces(host, qtbot):
 
 
 @pytest.mark.integration
+def test_dataset_review_waits_for_the_last_thumbnail(host):
+    from PySide6.QtGui import QPixmap
+
+    from virtlab.desktop.review import _wait_for_thumbnails
+
+    host.switch("datasets")
+    strip = host.page.strip
+    _wait_for_thumbnails(strip, require_images=False, timeout_ms=0)
+    Episode(host.project, kind="demo").finish()
+    host.tick()
+    strip.timer.stop()
+    assert strip.rid and strip.isVisible() and strip.thumbnail_count == 14
+    with pytest.raises(RuntimeError, match="thumbnails incomplete"):
+        _wait_for_thumbnails(strip, require_images=True, timeout_ms=0)
+    # A late thumbnail must be included in the capture, even on a slow renderer.
+    QTimer.singleShot(25, strip, lambda: strip.timer.start(0))
+    _wait_for_thumbnails(strip, require_images=True)
+    assert len(strip.images) == 14
+    strip.images[-1] = QPixmap()
+    with pytest.raises(RuntimeError, match="Missing dataset thumbnail"):
+        _wait_for_thumbnails(strip, require_images=True)
+
+
+@pytest.mark.integration
 def test_dataset_seek_edit_export_and_refresh(host, qtbot, tmp_path, monkeypatch):
     host.switch("datasets")
     page = host.page

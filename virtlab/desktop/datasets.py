@@ -64,6 +64,8 @@ def _translated(host, label, generated):
 class _Strip(PlaybackBar):
     """Regenerate thumbnails from stored states, never from the editor camera."""
 
+    thumbnail_count = 14
+
     def __init__(self, host, edit):
         super().__init__(host, "datasets")
         self.rid = None
@@ -89,9 +91,9 @@ class _Strip(PlaybackBar):
         self.timer.start(0)
 
     def _thumbnail(self):
-        if not self.isVisible() or not self.rid or len(self.images) >= 14:
+        if not self.isVisible() or not self.rid or len(self.images) >= self.thumbnail_count:
             return
-        t = self.duration * (len(self.images) + 0.5) / 14
+        t = self.duration * (len(self.images) + 0.5) / self.thumbnail_count
         try:
             image = self.host.picture(self.rid, t, "viewport", 160, 112)
         except (RuntimeError, ValueError, KeyError, OSError):
@@ -117,7 +119,7 @@ class _Strip(PlaybackBar):
         p.drawLine(0, event_y + event_height + 3, self.width(), event_y + event_height + 3)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         for i, image in enumerate(self.images):
-            w = (end - x) / 14
+            w = (end - x) / self.thumbnail_count
             if image.isNull():
                 continue
             region = QRectF(x + i * w + 1, y + 4, w - 2, film_h)
