@@ -395,6 +395,7 @@ Json annotate(const Json& request) {
 
 Json execute(const Json& request) {
     const auto& op = request.at("op");
+    if (op == "archive") return virtlab::archive_index(request);
     if (op == "job") return virtlab::schedule(request);
     if (op == "create") return create(request);
     if (op == "simulation") return simulation(request.at("defaults"), request.at("values"));
