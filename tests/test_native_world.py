@@ -47,3 +47,29 @@ def test_disjoint_finger_contacts_do_not_qualify_as_a_lift():
     sample.update(speed=0.011)
     task.update(**sample, events=FLOOR, time=0.10)
     assert task.score(10)["success"]
+
+
+def test_native_control_fault_preserves_kinematic_and_simulator_memory(monkeypatch):
+    world = PandaWorld()
+    saved = world.snapshot()
+
+    def fail_solve(*args):
+        raise np.linalg.LinAlgError("injected failure")
+
+    monkeypatch.setattr(np.linalg, "solve", fail_solve)
+    with pytest.raises(ValueError, match="inverse kinematics"):
+        world.step([0.2, 0.12, 0.2, 0.05])
+    assert world.snapshot() == saved
+
+
+def test_empty_model_accepts_zero_controls_and_no_joint_state():
+    import mujoco as mj
+
+    from virtlab.physics.native import Runtime
+
+    model = mj.MjModel.from_xml_string("<mujoco/>")
+    runtime = Runtime(model, mj.MjData(model))
+    saved = runtime.capture()
+    assert runtime.step([], 0, 50) == 10
+    runtime.restore(saved)
+    assert runtime.capture() == saved

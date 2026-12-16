@@ -72,6 +72,10 @@ def _checked(result: int) -> int:
                 -2: "Non-finite state or control input",
                 -3: "Control frequency must not exceed physics frequency",
                 -4: "MuJoCo integration became unstable",
+                -5: "Expected seven Panda arm actuators and one coupled gripper",
+                -6: "Panda requires position-actuated joints",
+                -7: "Panda inverse kinematics failed",
+                -8: "Cannot allocate native controller or world",
             }[result]
         )
     return result
