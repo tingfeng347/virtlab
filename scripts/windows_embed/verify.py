@@ -7,6 +7,7 @@ import csv
 import hashlib
 import importlib.metadata as metadata
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -30,12 +31,19 @@ def git(source, *args):
     return subprocess.check_output(["git", *args], cwd=source).decode().strip()
 
 
-def check_pe(release, files):
+def check_pe(release, files, native):
     names = {f.name.lower() for f in files if f.suffix.lower() in (".dll", ".exe", ".pyd")}
     external = defaultdict(list)
     delayed = defaultdict(list)
     launchers = {"VirtLab.exe": 2, "VirtLab-CLI.exe": 3}
-    exports = {"vl_advance", "vl_capture", "vl_restore", "vl_state_size", "vl_version"}
+    exports, implementations = set(), set()
+    for path in native:
+        functions = re.findall(r"^VL_API\s+[^;{}]*?\b(vl_\w+)\s*\(", path.read_text("utf-8"), re.M)
+        (implementations if path.suffix == ".cpp" else exports).update(functions)
+    if exports != implementations:
+        raise ValueError(f"Native declarations differ from definitions: {exports ^ implementations}")
+    if not {"vl_platform_abi", "vl_advance", "vl_restore"} <= exports:
+        raise ValueError("Incomplete native API")
     runtime = "_internal/virtlab/physics/virtlab_runtime.dll"
     count = 0
     for f in files:
@@ -226,7 +234,9 @@ def finalize(release, source, wheel):
     packages = verify_deps(root, wheel)
     files = sorted(f for f in release.rglob("*") if f.is_file())
     check_paths(files, release)
-    report = check_pe(release, files)
+    native = sorted(p for p in (source / "native").iterdir() if p.suffix in (".cpp", ".h", ".hpp"))
+    report = check_pe(release, files, native)
+    hashes = {p.name: digest(p) for p in native}
     info = {f.relative_to(release).as_posix(): digest(f) for f in files}
     for rel in git(source, "ls-files", "-z", "--", "virtlab").strip("\0").split("\0"):
         if info["_internal/" + rel] != digest(source / rel):
@@ -241,7 +251,8 @@ def finalize(release, source, wheel):
     report.update(
         source_commit=git(source, "rev-parse", "HEAD"),
         files=len(files),
-        native_sha256=digest(source / "native/runtime.cpp"),
+        native_sha256=hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest(),
+        native_files_sha256=hashes,
         lock_sha256=digest(source / "uv.lock"),
         files_sha256=info,
         packages=packages,

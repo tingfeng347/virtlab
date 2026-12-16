@@ -10,6 +10,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from .._native import library
 from ..physics import PandaWorld, default_scene, expert_action
 from ..project import DEFAULT_SIM, PROTOCOL
 from ..storage import atomic, child, digest, encode
@@ -49,16 +50,15 @@ def _no_release(obs):
     return action
 
 
-def verify(root: Path, cases=32, training_seeds=(7, 42, 113)):
-    """Freeze inputs before learning, then keep every test episode, including failures."""
-    if not 1 <= cases <= 1024 or not training_seeds or len(set(training_seeds)) != len(training_seeds):
-        raise ValueError("Choose 1..1024 cases and distinct training seeds")
-    root.mkdir(parents=True, exist_ok=False)
-    seeds = list(range(20001, 20001 + cases))
+def _provenance():
+    """Identify the host bindings and the loaded binary as well as its build inputs."""
     packages = Path(__file__).resolve().parents[1]
+    native = packages.parent / "native"
+    runtime = library()
     hashes = {
-        str(path.relative_to(packages)): hashlib.sha256(path.read_bytes()).hexdigest()
+        path.relative_to(packages).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for subdir, pattern in (
+            ("", "*.py"),
             ("physics", "*.py"),
             ("learning", "*.py"),
             ("robots", "*.py"),
@@ -67,6 +67,39 @@ def verify(root: Path, cases=32, training_seeds=(7, 42, 113)):
         for path in sorted((packages / subdir).glob(pattern))
         if path.is_file()
     }
+    inputs = [
+        "CMakeLists.txt",
+        "scripts/build_native.py",
+        "uv.lock",
+        *(
+            f"native/{path.name}"
+            for path in sorted(native.iterdir())
+            if path.suffix in (".cpp", ".h", ".hpp", ".map")
+        ),
+    ]
+    return {
+        "files_sha256": hashes,
+        "build_sha256": {
+            name: hashlib.sha256((packages.parent / name).read_bytes()).hexdigest() for name in inputs
+        },
+        "runtime": {
+            "python": platform.python_version(),
+            "mujoco": mujoco.__version__,
+            "numpy": np.__version__,
+            "machine": platform.machine(),
+            "platform": platform.platform(),
+            "native_abi": runtime.vl_platform_abi(),
+            "native_sha256": hashlib.sha256(Path(runtime._name).read_bytes()).hexdigest(),
+        },
+    }
+
+
+def verify(root: Path, cases=32, training_seeds=(7, 42, 113)):
+    """Freeze inputs before learning, then keep every test episode, including failures."""
+    if not 1 <= cases <= 1024 or not training_seeds or len(set(training_seeds)) != len(training_seeds):
+        raise ValueError("Choose 1..1024 cases and distinct training seeds")
+    root.mkdir(parents=True, exist_ok=False)
+    seeds = list(range(20001, 20001 + cases))
     write(
         root / "inputs.json",
         {
@@ -75,18 +108,7 @@ def verify(root: Path, cases=32, training_seeds=(7, 42, 113)):
             "simulation": DEFAULT_SIM,
             "training_seeds": list(training_seeds),
             "test_seeds": seeds,
-            "files_sha256": hashes,
-            "build_sha256": {
-                name: hashlib.sha256((packages.parent / name).read_bytes()).hexdigest()
-                for name in ("native/runtime.cpp", "scripts/build_native.py", "uv.lock")
-            },
-            "runtime": {
-                "python": platform.python_version(),
-                "mujoco": mujoco.__version__,
-                "numpy": np.__version__,
-                "machine": platform.machine(),
-                "platform": platform.platform(),
-            },
+            **_provenance(),
         },
     )
     summary = {}

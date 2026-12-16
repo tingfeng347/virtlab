@@ -23,6 +23,8 @@ VirtLab 是一款本地机器人仿真工作台。让 Panda 把方块放进收�
 
 ## 本地体验
 
+默认安装的[预编译依赖](uv.lock)覆盖 macOS 14+（Apple Silicon）、Linux x86_64（glibc 2.34+）、Linux ARM64（glibc 2.39+）和 Windows x64。
+
 在 macOS 或 Linux 上准备 Python 3.12、uv 和支持 C++20 的编译器。Windows x64 用户可用 [PowerShell 构建脚本](scripts/windows.ps1)。
 
 ```sh
@@ -35,6 +37,8 @@ UV_PROJECT_ENVIRONMENT=.dev uv sync --locked
 
 首次启动会生成抓放示例。打开「调试」，按空格回放，在 4.20 秒附近暂停。点右上角 Agent，选择「新建调试分支」，核对保存点和偏移量后确认。也可以导入宇树 Go2，试试四足机器人起立实验。
 
+[C++20 核心](docs/平台核心.md)负责场景、机器人控制、仿真时钟、实验分支和评分。Python 接入训练算法与 Agent。
+
 基础环境使用 CPU。可选装 PyTorch，优先使用通过检测的 NVIDIA CUDA 设备。物理仿真与评分仍在 CPU 上运行。CUDA 路径尚未在 NVIDIA 实机上验收。
 
-[PyTorch 接口](docs/PyTorch.md) · [CUDA 与设备选择](docs/硬件适配.md) · [训练方法](virtlab/learning/README.md) · [验收记录](docs/实现与验收.md)
+[PyTorch 接口](docs/PyTorch.md) · [CUDA 与设备选择](docs/硬件适配.md) · [训练方法](virtlab/learning/README.md) · [验收记录](docs/平台核心.md#构建和验收结果)

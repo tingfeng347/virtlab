@@ -600,7 +600,7 @@ class Workbench(QMainWindow, Actions, Transport):
             if code in ("Return", "Enter"):
                 self.stop_record()
             elif code in ("C", "V"):
-                self.teleop.command[3] = 0 if code == "C" else 0.075
+                self.teleop.grip(code)
             else:
                 self.teleop.held.add(code)
             return True

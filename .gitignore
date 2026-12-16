@@ -62,3 +62,7 @@ htmlcov/
 *.virtlab-wal
 *.virtlab-shm
 *.virtlab-journal
+
+# Out-of-tree CMake builds
+/cmake-build-*/
+/CMakeUserPresets.json

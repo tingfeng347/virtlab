@@ -1,0 +1,116 @@
+{
+  "baseline": {
+    "inputs_sha256": "80066765c263fe4f894326f845b333a3cc3cfc5d1c01432b9321f7d5c7f2891d",
+    "runtime": {
+      "machine": "arm64",
+      "mujoco": "4.1.0",
+      "numpy": "2.5.5",
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "python": "3.12.16"
+    }
+  },
+  "current": {
+    "inputs_sha256": "de5d22e9e6577abd9496962d0539a136e3b35cabe5e96a2df191651ff525f446",
+    "runtime": {
+      "machine": "arm64",
+      "mujoco": "4.1.0",
+      "native_abi": 2,
+      "native_sha256": "b4020abb624a7efb9d9e64aab7f4d58b77cdfef7f67c95cc12f404b271ad6076",
+      "numpy": "2.5.5",
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "python": "3.12.16"
+    }
+  },
+  "comparison": {
+    "trajectories": {
+      "identical": 489,
+      "sha256": "8441c8c3fbaaf2ddfb312cdae0d724b1841de1d8600e33585f008e556deb6a7a"
+    },
+    "demonstrations": {
+      "identical": 3,
+      "sha256": "67fdb7c5a13a4255d0530cd5bee6b49add116bab2fcf8c889a782a295cd08008"
+    },
+    "initial": {
+      "identical": 6,
+      "sha256": "eb83333ec151e291a68f69ff3e5cd0fa43d7ca588566e716b975f0bccbf54064"
+    },
+    "policies": {
+      "identical": 6,
+      "sha256": "73d3c60e489e88bd025c59ee73bda63872166c047a7962da205560c97521ab76"
+    },
+    "checkpoints": {
+      "identical": 42,
+      "sha256": "8551929ed5e0e281300eeb68e62befac5e0ab223f2544846d7f262354a481087"
+    },
+    "metrics": {
+      "identical": 6,
+      "sha256": "14776c74ec82e701a7db23a452b9aab3d7f43cd4c9c37512d081ca7bd854fd47"
+    },
+    "reports": {
+      "identical": 15,
+      "sha256": "79899c7e268509edba547a0a707a61a700b896a68c6908bea850db1c4e1ae929"
+    }
+  },
+  "results": {
+    "expert": [
+      32,
+      32
+    ],
+    "idle": [
+      0,
+      32
+    ],
+    "no_release": [
+      0,
+      32
+    ],
+    "bc/7/before": [
+      0,
+      32
+    ],
+    "bc/7/after": [
+      32,
+      32
+    ],
+    "ppo/7/before": [
+      0,
+      32
+    ],
+    "ppo/7/after": [
+      32,
+      32
+    ],
+    "bc/42/before": [
+      0,
+      32
+    ],
+    "bc/42/after": [
+      32,
+      32
+    ],
+    "ppo/42/before": [
+      0,
+      32
+    ],
+    "ppo/42/after": [
+      32,
+      32
+    ],
+    "bc/113/before": [
+      0,
+      32
+    ],
+    "bc/113/after": [
+      32,
+      32
+    ],
+    "ppo/113/before": [
+      0,
+      32
+    ],
+    "ppo/113/after": [
+      32,
+      32
+    ]
+  }
+}

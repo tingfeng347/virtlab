@@ -58,6 +58,32 @@ def test_panda_same_opening_with_different_actuator_units(name, native):
         assert session.frame() == before
 
 
+@pytest.mark.parametrize(
+    ("name", "element", "field"),
+    [("panda", "actuator1", "ctrlrange"), ("mjx_panda", "joint1", "range")],
+)
+def test_panda_probe_respects_limits_without_clipping_commands(tmp_path, name, element, field):
+    path = Path(import_robot(builtin(name), tmp_path)["path"])
+    robot = ET.parse(path)
+    limit = robot.find(f".//*[@name='{element}']")
+    limit.set(field, "-0.16 0.16")
+    robot.write(path)
+    session = RobotSession(path)
+    assert session.report["simulatable"] and session.report["verified"]
+    assert session.report["trial"]["hand_displacement"] > 0.04
+    before = session.snapshot()
+    with pytest.raises(ValueError, match="joint1: target outside"):
+        session.step(targets={"joint1": 0.18})
+    assert session.snapshot() == before
+
+    # A valid model with too little travel still has to fail the motion test.
+    limit.set(field, "-0.02 0.02")
+    robot.write(path)
+    report = inspect_robot(path)
+    assert report["simulatable"] and not report["verified"]
+    assert report["trial"]["hand_displacement"] <= 0.04
+
+
 @pytest.mark.parametrize("name", ["go2", "go2_menagerie", "panda", "mjx_panda"])
 def test_restore_same_control_and_intervene(name):
     session = RobotSession(builtin(name))

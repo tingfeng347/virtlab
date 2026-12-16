@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
 import subprocess
@@ -12,7 +11,8 @@ import traceback
 from pathlib import Path
 
 from . import compute
-from .project import Conflict, Project
+from ._project import command
+from .project import Project
 from .storage import child, encode, now
 
 ACTIVE = {"queued", "running", "pausing", "stopping"}
@@ -73,14 +73,16 @@ def _reconnect(project, row):
     job = row["id"]
     with project.connect(write=True) as db:
         latest = db.execute("select * from jobs where id=?", (job,)).fetchone()
-        if latest["status"] not in ACTIVE or latest["pid"] != row["pid"]:
+        changes = command(
+            "job", event="lost", status=latest["status"], pid=latest["pid"], observed_pid=row["pid"]
+        )
+        if not changes:
             return latest
-        failed = latest["status"] == "queued" and latest["pid"] is not None
-        status = "failed" if failed else "interrupted"
-        reason = "训练进程启动失败" if failed else "训练进程意外退出"
+        status = changes["status"]
+        reason = "训练进程启动失败" if status == "failed" else "训练进程意外退出"
         if latest["pid"]:
             reason += f" · jobs/{job}/worker.log"
-        _update(db, job, status=status, pid=None, error=reason)
+        _update(db, job, error=reason, **changes)
         project.log(db, "worker", status, {"job": job, "error": reason})
         return db.execute("select * from jobs where id=?", (job,)).fetchone()
 
@@ -115,41 +117,34 @@ def get_job(project, job):
 
 def research_budget(project, submitted, seconds, storage_bytes):
     """Account for all workers started under one researcher's grant."""
+    usage, lost = [], False
     if submitted:
-        # Reconnect first so an exited worker cannot appear queued indefinitely.
-        group = {task["id"]: task for task in jobs(project) if task["id"] in submitted}
-        if any(task["status"] in ACTIVE for task in group.values()):
-            raise PermissionError("A research job is active. Wait for it to finish or pause.")
-        unknown = "Cannot verify previous training usage against the session budget"
-        if group.keys() != submitted:
-            raise PermissionError(unknown)
-        # A human can resume after a crash. Its unrecorded partial iteration
-        # still cannot be charged accurately, even after a replacement finishes.
+        # Reconnect before reading the event log. A resumed worker cannot
+        # determine the cost of an interrupted partial iteration.
+        for task in jobs(project):
+            if task["id"] in submitted:
+                usage.append(
+                    {
+                        "status": task["status"],
+                        "actor": task["definition"].get("actor"),
+                        "seconds": task["progress"].get("seconds"),
+                        "bytes": task["progress"].get("training_bytes"),
+                    }
+                )
         with project.connect() as db:
-            lost = db.execute(
+            events = db.execute(
                 "select data from events where actor='worker' and action in ('interrupted','failed')"
             )
-            if any(json.loads(row["data"]).get("job") in submitted for row in lost):
-                raise PermissionError(unknown)
-        for task in group.values():
-            progress = task["progress"]
-            elapsed = progress.get("seconds")
-            size = progress.get("training_bytes")
-            if (
-                task["status"] not in ("completed", "paused", "stopped")
-                or task["definition"].get("actor") != "researcher"
-                or type(elapsed) not in (float, int)
-                or not math.isfinite(elapsed)
-                or elapsed <= 0
-                or type(size) is not int
-                or size <= 0
-            ):
-                raise PermissionError(unknown)
-            seconds -= elapsed
-            storage_bytes -= size
-    if seconds <= 0 or storage_bytes <= 0:
-        raise PermissionError("Experiment budget reached")
-    return {"seconds": seconds, "bytes": storage_bytes}
+            lost = any(json.loads(row["data"]).get("job") in submitted for row in events)
+    return command(
+        "job",
+        event="balance",
+        usage=usage,
+        lost=lost,
+        count=len(submitted),
+        seconds=seconds,
+        bytes=storage_bytes,
+    )
 
 
 def metrics(project, job):
@@ -324,26 +319,17 @@ def submit(
     from .learning.policy import INTERFACE
     from .runs import world_config
 
-    if algorithm not in ("ppo", "bc"):
-        raise ValueError("Algorithm must be 'bc' or 'ppo'")
-    if actor not in ("researcher", "human"):
-        raise PermissionError(actor)
-    iterations = (6 if algorithm == "bc" else 8) if iterations is None else iterations
-    if type(iterations) is not int or not 1 <= iterations <= 100000:
-        raise ValueError("Expected an integer iteration count in [1, 100000]")
-    if type(seed) is not int or seed < 0:
-        raise ValueError("Expected a non-negative integer seed")
-    budget = {} if budget is None else budget
-    if (
-        not isinstance(budget, dict)
-        or budget.keys() - {"seconds", "bytes"}
-        or ("bytes" in budget and type(budget["bytes"]) is not int)
-        or any(
-            type(v) not in (int, float) or v <= 0 or (type(v) is float and not math.isfinite(v))
-            for v in budget.values()
-        )
-    ):
-        raise ValueError("Expected a positive seconds or bytes budget")
+    prepared = command(
+        "job",
+        event="prepare",
+        actor=actor,
+        algorithm=algorithm,
+        iterations=iterations,
+        # NumPy accepts integer seeds wider than a JSON uint64.
+        seed=str(seed) if type(seed) is int else None,
+        budget=budget,
+    )
+    iterations, budget = prepared["iterations"], prepared["budget"]
     state = project.state()
     observations(state["protocol"], INTERFACE["observations"])
     world_config(project, state)  # Validate imported Panda and its source digest.
@@ -357,14 +343,16 @@ def submit(
     with project.connect(write=True) as db:
         demos = _selected(db, INTERFACE["observations"]) if algorithm == "bc" else []
         revision = db.execute("select max(id) from revisions").fetchone()[0]
-        if (
-            revision != state["revision"]
-            or (expected_revision is not None and revision != expected_revision)
-            or (expected_demos is not None and demos != expected_demos)
-        ):
-            raise Conflict("场景或示范已变更，请重新核对训练设置。")
-        if algorithm == "bc" and not demos:
-            raise ValueError("请先在数据集中选择示范轨迹")
+        queued = command(
+            "job",
+            event="admit",
+            algorithm=algorithm,
+            revision=revision,
+            snapshot=state["revision"],
+            expected_revision=expected_revision,
+            demos=len(demos),
+            demos_match=expected_demos is None or demos == expected_demos,
+        )
         definition = dict(
             state=state,
             algorithm=algorithm,
@@ -382,8 +370,8 @@ def submit(
         )
         job = f"{algorithm.upper()}_{n + 1:03}"
         db.execute(
-            "insert into jobs values (?,?,?,'queued','run',?,NULL,NULL,?)",
-            (job, now(), encode(definition), encode({}), now()),
+            "insert into jobs values (?,?,?,?,?,?,NULL,NULL,?)",
+            (job, now(), encode(definition), queued["status"], queued["request"], encode({}), now()),
         )
         project.log(
             db, actor, "train", {"job": job, "demos": [d["id"] for d in demos], "iterations": iterations}
@@ -415,20 +403,12 @@ def request(project, job, action, *, expected_worker=None):
             row is None or (row["pid"], row["created"]) != expected_worker
         ):
             return
-        state = row["status"]
-        if action == "resume":
-            if state not in ("paused", "interrupted", "failed", "stopped"):
-                raise ValueError(f"Cannot resume {state}")
-            _update(db, job, status="queued", request="run", error=None, pid=None)
-            error = _launch(db, project, job)
-        elif state == "paused" and action == "stop":
-            _update(db, job, request="stop", status="stopped")
-        elif state not in ACTIVE or state == "stopping" or (state == "pausing" and action == "pause"):
-            # Window shutdown can race the last checkpoint. A late pause also
-            # must not downgrade a stop already requested by another client.
+        changes = command("job", event="control", status=row["status"], action=action)
+        if not changes:
             return
-        else:
-            _update(db, job, request=action, status="pausing" if action == "pause" else "stopping")
+        _update(db, job, **changes)
+        if changes["status"] == "queued":
+            error = _launch(db, project, job)
         project.log(db, "human", action, {"job": job})
     if error:
         raise RuntimeError(error)
@@ -456,14 +436,12 @@ def _missed_metrics(directory, last, current):
 def worker(project: Project, job: str):
     with project.connect(write=True) as db:
         item = db.execute("select * from jobs where id=?", (job,)).fetchone()
-        if (
-            not item
-            or item["status"] not in {"queued", "pausing", "stopping"}
-            or item["pid"] not in (os.getpid(), None)
-        ):
+        changes = item and command(
+            "job", event="claim", status=item["status"], pid=item["pid"], worker=os.getpid()
+        )
+        if not changes:
             raise RuntimeError("Training is already owned or closed")
-        status = "running" if item["status"] == "queued" else item["status"]
-        _update(db, job, status=status, pid=os.getpid())
+        _update(db, job, **changes)
     try:
         from .learning import load_policy, train
         from .runs import world_config
@@ -496,11 +474,9 @@ def worker(project: Project, job: str):
             data = {**data, "seconds": seconds, "initial_sha256": initial_sha}
             recovered = _missed_metrics(directory, last, data)
             budget = args["budget"]
-            over_budget = budget.get("seconds") and seconds >= budget["seconds"]
             if budget.get("bytes"):
                 size = sum(f.stat().st_size for f in directory.rglob("*") if f.is_file())
                 data["training_bytes"] = size
-                over_budget = over_budget or size >= budget["bytes"]
             with project.connect(write=True) as db:
                 request = db.execute("select request from jobs where id=?", (job,)).fetchone()[0]
                 for metric in [*recovered, data]:
@@ -510,10 +486,19 @@ def worker(project: Project, job: str):
                     )
                 _update(db, job, progress=encode(data))
                 last = data["iteration"]
-                if request == "run" and over_budget and last < args["iterations"]:
-                    _update(db, job, request="pause", error="Experiment budget reached")
-                    return False
-                return request == "run"
+                decision = command(
+                    "job",
+                    event="checkpoint",
+                    request=request,
+                    budget=budget,
+                    iteration=last,
+                    iterations=args["iterations"],
+                    seconds=seconds,
+                    bytes=data.get("training_bytes", 0),
+                )
+                if decision["update"]:
+                    _update(db, job, **decision["update"])
+                return decision["continue"]
 
         config = world_config(project, args["state"])
         config["observations"] = args["state"]["protocol"]["observations"]
@@ -531,13 +516,15 @@ def worker(project: Project, job: str):
         )
         with project.connect(write=True) as db:
             row = db.execute("select request, progress from jobs where id=?", (job,)).fetchone()
-            status = (
-                "completed"
-                if json.loads(row["progress"]).get("iteration", 0) >= args["iterations"]
-                else {"pause": "paused", "stop": "stopped", "run": "interrupted"}[row["request"]]
+            changes = command(
+                "job",
+                event="finish",
+                request=row["request"],
+                iteration=json.loads(row["progress"]).get("iteration", 0),
+                iterations=args["iterations"],
             )
-            _update(db, job, status=status, pid=None)
-            project.log(db, "worker", status, {"job": job})
+            _update(db, job, **changes)
+            project.log(db, "worker", changes["status"], {"job": job})
     except BaseException as exc:
         status = "failed" if isinstance(exc, Exception) else "interrupted"
         error = str(exc) or type(exc).__name__

@@ -1,102 +1,175 @@
-"""Reference controller using only the authorised sensor estimates."""
+"""Panda controller bindings. Only the dense linear solve uses host NumPy."""
+
+import ctypes as c
+import weakref
+from functools import lru_cache
 
 import mujoco as mj
 import numpy as np
 
+from .native import _checked, _load
 
-def _smooth(t: float, start: float, end: float) -> float:
-    u = min(1.0, max(0.0, (t - start) / (end - start)))
-    return u * u * (3.0 - 2.0 * u)
+_Solve = c.CFUNCTYPE(c.c_int, c.c_double)
+_Vec2 = c.c_double * 2
+_Vec3 = c.c_double * 3
+_Vec4 = c.c_double * 4
+
+
+def _vector(kind, values):
+    if len(values) != kind._length_:
+        raise ValueError(f"Expected a {kind._length_}-element vector")
+    return kind(*values)
+
+
+class _LeastSquares(c.Structure):
+    _fields_ = [
+        ("transpose", c.c_void_p),
+        ("error", c.c_void_p),
+        ("delta", c.c_void_p),
+        ("solve", _Solve),
+    ]
+
+    def __init__(self):
+        # Keep the same public BLAS/LAPACK path and matrix layout as archived
+        # experiments. Each callback owns its arrays and never sees a world.
+        jt, error, delta = np.empty((7, 6)), np.empty(6), np.empty(7)
+        eye = np.eye(6)
+        self._interrupts = interrupts = []
+
+        @_Solve
+        def solve(damping):
+            try:
+                delta[:] = jt @ np.linalg.solve(jt.T @ jt + eye * damping, error)
+            except Exception:
+                return -1
+            except BaseException as exc:
+                # ctypes drops exceptions escaping a callback. Let C++ abort
+                # the transition and roll back a reset before propagating it.
+                interrupts.append(exc)
+                return -1
+            return 0
+
+        super().__init__(jt.ctypes.data, error.ctypes.data, delta.ctypes.data, solve)
+
+    def check(self, status):
+        if self._interrupts:
+            raise self._interrupts.pop()
+        return _checked(status)
+
+
+@lru_cache(maxsize=1)
+def _api():
+    lib, _, engine = _load()
+    ptr = c.c_void_p
+    lib.vl_panda_expert.argtypes = [c.c_double, _Vec3, _Vec3, _Vec2, _Vec2, _Vec4]
+    lib.vl_panda_expert.restype = None
+    lib.vl_panda_drive.argtypes = [ptr, ptr, ptr, ptr, c.POINTER(_LeastSquares), c.POINTER(ptr)]
+    lib.vl_panda_drive_delete.argtypes = [ptr]
+    lib.vl_panda_drive_delete.restype = None
+    lib.vl_panda_drive_map.argtypes = [ptr, ptr, c.POINTER(c.c_int)]
+    lib.vl_panda_drive_map.restype = None
+    lib.vl_panda_drive_memory.argtypes = [ptr, ptr, c.c_int]
+    lib.vl_panda_drive_memory.restype = None
+    lib.vl_panda_initialize.argtypes = [ptr, ptr, _Vec4]
+    lib.vl_panda_solve.argtypes = [ptr, _Vec4, c.c_int]
+    lib.vl_panda_command.argtypes = [ptr, ptr, _Vec4, ptr]
+    return lib, c.byref(engine)
 
 
 def expert_action(obs: dict, pick_offset=(0.0, 0.0), place_offset=(0.0, 0.0)) -> list[float]:
     """Return absolute tool centre XYZ and commanded finger gap in metres."""
-    t = obs["time"]
-    x, y, z = obs["pick"]
-    bx, by, bz = obs["place"]
-    x, y = x + pick_offset[0], y + pick_offset[1]
-    bx, by = bx + place_offset[0], by + place_offset[1]
-    traverse = _smooth(t, 4.1, 5.9)
-    descend = _smooth(t, 0.45, 2.15)
-    lift = _smooth(t, 3.05, 4.20)
-    lower = _smooth(t, 5.98, 6.88)
-    retreat = _smooth(t, 7.65, 9.0)
-    close = _smooth(t, 2.45, 2.75)
-    release = _smooth(t, 7.08, 7.36)
-    height = z + 0.155 * (1.0 - descend) + 0.19 * lift
-    height += (bz + 0.012 - z - 0.19) * (lower - retreat)
-    return [x + (bx - x) * traverse, y + (by - y) * traverse, height, 0.075 * (1.0 - close + release)]
+    action = _Vec4()
+    _api()[0].vl_panda_expert(
+        obs["time"],
+        _vector(_Vec3, obs["pick"]),
+        _vector(_Vec3, obs["place"]),
+        _vector(_Vec2, pick_offset),
+        _vector(_Vec2, place_offset),
+        action,
+    )
+    return list(action)
 
 
 class PandaDrive:
-    """Damped least-squares Cartesian control with a separate kinematic workspace."""
+    """Own the host resources borrowed by one native Cartesian controller."""
 
     def __init__(self, model):
         self.model = model
+        self._memory = None
+        self._frozen = False
         self.scratch = mj.MjData(model)
-        self.site = model.site("tcp").id
-        self.joints = np.array([model.joint(f"joint{i + 1}").id for i in range(7)])
-        self.fingers = np.array([model.joint(f"finger_joint{i + 1}").id for i in range(2)])
-        self.q = model.jnt_qposadr[self.joints]
-        self.v = model.jnt_dofadr[self.joints]
-        self.finger_q = model.jnt_qposadr[self.fingers]
-        self.observation_q = np.concatenate((self.q, self.finger_q))
-        self.limits = model.jnt_range[self.joints]
-        controls = []
-        for jid in self.joints:
-            linked = np.flatnonzero(
-                (model.actuator_trnid[:, 0] == jid) & (model.actuator_trntype == mj.mjtTrn.mjTRN_JOINT)
-            )
-            if linked.size != 1:
-                raise ValueError(f"Expected one Panda actuator for {model.joint(jid).name}")
-            controls.append(linked[0])
-        self.controls = np.array(controls)
-        finger = list(set(range(model.nu)) - set(controls))
-        if len(finger) != 1:
-            raise ValueError("Expected one coupled Panda gripper actuator")
-        self.finger = finger[0]
-        self.gap_scale = float(model.actuator_ctrlrange[self.finger, 1]) / 0.08
-        self.gains = model.actuator_gainprm[self.controls, 0].copy()
-        if np.any(self.gains <= 0):
-            raise ValueError("Panda requires position-actuated joints")
         self.jac = np.empty((6, model.nv))
-        self.regularizer = np.eye(6) * 2e-5
-        self.error = np.empty(6)
+        self._solver = _LeastSquares()
+        self._check = self._solver.check if self._solver is not None else _checked
+        self._handle = c.c_void_p()
+        self._lib, engine = _api()
+        _checked(
+            self._lib.vl_panda_drive(
+                engine,
+                model._address,
+                self.scratch._address,
+                self.jac.ctypes.data,
+                self._solver,
+                self._handle,
+            )
+        )
+        weakref.finalize(self, self._lib.vl_panda_drive_delete, self._handle)
+        site = c.c_int()
+        self.observation_q = np.empty(9, dtype=np.int32)
+        self._lib.vl_panda_drive_map(self._handle, self.observation_q.ctypes.data, site)
+        self.site = site.value
+        self.q, self.finger_q = self.observation_q[:7], self.observation_q[7:]
+
+    @property
+    def memory(self):
+        if self._memory is None:
+            result = np.empty(7)
+            self._lib.vl_panda_drive_memory(self._handle, result.ctypes.data, False)
+            if self._frozen:
+                return result
+            self._memory = result
+        return self._memory
+
+    @memory.setter
+    def memory(self, values):
+        if self._frozen:
+            raise PermissionError("Cannot change controller state during evaluation")
+        array = np.ascontiguousarray(values, dtype=np.float64)
+        if array.shape != (7,) or not np.isfinite(array).all():
+            raise ValueError("Invalid controller state")
+        self._lib.vl_panda_drive_memory(self._handle, array.ctypes.data, True)
+        self._memory = array
+
+    def _commit_memory(self):
+        # The next solve replaces the array. Until then, callers can tune it
+        # in place, without acquiring a raw pointer into the C++ controller.
+        if self._memory is not None:
+            self.memory = self._memory
+
+    def _data(self, data):
+        if data.model._address != self.model._address:
+            raise ValueError("Controller belongs to a different world")
+        return data._address
 
     def initialize(self, data, action):
-        self.memory = np.array([0.0, -0.28, 0.0, -2.61, 0.0, 2.33, -0.78539816])
-        self.solve(action, iterations=48)
-        data.qpos[self.q] = self.memory
-        data.qpos[self.finger_q] = action[3] / 2
+        self._check(
+            self._lib.vl_panda_initialize(self._handle, self._data(data), _vector(_Vec4, action))
+        )
+        self._memory = None
 
     def solve(self, action, iterations=4):
-        d, m = self.scratch, self.model
-        for _ in range(iterations):
-            d.qpos[self.q] = self.memory
-            mj.mj_kinematics(m, d)
-            mj.mj_comPos(m, d)
-            # Forward kinematics does not update sites until the camera/site pass.
-            hand = d.body("hand")
-            rot = hand.xmat.reshape(3, 3)
-            pos = hand.xpos + 0.103 * rot[:, 2]
-            self.error[:3] = action[:3] - pos
-            # Target axes [+Y, +X, -Z] (vertical grasp), sum of basis cross products.
-            self.error[3] = (-rot[2, 0] - rot[1, 2]) * 0.5
-            self.error[4] = (rot[2, 1] + rot[0, 2]) * 0.5
-            self.error[5] = (rot[0, 0] - rot[1, 1]) * 0.5
-            if self.error.dot(self.error) < 1e-12:
-                break
-            mj.mj_jac(m, d, self.jac[:3], self.jac[3:], pos, hand.id)
-            j = self.jac[:, self.v]
-            delta = j.T @ np.linalg.solve(j @ j.T + self.regularizer, self.error)
-            self.memory = np.clip(
-                self.memory + np.clip(delta, -0.12, 0.12), self.limits[:, 0], self.limits[:, 1]
-            )
+        self._commit_memory()
+        self._check(self._lib.vl_panda_solve(self._handle, _vector(_Vec4, action), iterations))
+        self._memory = None
         return self.memory
 
     def command(self, data, action):
-        target = self.solve(action)
         ctrl = np.empty(self.model.nu)
-        ctrl[self.controls] = target + data.qfrc_bias[self.v] / self.gains
-        ctrl[self.finger] = action[3] * self.gap_scale
-        return np.clip(ctrl, self.model.actuator_ctrlrange[:, 0], self.model.actuator_ctrlrange[:, 1])
+        self._commit_memory()
+        self._check(
+            self._lib.vl_panda_command(
+                self._handle, self._data(data), _vector(_Vec4, action), ctrl.ctypes.data
+            )
+        )
+        self._memory = None
+        return ctrl

@@ -1,0 +1,1332 @@
+{
+  "commits": {
+    "baseline": "05dc656e349bc067183407b3cc25ee4ddeb0a3e1",
+    "application": "f49a83702868cadff5ece8423565414988198e8a",
+    "tests": "f49a83702868cadff5ece8423565414988198e8a",
+    "training_checks": "f49a83702868cadff5ece8423565414988198e8a",
+    "native_tests": "7baa19d64d3da13fb49de04830699873a4a7fcb6"
+  },
+  "scope": {
+    "macos": "Apple Silicon, local ad hoc signature, not notarized",
+    "linux": "Docker Desktop, x86_64 via Rosetta, EGL with software rendering",
+    "windows": "Wine 10 x64 on Linux x86_64 via Rosetta. Microsoft UCRT and ICU in the temporary Wine prefix only.",
+    "unverified": [
+      "native Windows",
+      "physical NVIDIA GPU",
+      "physical ROCm, XPU and Ascend accelerators",
+      "external workstation",
+      "physical robots"
+    ]
+  },
+  "native": {
+    "abi_version": 2,
+    "exported_c_functions": 70,
+    "macos_ctest": 10,
+    "clean_tree": 10,
+    "python_discovery_disabled": 10,
+    "asan_ubsan": 10,
+    "linux_arm64_ctest": 10,
+    "wine_x64": {
+      "unit_tests": 8,
+      "serial_host": true,
+      "parallel_host": true,
+      "runtime_dll_sha256": "bdae2afaedaaa7f9a85562dde0fecfaf3750a71c0d80ff993155e157b3a3e77e"
+    },
+    "relocated_example": {
+      "macos_arm64": true,
+      "relocated": true,
+      "standalone_worlds": 3,
+      "steps_per_world": 500,
+      "checkpoint_seconds": 3.8,
+      "original": "rim_collision",
+      "replay": "rim_collision",
+      "offset_y_m": 0.04,
+      "branch": "success",
+      "python_loaded": false,
+      "qt_loaded": false,
+      "exe_sha256": "c7997da4a4e4a1b3289a855fb15fc2f0acdefbcbfc2236a94a10aeed118bd374",
+      "runtime_sha256": "1d1688d964c7f9c1707df40ce00d7b6bdae2b9f5066e5fc46d9d4333a19eba3c"
+    },
+    "shipped_libraries": {
+      "macos_arm64": {
+        "runtime_sha256": "9a318cf14b4026e35e573efa63fe722dbbad17f5cb7aa2e8b5190bd330f5d47f",
+        "backend_sha256": "a7a6de77b66ebd4a2815f436aafc366fd6960d8bd19b7663bb861c32210b76a1",
+        "serial": {
+          "worlds": 1,
+          "steps_per_world": 500,
+          "replay": "rim_collision",
+          "branch": "success",
+          "python_loaded": false,
+          "qt_loaded": false
+        },
+        "parallel": {
+          "worlds": 2,
+          "steps_per_world": 500,
+          "replay": "rim_collision",
+          "branch": "success",
+          "python_loaded": false,
+          "qt_loaded": false
+        }
+      },
+      "linux_arm64": {
+        "runtime_sha256": "649fe3027161024081a76abd6117bd6174870f8321a788b684863a98a7889bdc",
+        "backend_sha256": "4d37abc4b3066a3244f4f1e809756aa1a1e552e2879c8f0950dd68d3eb1c088e",
+        "exported_c_functions": 70,
+        "serial": {
+          "worlds": 1,
+          "steps_per_world": 500,
+          "replay": "rim_collision",
+          "branch": "success",
+          "python_loaded": false,
+          "qt_loaded": false
+        },
+        "parallel": {
+          "worlds": 2,
+          "steps_per_world": 500,
+          "replay": "rim_collision",
+          "branch": "success",
+          "python_loaded": false,
+          "qt_loaded": false
+        }
+      },
+      "linux_x86_64": {
+        "runtime_sha256": "677cad57f65c659019006696501d02a365a783be6e18c029e27b7cb8b3a6997f",
+        "backend_sha256": "8f3caf5a5bf04563c2052d0200f4ee65c566fc0215381d519def28e5b29a9d60",
+        "exported_c_functions": 70,
+        "serial": {
+          "worlds": 1,
+          "steps_per_world": 500,
+          "replay": "rim_collision",
+          "branch": "success",
+          "python_loaded": false,
+          "qt_loaded": false
+        },
+        "parallel": {
+          "worlds": 2,
+          "steps_per_world": 500,
+          "replay": "rim_collision",
+          "branch": "success",
+          "python_loaded": false,
+          "qt_loaded": false
+        }
+      }
+    },
+    "standalone_host_commit": "7baa19d64d3da13fb49de04830699873a4a7fcb6",
+    "arm64_host_commit": "7baa19d64d3da13fb49de04830699873a4a7fcb6",
+    "variable_rates": {
+      "checkpoints": 96,
+      "matching_frames": 384,
+      "seed": 20261216
+    }
+  },
+  "pytest": {
+    "macos_arm64_torch": {
+      "passed": 531,
+      "skipped": 6
+    },
+    "macos_arm64_basic": {
+      "passed": 486,
+      "skipped": 15
+    },
+    "linux_arm64_basic": {
+      "passed": 486,
+      "skipped": 15
+    },
+    "linux_x86_64_cu132_targeted": {
+      "passed": 199,
+      "skipped": 9
+    }
+  },
+  "learning": {
+    "mps": {
+      "device": "mps",
+      "pt": "2.15.0",
+      "paused_after": 2,
+      "bc": {
+        "identical_checkpoints": 6,
+        "before": 0,
+        "after": 4,
+        "test_cases": 4
+      },
+      "ppo": {
+        "identical_checkpoints": 8,
+        "before": 0,
+        "after": 4,
+        "test_cases": 4
+      }
+    },
+    "torch_cpu": {
+      "device": "torch:cpu",
+      "workers": 2,
+      "samples": 1500,
+      "updates": 80,
+      "before": 0,
+      "after": 4,
+      "test_cases": 4
+    },
+    "read_without_torch": {
+      "torch_loaded": false,
+      "cpu": {
+        "checkpoint": 5,
+        "demo_sha256": "e3f283a2bbbbe288d34c0b3b2944f288c0b9d40047b2f603f35eef64495fea6c",
+        "policy_sha256": "e8cc043c53c00ca54b30013687e95f0bb2e4d64e06bac65d8ffbccbf01451139",
+        "reevaluated": [
+          "success",
+          "success"
+        ],
+        "max_error_m": 0.0,
+        "resumed_to": 6,
+        "after_resume": [
+          "success",
+          "success"
+        ]
+      },
+      "mps": {
+        "checkpoint": 6,
+        "demo_sha256": "e3f283a2bbbbe288d34c0b3b2944f288c0b9d40047b2f603f35eef64495fea6c",
+        "policy_sha256": "d25e9481012c974281e24c4dcb122d2d266c51918c844350f706098622021551",
+        "reevaluated": [
+          "success",
+          "success"
+        ],
+        "max_error_m": 0.0
+      },
+      "go2": {
+        "height_error_m": 0.0,
+        "feet": [
+          "FL",
+          "FR",
+          "RL",
+          "RR"
+        ]
+      }
+    },
+    "example": {
+      "samples": 500,
+      "image_action_pairs": 10,
+      "results": {
+        "BC_001": [
+          "success",
+          "success",
+          "success",
+          "success"
+        ],
+        "PPO_003": [
+          "success",
+          "success",
+          "success",
+          "success"
+        ]
+      }
+    },
+    "cuda_build_cpu_training": {
+      "device": "torch:cpu",
+      "pt": "2.15.0+cu132",
+      "paused_after": 2,
+      "bc": {
+        "identical_checkpoints": 6,
+        "before": 0,
+        "after": 4,
+        "test_cases": 4
+      },
+      "ppo": {
+        "identical_checkpoints": 8,
+        "before": 0,
+        "after": 4,
+        "test_cases": 4
+      }
+    },
+    "cuda_build_cpu_sgd": {
+      "device": "torch:cpu",
+      "workers": 2,
+      "samples": 1500,
+      "updates": 80,
+      "before": 0,
+      "after": 4,
+      "test_cases": 4
+    },
+    "cuda_explicit_request_without_gpu": {
+      "device": "cuda:0",
+      "torch": "2.15.0+cu132",
+      "torch_cuda": "13.2",
+      "torch_hip": null,
+      "torch_cuda_is_available": false,
+      "visible_devices": 0,
+      "error": "RuntimeError: CUDA unavailable. Check the NVIDIA driver and CUDA_VISIBLE_DEVICES"
+    }
+  },
+  "local_workstation_simulation": {
+    "context": "Local Docker Desktop, dedicated network-disabled container",
+    "training": "torch:cpu",
+    "refused_second_upload": true,
+    "takeover": {
+      "parent": "rim_collision",
+      "time": 3.8,
+      "branch": "success",
+      "manual": "BR_002",
+      "manual_time": 3.82,
+      "parent_retained": true
+    },
+    "explicit_unavailable_cuda_refused": true,
+    "paused_at": 1,
+    "finished_at": 8,
+    "scores": [
+      "success",
+      "success"
+    ],
+    "local_evaluation_matches": true,
+    "refused_overwrite": true
+  },
+  "physics_timing": {
+    "host": "Apple M5",
+    "reference": "05dc656e349bc067183407b3cc25ee4ddeb0a3e1",
+    "candidate": "f49a83702868cadff5ece8423565414988198e8a",
+    "function": "scripts.benchmark.physics",
+    "units": "seconds",
+    "simulated_seconds": {
+      "panda": 10,
+      "go2": 4
+    },
+    "runs_per_round": 7,
+    "round_medians": {
+      "baseline": {
+        "panda": [
+          0.1569,
+          0.1252,
+          0.1247,
+          0.1253,
+          0.1253,
+          0.1258
+        ],
+        "go2": [
+          0.0657,
+          0.0643,
+          0.0664,
+          0.0642,
+          0.0666,
+          0.0657
+        ]
+      },
+      "current": {
+        "panda": [
+          0.1052,
+          0.1077,
+          0.1091,
+          0.109,
+          0.1041,
+          0.1086
+        ],
+        "go2": [
+          0.0394,
+          0.0444,
+          0.0398,
+          0.0411,
+          0.0397,
+          0.0404
+        ]
+      }
+    },
+    "median_seconds": {
+      "baseline": {
+        "panda": 0.1253,
+        "go2": 0.0657
+      },
+      "current": {
+        "panda": 0.10815,
+        "go2": 0.0401
+      }
+    }
+  },
+  "macos_arm64": {
+    "version": "0.1.0",
+    "environment": "macOS-27.2.1-arm64-arm-64bit",
+    "views": [
+      {
+        "width": 1586,
+        "height": 992,
+        "lang": "zh",
+        "scale": 100,
+        "screens": 40
+      },
+      {
+        "width": 1280,
+        "height": 800,
+        "lang": "zh",
+        "scale": 100,
+        "screens": 40
+      },
+      {
+        "width": 1280,
+        "height": 800,
+        "lang": "en",
+        "scale": 125,
+        "screens": 40
+      },
+      {
+        "width": 820,
+        "height": 570,
+        "lang": "en",
+        "scale": 125,
+        "screens": 40
+      }
+    ],
+    "robot_imports": [
+      "go2",
+      "go2_menagerie",
+      "mjx_panda",
+      "panda"
+    ],
+    "original": "rim_collision",
+    "corrected": "success",
+    "policy_updates": {
+      "BC_002": [
+        "mps",
+        6
+      ],
+      "PPO_003": [
+        "mps",
+        8
+      ]
+    },
+    "migration": "matching evaluation",
+    "depth_warnings": 0,
+    "codesign": "ad hoc, verified before and after extraction and tests",
+    "notarized": false,
+    "dmg_checks": [
+      "hdiutil verify",
+      "read-only mount",
+      "codesign",
+      "Applications link",
+      "executable"
+    ],
+    "zip_sha256": "6e38235b3f28273e3246683e5bfb0178ae5eebbc130d7ed6c2a91c88e4c486fe",
+    "dmg_sha256": "08dfbc77ce75d4b262a9df10294569a9dbaaab28b3deb6fb7ea54e79c81ef675",
+    "cocoa": {
+      "scale": 2.0,
+      "record": "RUN_002",
+      "start_seconds": 4.2,
+      "reopened_seconds": 3.8
+    },
+    "layout_comparison_to_baseline": {
+      "ui": {
+        "cases": 40,
+        "geometry_equal": true,
+        "pixel_identical_cases": 8
+      },
+      "en": {
+        "cases": 40,
+        "geometry_equal": true,
+        "pixel_identical_cases": 4
+      }
+    },
+    "packaged_examples": {
+      "BC_001": {
+        "20001": "success",
+        "20002": "success",
+        "20003": "success",
+        "20004": "success"
+      },
+      "PPO_003": {
+        "20001": "success",
+        "20002": "success",
+        "20003": "success",
+        "20004": "success"
+      },
+      "correction": [
+        "early_release",
+        "success"
+      ]
+    },
+    "gallery": {
+      "ui": {
+        "width": 1586,
+        "height": 992,
+        "language": "zh",
+        "verified_images": 40
+      },
+      "laptop": {
+        "width": 1280,
+        "height": 800,
+        "language": "zh",
+        "verified_images": 40
+      },
+      "laptop-en": {
+        "width": 1280,
+        "height": 800,
+        "language": "en",
+        "verified_images": 40
+      },
+      "small-en": {
+        "width": 820,
+        "height": 570,
+        "language": "en",
+        "verified_images": 40
+      }
+    },
+    "relocated_browser_test": {
+      "ui": {
+        "cases": 40,
+        "decoded_images": 80,
+        "view_modes": 4,
+        "keyboard": true,
+        "wrap_around": true,
+        "slider": true
+      },
+      "laptop": {
+        "cases": 40,
+        "decoded_images": 80,
+        "view_modes": 4,
+        "keyboard": true,
+        "wrap_around": true,
+        "slider": true
+      },
+      "laptop-en": {
+        "cases": 40,
+        "decoded_images": 80,
+        "view_modes": 4,
+        "keyboard": true,
+        "wrap_around": true,
+        "slider": true
+      },
+      "small-en": {
+        "cases": 40,
+        "decoded_images": 80,
+        "view_modes": 4,
+        "keyboard": true,
+        "wrap_around": true,
+        "slider": true
+      }
+    },
+    "reference_layout": {
+      "dimensions": [
+        1586,
+        992
+      ],
+      "time_seconds": 4.2,
+      "left_width": 260,
+      "center": [
+        265,
+        88,
+        976,
+        683
+      ],
+      "right_width": 340,
+      "timeline_width": 1586,
+      "timeline_width_with_agent": 1241
+    },
+    "walkthrough": {
+      "frames": 934,
+      "seconds": 37.36,
+      "fps": 25,
+      "size": [
+        1586,
+        992
+      ],
+      "original": "rim_collision",
+      "branch": "success",
+      "stand": "standing",
+      "chapter_count": 8
+    },
+    "agent_toggle": {
+      "ui": {
+        "pairs": 10,
+        "same_time": 10,
+        "timeline_aligned": 10,
+        "central_view_equal_size": 10,
+        "central_view_pixel_identical": 10,
+        "responsive": false
+      },
+      "laptop": {
+        "pairs": 10,
+        "same_time": 10,
+        "timeline_aligned": 10,
+        "central_view_equal_size": 10,
+        "central_view_pixel_identical": 10,
+        "responsive": false
+      },
+      "laptop-en": {
+        "pairs": 10,
+        "same_time": 10,
+        "timeline_aligned": 10,
+        "central_view_equal_size": 10,
+        "central_view_pixel_identical": 10,
+        "responsive": false
+      },
+      "small-en": {
+        "pairs": 10,
+        "same_time": 10,
+        "timeline_aligned": 10,
+        "central_view_equal_size": 0,
+        "central_view_pixel_identical": 0,
+        "responsive": true
+      }
+    },
+    "teleoperation_bc": {
+      "input": "Qt Test, simulated keyboard and mouse",
+      "examples": {
+        "EP_001": {
+          "frames": 501,
+          "result": "success",
+          "used_for_training": true,
+          "run_sha256": "7e865f715c6d558d8e09743a37c7537a4023ad1d815c13eb323ff9cc8f011a06"
+        },
+        "EP_002": {
+          "frames": 501,
+          "result": "outside_bin",
+          "used_for_training": false,
+          "run_sha256": "b796c8beae347ca330085381077c35f6140bb3ce15cfc624ce4b4a227bf6423b"
+        }
+      },
+      "legacy_archive_sha256": "21ee251015ab5ddf788b1df5a208936e6ca5e7dd92c6eb99e39bb28e29d7e186",
+      "current_archive_sha256": "fe37c501ac00970b4e97ae76a35b96cb2ca8ede53bd1d73d61a2bd64647567b3",
+      "identical_files_sha256": {
+        "EP_001-drag.json": "75510ff5878c485b47890a7b1d252ed8536e341a773a7f366edaa57b4e69205e",
+        "EP_002-drag.json": "75510ff5878c485b47890a7b1d252ed8536e341a773a7f366edaa57b4e69205e",
+        "plan.json": "d05245fb461498beb921f0876984cfcbe1474de0709507f6845d64311adb190b",
+        "recordings.json": "5d65f93f143d224d57d361383c3952cfdaa1546644c9b298da44455f09cf4044",
+        "scores.json": "35e09e133dacdf07ee48232837c6e589d1851d57500032bba6fbe65e6fbb92f0",
+        "Teleop-BC.pt": "ce25ae82eb57abef6d3058eb5a88ad8a4153bc533e31a81161f217f8ae56121b"
+      },
+      "seed": 42,
+      "iterations": 6,
+      "device": "torch:cpu",
+      "evaluation_seeds": [
+        20001,
+        20002,
+        20003,
+        20004,
+        20005,
+        20006,
+        20007,
+        20008
+      ],
+      "app": {
+        "legacy": {
+          "initial": 0,
+          "trained": 8,
+          "loaded_pt": 8
+        },
+        "new": {
+          "initial": 0,
+          "trained": 8,
+          "loaded_pt": 8
+        }
+      },
+      "matching_scores_except_record_ids": true
+    },
+    "packaged_agent_jsonl": {
+      "grant": {
+        "requests": 5,
+        "previous_frame": [
+          "pick",
+          "place",
+          "time"
+        ],
+        "requested_time_seconds": 0.02,
+        "restricted_keys_error": {
+          "message": "Observation denied",
+          "type": "PermissionError"
+        },
+        "next_frame": [
+          "joints",
+          "pick",
+          "place",
+          "time"
+        ],
+        "continued_after_error": true
+      },
+      "revoke": {
+        "requests": 5,
+        "previous_frame": [
+          "pick",
+          "place",
+          "time"
+        ],
+        "requested_time_seconds": 0.02,
+        "restricted_keys_error": {
+          "message": "Observation denied",
+          "type": "PermissionError"
+        },
+        "next_frame": [
+          "pick",
+          "place",
+          "time"
+        ],
+        "continued_after_error": true
+      }
+    },
+    "source_vs_signed_views": {
+      "ui": {
+        "cases": 40,
+        "unchanged": 32,
+        "differences": [
+          {
+            "file": "03-训练-暗色.png",
+            "box": [
+              47,
+              823,
+              113,
+              945
+            ],
+            "pixels": 1920,
+            "max_channel": 209,
+            "above_5": 1826,
+            "above_30": 1514
+          },
+          {
+            "file": "03-训练-暗色-Agent.png",
+            "box": [
+              47,
+              823,
+              113,
+              945
+            ],
+            "pixels": 1920,
+            "max_channel": 209,
+            "above_5": 1826,
+            "above_30": 1514
+          },
+          {
+            "file": "08-设置常规-暗色.png",
+            "box": [
+              772,
+              315,
+              1068,
+              333
+            ],
+            "pixels": 2540,
+            "max_channel": 206,
+            "above_5": 2356,
+            "above_30": 1940
+          },
+          {
+            "file": "03-训练-亮色.png",
+            "box": [
+              47,
+              823,
+              113,
+              945
+            ],
+            "pixels": 1920,
+            "max_channel": 219,
+            "above_5": 1825,
+            "above_30": 1526
+          },
+          {
+            "file": "03-训练-亮色-Agent.png",
+            "box": [
+              47,
+              823,
+              113,
+              945
+            ],
+            "pixels": 1920,
+            "max_channel": 219,
+            "above_5": 1825,
+            "above_30": 1526
+          },
+          {
+            "file": "05-实验-亮色.png",
+            "box": [
+              1005,
+              187,
+              1006,
+              188
+            ],
+            "pixels": 1,
+            "max_channel": 1,
+            "above_5": 0,
+            "above_30": 0
+          },
+          {
+            "file": "05-实验-亮色-Agent.png",
+            "box": [
+              1005,
+              187,
+              1006,
+              188
+            ],
+            "pixels": 1,
+            "max_channel": 1,
+            "above_5": 0,
+            "above_30": 0
+          },
+          {
+            "file": "08-设置常规-亮色.png",
+            "box": [
+              772,
+              315,
+              1068,
+              333
+            ],
+            "pixels": 2540,
+            "max_channel": 219,
+            "above_5": 2357,
+            "above_30": 1957
+          }
+        ]
+      },
+      "laptop-en": {
+        "cases": 40,
+        "unchanged": 34,
+        "differences": [
+          {
+            "file": "03-训练-暗色.png",
+            "box": [
+              39,
+              666,
+              121,
+              754
+            ],
+            "pixels": 1954,
+            "max_channel": 209,
+            "above_5": 1844,
+            "above_30": 1580
+          },
+          {
+            "file": "03-训练-暗色-Agent.png",
+            "box": [
+              39,
+              666,
+              121,
+              754
+            ],
+            "pixels": 1954,
+            "max_channel": 209,
+            "above_5": 1844,
+            "above_30": 1580
+          },
+          {
+            "file": "08-设置常规-暗色.png",
+            "box": [
+              647,
+              219,
+              915,
+              237
+            ],
+            "pixels": 2469,
+            "max_channel": 206,
+            "above_5": 2294,
+            "above_30": 1903
+          },
+          {
+            "file": "03-训练-亮色.png",
+            "box": [
+              39,
+              666,
+              121,
+              754
+            ],
+            "pixels": 1954,
+            "max_channel": 219,
+            "above_5": 1844,
+            "above_30": 1585
+          },
+          {
+            "file": "03-训练-亮色-Agent.png",
+            "box": [
+              39,
+              666,
+              121,
+              754
+            ],
+            "pixels": 1954,
+            "max_channel": 219,
+            "above_5": 1844,
+            "above_30": 1585
+          },
+          {
+            "file": "08-设置常规-亮色.png",
+            "box": [
+              647,
+              219,
+              915,
+              237
+            ],
+            "pixels": 2469,
+            "max_channel": 219,
+            "above_5": 2298,
+            "above_30": 1913
+          }
+        ]
+      }
+    },
+    "published_images_checked": 8
+  },
+  "linux_arm64": {
+    "version": "0.1.0",
+    "environment": "Linux-7.0.14-linuxkit-aarch64-with-glibc2.41",
+    "views": [
+      {
+        "width": 1586,
+        "height": 992,
+        "lang": "zh",
+        "scale": 100,
+        "screens": 40
+      }
+    ],
+    "robot_imports": [
+      "go2",
+      "go2_menagerie",
+      "mjx_panda",
+      "panda"
+    ],
+    "original": "rim_collision",
+    "corrected": "success",
+    "policy_updates": {
+      "BC_002": [
+        "torch:cpu",
+        6
+      ],
+      "PPO_003": [
+        "torch:cpu",
+        8
+      ]
+    },
+    "migration": "matching evaluation",
+    "depth_warnings": 0,
+    "desktop_worker": {
+      "id": "BC_004",
+      "device": "torch:cpu",
+      "updates": 1
+    },
+    "display_server": {
+      "x11": {
+        "captures": 8,
+        "graphics": "egl"
+      },
+      "wayland": {
+        "captures": 8,
+        "graphics": "egl"
+      }
+    },
+    "archive": {
+      "platform": "arm64",
+      "members": 3892,
+      "checked_files": 3304,
+      "symlinks": 39,
+      "executable_sha256": "acf58e293c113a29001634d480471ba8a4d514957da14024264b6cab9af39753",
+      "native_sha256": "649fe3027161024081a76abd6117bd6174870f8321a788b684863a98a7889bdc",
+      "archive_sha256": "fd59e14d0038fcecd7d607805032a3991d6ff75e6890d62bf87d9bbd038a0584"
+    }
+  },
+  "linux_x86_64": {
+    "version": "0.1.0",
+    "environment": "Linux-7.0.14-linuxkit-x86_64-with-glibc2.41",
+    "views": [
+      {
+        "width": 1586,
+        "height": 992,
+        "lang": "zh",
+        "scale": 100,
+        "screens": 40
+      }
+    ],
+    "robot_imports": [
+      "go2",
+      "go2_menagerie",
+      "mjx_panda",
+      "panda"
+    ],
+    "original": "rim_collision",
+    "corrected": "success",
+    "policy_updates": {
+      "BC_002": [
+        "torch:cpu",
+        6
+      ],
+      "PPO_003": [
+        "torch:cpu",
+        8
+      ]
+    },
+    "migration": "matching evaluation",
+    "depth_warnings": 0,
+    "desktop_worker": {
+      "id": "BC_004",
+      "device": "torch:cpu",
+      "updates": 1
+    },
+    "display_server": {
+      "x11": {
+        "captures": 8,
+        "graphics": "egl"
+      },
+      "wayland": {
+        "captures": 8,
+        "graphics": "egl"
+      }
+    },
+    "archive": {
+      "platform": "x86_64",
+      "members": 3893,
+      "checked_files": 3305,
+      "symlinks": 39,
+      "executable_sha256": "8a9d49dccb1a87d850b98c382051682e674c0c0d388d63832d037f0f065f4570",
+      "native_sha256": "677cad57f65c659019006696501d02a365a783be6e18c029e27b7cb8b3a6997f",
+      "archive_sha256": "a9c4180f999810abbae23a672e24edd831a357f428a05f2b372feecebdf13c21"
+    }
+  },
+  "windows_x64": {
+    "VirtLab-Windows-x64-CUDA-13.2.zip": {
+      "files": 20915,
+      "x64_pe": 277,
+      "torch": "2.15.0+cu132",
+      "zip_sha256": "e50f96927ddc0bba4930dc1ff0ebd5f56946d35bbea996621f4db9955443aa7d",
+      "python_sources_verified": 71,
+      "wine": {
+        "version": "0.1.0",
+        "environment": "Windows-10-10.0.19043-SP0",
+        "views": [
+          {
+            "width": 1586,
+            "height": 992,
+            "lang": "zh",
+            "scale": 100,
+            "screens": 40
+          }
+        ],
+        "robot_imports": [
+          "go2",
+          "go2_menagerie",
+          "mjx_panda",
+          "panda"
+        ],
+        "original": "rim_collision",
+        "corrected": "success",
+        "policy_updates": {
+          "BC_002": [
+            "torch:cpu",
+            6
+          ],
+          "PPO_003": [
+            "torch:cpu",
+            8
+          ]
+        },
+        "migration": "matching evaluation",
+        "depth_warnings": 0,
+        "desktop_worker": {
+          "id": "BC_004",
+          "device": "torch:cpu",
+          "updates": 1
+        },
+        "windowed_bootloader_captures": 6,
+        "embedded_python": {
+          "debug": {
+            "time": 0.28,
+            "frames": 15
+          },
+          "branch": {
+            "time": 0.28,
+            "frames": 15
+          },
+          "grant": {
+            "historical_fields": [
+              "pick",
+              "place",
+              "time"
+            ],
+            "unavailable_field_denied": true
+          },
+          "revoke": {
+            "historical_fields": [
+              "pick",
+              "place",
+              "time"
+            ],
+            "unavailable_field_denied": true
+          }
+        }
+      },
+      "cuda_probe": {
+        "torch": "2.15.0+cu132",
+        "python": "3.12.10",
+        "cuda": "13.2",
+        "available": false,
+        "count": 0
+      },
+      "explicit_unavailable_cuda_refused_before_enqueue": true
+    },
+    "VirtLab-Windows-x64-PyTorch.zip": {
+      "files": 20880,
+      "x64_pe": 249,
+      "torch": "2.15.0+cpu",
+      "zip_sha256": "4281e10de25298a22601195089871498bf55a4081063ce9089804fea567ae19c",
+      "python_sources_verified": 71,
+      "wine": {
+        "version": "0.1.0",
+        "environment": "Windows-10-10.0.19043-SP0",
+        "views": [
+          {
+            "width": 1586,
+            "height": 992,
+            "lang": "zh",
+            "scale": 100,
+            "screens": 40
+          }
+        ],
+        "robot_imports": [
+          "go2",
+          "go2_menagerie",
+          "mjx_panda",
+          "panda"
+        ],
+        "original": "rim_collision",
+        "corrected": "success",
+        "policy_updates": {
+          "BC_002": [
+            "torch:cpu",
+            6
+          ],
+          "PPO_003": [
+            "torch:cpu",
+            8
+          ]
+        },
+        "migration": "matching evaluation",
+        "depth_warnings": 0,
+        "desktop_worker": {
+          "id": "BC_004",
+          "device": "torch:cpu",
+          "updates": 1
+        },
+        "windowed_bootloader_captures": 6,
+        "embedded_python": {
+          "debug": {
+            "time": 0.28,
+            "frames": 15
+          },
+          "branch": {
+            "time": 0.28,
+            "frames": 15
+          },
+          "grant": {
+            "historical_fields": [
+              "pick",
+              "place",
+              "time"
+            ],
+            "unavailable_field_denied": true
+          },
+          "revoke": {
+            "historical_fields": [
+              "pick",
+              "place",
+              "time"
+            ],
+            "unavailable_field_denied": true
+          }
+        }
+      }
+    }
+  },
+  "integration_batches": {
+    "1": {
+      "head": "63a39605390bb1ba328c34f365b8816e0c38f1e4",
+      "ctest_passed": 8,
+      "targeted_pytest_passed": 88,
+      "merged": "50cfbec6737c20758e4ebb04d77390baf1721bf7"
+    },
+    "2": {
+      "head": "03aa57acb530fdf81b5fdd911412cd6dd71f3d8e",
+      "ctest_passed": 10,
+      "targeted_pytest_passed": 122,
+      "merged": "660ab4912c7c85577c95fc5079a56c358a1cb507"
+    },
+    "3": {
+      "head": "f794b744fd92279dc9602dd0792c44929a1c4401",
+      "targeted_pytest_passed": 28,
+      "merged": "2f694bcd81c14d0ec9b7ac832450ad578d9fe50a"
+    },
+    "4": {
+      "head": "40c92fdae6db387b7e53b96d972bcdf1b5f85633",
+      "macos_arm64_torch": {
+        "passed": 517,
+        "skipped": 6
+      },
+      "merged": "116cd12f1edf648142ff79d3d0b3b6a6b166b76f"
+    },
+    "6": {
+      "head": "7c6f74a439dc8718ff4fb70ce1d1bd08b857e60a",
+      "macos_arm64_torch": {
+        "passed": 526,
+        "skipped": 6
+      },
+      "targeted_pytest_passed": 36,
+      "merged": "47b62670884281395d443580a621836d09733cb9"
+    },
+    "7": {
+      "head": "f49a83702868cadff5ece8423565414988198e8a",
+      "full_suite": "pytest.macos_arm64_torch",
+      "targeted_pytest_passed": 37,
+      "merged": "56fdc65b879e5795432c02f944308ec45175bfaf"
+    }
+  },
+  "comparisons": {
+    "compatible_items": 119,
+    "old_archive_replayed": 480,
+    "retrained_archive_replayed": 480,
+    "packaged_archive_replayed": 480,
+    "byte_identical_files": 567,
+    "interactive": {
+      "modes": [
+        "debug",
+        "demo",
+        "branch",
+        "manual",
+        "takeover"
+      ],
+      "control_hz": [
+        25,
+        50,
+        60
+      ],
+      "interval_seconds": [
+        0,
+        0.07,
+        0.2
+      ],
+      "timeout_seconds": 0.5,
+      "cases": 45,
+      "fields_per_case": [
+        "frames",
+        "result",
+        "checkpoints",
+        "labels",
+        "definition"
+      ],
+      "reference_sha256": "b4a33055455d477fc7bc0315181d3d67a6c321e0ed99b155aa322f531660ad2c",
+      "candidate_sha256": "b4a33055455d477fc7bc0315181d3d67a6c321e0ed99b155aa322f531660ad2c",
+      "differences": []
+    },
+    "wrapped_policies": {
+      "cases": 15,
+      "modes": [
+        "debug",
+        "branch",
+        "shifted",
+        "replaced",
+        "manual_replay"
+      ],
+      "control_hz": [
+        25,
+        50,
+        60
+      ],
+      "fields": [
+        "frames",
+        "result",
+        "checkpoints",
+        "labels",
+        "definition",
+        "policy_inputs",
+        "frame_count",
+        "seconds"
+      ],
+      "debug_50hz": {
+        "frame_count": 15,
+        "seconds": 0.28
+      },
+      "branch_50hz": {
+        "frame_count": 15,
+        "seconds": 0.28
+      },
+      "reference_sha256": "be3b8615afcecd4af439f85aec49837e8293f4ed0f2ca73b4cd5effbf692845b",
+      "candidate_sha256": "be3b8615afcecd4af439f85aec49837e8293f4ed0f2ca73b4cd5effbf692845b",
+      "differences": []
+    },
+    "unmodified_legacy_tests": {
+      "tests": "05dc656e349bc067183407b3cc25ee4ddeb0a3e1",
+      "runtime": "f49a83702868cadff5ece8423565414988198e8a",
+      "test_files_verified": 48,
+      "source_files_verified": 242,
+      "passed": 398,
+      "skipped": 6
+    },
+    "reverse": {
+      "writer": "f49a83702868cadff5ece8423565414988198e8a",
+      "reader": "05dc656e349bc067183407b3cc25ee4ddeb0a3e1",
+      "source_hashes_verified": true,
+      "fixed_rate_restore_seconds": 3.8,
+      "matches_forward_fingerprints": 119,
+      "teleop_bc_retested": true,
+      "manual_archive_sha256": "fe37c501ac00970b4e97ae76a35b96cb2ca8ede53bd1d73d61a2bd64647567b3"
+    },
+    "python_example": {
+      "base": 310,
+      "torch": 310,
+      "result": "success"
+    }
+  },
+  "python_style": {
+    "ruff_check": "passed",
+    "ruff_format_check_files": 163
+  },
+  "linux_source_files_verified": {
+    "arm64": 369,
+    "amd64": 369
+  },
+  "delivery_checks": {
+    "standalone": {
+      "macos_arm64": true,
+      "relocated": true,
+      "standalone_worlds": 3,
+      "steps_per_world": 500,
+      "checkpoint_seconds": 3.8,
+      "original": "rim_collision",
+      "replay": "rim_collision",
+      "offset_y_m": 0.04,
+      "branch": "success",
+      "python_loaded": false,
+      "qt_loaded": false,
+      "exe_sha256": "c7997da4a4e4a1b3289a855fb15fc2f0acdefbcbfc2236a94a10aeed118bd374",
+      "runtime_sha256": "1d1688d964c7f9c1707df40ce00d7b6bdae2b9f5066e5fc46d9d4333a19eba3c"
+    },
+    "mac": {
+      "files_verified": 2976,
+      "symlinks": 228,
+      "codesign_strict": true,
+      "sha256": "6e38235b3f28273e3246683e5bfb0178ae5eebbc130d7ed6c2a91c88e4c486fe"
+    },
+    "examples": {
+      "VirtLab-PyTorch.zip": {
+        "members": 7,
+        "sha256": "7bdb10f8410e2520955f51559419e2be2b33ba13f72ba8fbf731eea96152b6ce"
+      },
+      "VirtLab-评测复核.zip": {
+        "members": 571,
+        "sha256": "e8f703451626dc98cb45bc63f43d923e079e9f616cde221280f03492a23b89d2"
+      },
+      "VirtLab-松夹纠偏.vlab": {
+        "members": 1,
+        "sha256": "79893ef0f5ce56c25ae9e99ae29b7c0f2d980b04f51832c25cf7b018a9cbc385"
+      },
+      "VirtLab-操作演示.mp4": {
+        "codec_name": "h264",
+        "width": 1586,
+        "height": 992,
+        "r_frame_rate": "25/1",
+        "duration": "37.360000",
+        "nb_read_frames": "934",
+        "sha256": "285790644d38adb8c5e7176624094b93f00b391b4e589bdb951609933895fdb4"
+      }
+    },
+    "cpu": {
+      "files_verified": 20880,
+      "native_inputs": 29,
+      "sha256": "4281e10de25298a22601195089871498bf55a4081063ce9089804fea567ae19c"
+    },
+    "cuda": {
+      "files_verified": 20915,
+      "native_inputs": 29,
+      "sha256": "e50f96927ddc0bba4930dc1ff0ebd5f56946d35bbea996621f4db9955443aa7d"
+    }
+  },
+  "geometry_matches_macos_at_1586x992": {
+    "pack-aarch64": 40,
+    "pack-x86_64": 40,
+    "wine-torch": 40,
+    "wine-cuda": 40
+  }
+}

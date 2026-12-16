@@ -2,17 +2,19 @@
 
 [返回首页](../README.md) · [从源码启动](#从源码启动) · [界面预览](PREVIEWS.md)
 
-GitHub 仓库提供源码。以下安装包和示例归档是本地构建产物，验收记录中的提交编号对应公开前的本地构建。首次使用请先按[源码启动说明](#从源码启动)运行。
+从 GitHub 克隆仓库后，先按[源码启动说明](#从源码启动)运行。已有本地安装包的用户可直接[打开工作台](#打开工作台)。[C++ 平台核心](平台核心.md)列出本次构建使用的源码、兼容性测试和各平台实测范围。[首版验收](实现与验收.md)保留原始构建记录。
 
 一个能在本机完成机器人仿真、示范采集、训练和对照实验的桌面工作台。当前版本为 **0.1.0**，内置 Franka Panda 桌面抓放和 Unitree Go2 起立实验。
 
 [中文操作指南](../virtlab/desktop/help.md) · [English guide](../virtlab/desktop/help.en.md) · [实现与验收](实现与验收.md) · [PyTorch](PyTorch.md) · [CUDA 和设备选择](硬件适配.md) · [远端实验](远端实验.md) · [训练方法](../virtlab/learning/README.md) · [页面原型](原型图/GUI/README.md)
 
-![VirtLab 调试界面，示范项目停在 4.20 秒](验收/调试实拍.png)
+![VirtLab 调试界面，示范项目停在 4.20 秒](screenshots/debug.zh.dark.webp)
 
 ## 打开工作台
 
-本地发行文件在 `dist/`，不随 Git 源码提交。Apple Silicon 版包含 Python、Qt、MuJoCo、PyTorch、本机计算核心、机器人模型和训练过的示例。首次使用不需要联网。已通过本地临时签名校验，尚未使用 Apple Developer ID 签发或公证。
+安装包和示例归档都在本地生成，不随 Git 源码提交。打包脚本默认写入 `dist/`。以下命令请在实际收到的交付目录中运行，并使用同一目录的校验文件。[首版校验值](验收/SHA256SUMS)只适用于原始构建。
+
+Apple Silicon 版包含 Python、Qt、MuJoCo、PyTorch、本机计算核心、机器人模型和训练过的示例。首次使用不需要联网。已通过本地临时签名校验，尚未使用 Apple Developer ID 签发或公证。
 
 - **直接运行**　双击 `VirtLab.app`，或用下方的 `open` 命令。
 - **安装到应用程序目录**　打开 `VirtLab-macOS-arm64.dmg`，把 VirtLab 拖到 Applications。也可解压 `VirtLab-macOS-arm64.zip`，取出同一份应用。两种方式任选一种。
@@ -22,8 +24,8 @@ GitHub 仓库提供源码。以下安装包和示例归档是本地构建产物�
 - **复核训练结果**　`VirtLab-评测复核.zip` 提供 15 组共 480 次仿真实验的输入、检查点、逐帧轨迹与评分。这 15 组复用同一批 32 个留出布局。见[复核方法和适用范围](实现与验收.md#训练和独立评测)。
 
 ```sh
-(cd dist && shasum -a 256 -c VirtLab-macOS-arm64.dmg.sha256 VirtLab-macOS-arm64.zip.sha256)
-open dist/VirtLab.app
+shasum -a 256 -c VirtLab-macOS-arm64.dmg.sha256 VirtLab-macOS-arm64.zip.sha256
+open VirtLab.app
 ```
 
 首次运行会把示例复制到 `~/VirtLab/桌面抓放/`。这个项目可以自由修改。已有同名非项目文件夹时会另取名称。应用默认记住上次打开的项目。要从空白记录开始，使用「文件 → 新建项目」，新项目自带可编辑的 Panda 工作台。
@@ -76,7 +78,7 @@ open dist/VirtLab.app
 
 ## 从源码启动
 
-在仓库根目录使用 Python 3.12、uv 和支持 C++20 的本机编译器。下面的命令使用独立的 `.dev` 环境，保留项目原有的 `.venv`。依赖由 [uv.lock](../uv.lock) 固定。
+在仓库根目录使用 Python 3.12、uv 和支持 C++20 的本机编译器。下面的命令使用独立的 `.dev` 环境，保留项目原有的 `.venv`。依赖由 [uv.lock](../uv.lock) 固定。构建脚本读取 MuJoCo 和 nlohmann/json 的头文件，后者在开发依赖中。保留默认开发依赖。修改 C++ 源文件、切换版本或更新 MuJoCo 后，请重新编译并重启工作台。
 
 ```sh
 UV_PROJECT_ENVIRONMENT=.dev uv sync --locked
@@ -153,6 +155,8 @@ printf '%s\n' '{"id":1,"method":"preview","params":{"changes":{"bin":{"size":[0.
 
 ## 测试和本地打包
 
+安装 CMake 3.20 或更高版本后，可单独运行 `.dev/bin/python scripts/check_native.py`。它在 `build/native-tests` 编译并加载独立的动态库，生成场景后运行 CTest。独立宿主会验证抓放、复跑、修正分支和双世界并发。测试目录、旧版存档复核及无 Python 构建方法见 [C++ 平台核心](平台核心.md)。
+
 ```sh
 .dev/bin/python -m pytest -q
 .dev/bin/ruff check virtlab scripts tests
@@ -175,4 +179,4 @@ uv pip install --python .dev/bin/python -r scripts/requirements-mps.txt
 
 打包器会重新编译核心，生成含完整训练历史的示例。旧的 `build/example` 会保留为带时间戳的目录，`dist/VirtLab` 和 `dist/VirtLab.app` 会由打包器替换。权重 ZIP 要求新路径。发行检查在临时目录解压并核对应用，写出 ZIP、SHA-256 及 `artifacts/distribution/ui/index.html` 原型对照图册，图册使用相对路径关联原始设计。磁盘映像构建后会以只读方式挂载复验并弹出。
 
-[首版方案](首版方案.md)与[界面标注](原型图/GUI/界面标注.md)保留设计时的原文。本次实测环境、算法适用范围、未覆盖项、依赖来源和复现步骤见[实现与验收](实现与验收.md)。
+[首版方案](首版方案.md)与[界面标注](原型图/GUI/界面标注.md)保留设计时的原文。算法适用范围和依赖来源见[实现与验收](实现与验收.md)。本次实测环境、未覆盖项和复现步骤见[构建和验收结果](平台核心.md#构建和验收结果)。

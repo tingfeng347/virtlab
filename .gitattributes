@@ -4,3 +4,7 @@ virtlab/models/** -text
 *.py text eol=lf
 *.cpp text eol=lf
 uv.lock text eol=lf
+*.h text eol=lf
+*.hpp text eol=lf
+*.map text eol=lf
+CMakeLists.txt text eol=lf

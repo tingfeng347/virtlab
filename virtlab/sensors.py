@@ -12,20 +12,10 @@ import mujoco as mj
 import numpy as np
 from PIL import Image
 
-from . import graphics
+from . import _sensors, graphics
+from ._sensors import replay as replay
 from .runs import make_world
 from .storage import encode, export_path
-
-
-def replay(model, data, frame):
-    for key in ("qpos", "qvel", "ctrl"):
-        if key in frame:
-            dest = getattr(data, key)
-            if len(frame[key]) != len(dest):
-                raise ValueError("轨迹与机器人版本不兼容")
-            dest[:] = frame[key]
-    data.time = frame["time"]
-    mj.mj_forward(model, data)
 
 
 class Camera:
@@ -99,31 +89,16 @@ class Camera:
             self.model, self.data, self.options, None, view, mj.mjtCatBit.mjCAT_ALL, self.scene
         )
 
-    def _depth(self, raw):
-        """Recover optical-axis metres from the active OpenGL frustum."""
-        cam = self.scene.camera[0]
-        near, far = cam.frustum_near, cam.frustum_far
-        # Normalise to zero at the far plane and invert the projection in
-        # float64. A clear pixel maps directly to far, even at high far/near.
-        z = raw.astype(np.float64)
-        if self.context.readDepthMap == mj.mjtDepthMap.mjDEPTH_ZERONEAR:
-            z = 1.0 - z
-        if cam.orthographic:
-            metric = far - z * (far - near)
-        else:
-            metric = (near * far) / (near + z * (far - near))
-        return metric.astype(np.float32)
+    def _depth(self, raw, *, bottom_up=False):
+        return _sensors.depth(
+            raw,
+            self.scene.camera[0],
+            self.context.readDepthMap == mj.mjtDepthMap.mjDEPTH_ZERONEAR,
+            bottom_up,
+        )
 
-    def _labels(self, rgb):
-        # Colour 0 is the background. Other colours encode segid+1 in
-        # little-endian RGB order, not the model's geometry index.
-        code = rgb.astype(np.uint32)
-        ids = code[..., 0] | (code[..., 1] << 8) | (code[..., 2] << 16)
-        pairs = np.full((self.scene.ngeom + 1, 2), -1, dtype=np.int32)
-        for geom in self.scene.geoms[: self.scene.ngeom]:
-            if geom.segid >= 0:
-                pairs[geom.segid + 1] = geom.objid, geom.objtype
-        return pairs[ids]
+    def _labels(self, rgb, *, bottom_up=False):
+        return _sensors.labels(rgb, self.scene, bottom_up)
 
     def capture(self, frame, *, camera="camera", channels=("rgb", "depth", "segmentation")):
         if self.context is None:
@@ -152,9 +127,9 @@ class Camera:
                 finally:
                     self.scene.flags[:] = flags
                 if raw is not None:
-                    values["depth"] = self._depth(raw[::-1])
+                    values["depth"] = self._depth(raw, bottom_up=True)
                 if labels is not None:
-                    values["segmentation"] = self._labels(labels[::-1])
+                    values["segmentation"] = self._labels(labels, bottom_up=True)
         return values
 
     def calibration(self, camera):
@@ -259,7 +234,7 @@ def export_dataset(project, rids, path, *, image_stride=0, width=640, height=360
                 with Camera(world.model, width, height) as sensor:
                     # Always include the observed terminal state, even for a
                     # short manual recording or a stride that misses it.
-                    for k in [*range(0, len(frames) - 1, image_stride), len(frames) - 1]:
+                    for k in _sensors.sample_indices(len(frames), image_stride):
                         frame = frames[k]
                         sample = sensor.capture(frame, camera=camera)
                         result = {

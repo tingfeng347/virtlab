@@ -1,11 +1,12 @@
 """Independent episode runner. Reward shaping never determines a formal score."""
 
 from collections import Counter
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 
 import numpy as np
 
+from .._experiments import rollout, rollout_limit
 from ..physics import default_scene
 from ..project import OBSERVATIONS
 from ..storage import digest
@@ -95,9 +96,7 @@ class Episodes:
         self.allowed = observations(self.config, INTERFACE["observations"])
         self.world = None
         self.timeout = float(self.config.get("timeout", 10.0))
-        self.limit = int(np.ceil(self.timeout * self.config.get("frequency", 50))) + 1
-        if not 0 < self.timeout <= 3600:
-            raise ValueError("Invalid episode timeout")
+        self.limit = rollout_limit(self.timeout, self.config.get("frequency", 50))
 
     def run(self, policy, seed, *, split, record=False):
         scene = randomized_scene(self.scene, seed, split=split)
@@ -107,24 +106,29 @@ class Episodes:
             self.world.reset(scene=scene, seed=seed)
         world = self.world
         frames = []
-        steps = 0
-        obs = world.observe()
-        while world.time < self.timeout - 1e-8:
-            if steps >= self.limit:
-                raise RuntimeError("Simulation clock is not advancing as configured")
-            # A detached copy on an explicit allow-list means even an in-place
-            # observation edit cannot change the world or the recorded sample.
-            observed = {k: obs[k] for k in self.allowed}
-            action = list(policy(deepcopy(observed)))
+        sample = world.frame() if record else world.observe()
+
+        def channels():
+            # Authorized channels are scalars or flat vectors. Keep copies
+            # isolated both from mutable policy inputs and from frame fields.
+            return {key: copy(sample[key]) for key in self.allowed}
+
+        def advance():
+            nonlocal sample
+            action = list(policy(channels()))
             if record:
-                frames.append(dict(world.frame(), obs=observed, action=action, purpose="evaluation"))
-            obs = world.step(action)
-            if record:
-                frames[-1]["effective"] = world.time
-            steps += 1
+                sample.update(obs=channels(), action=action, purpose="evaluation")
+                frames.append(sample)
+                sample = world.step_frame(action)
+                frames[-1]["effective"] = sample["time"]
+            else:
+                sample = world.step(action)
+            return sample["time"]
+
+        steps = rollout(sample["time"], self.timeout, self.limit, advance)
         if record:
-            observed = {k: obs[k] for k in self.allowed}
-            frames.append(dict(world.frame(), obs=observed, action=None, purpose="evaluation"))
+            sample.update(obs=channels(), action=None, purpose="evaluation")
+            frames.append(sample)
         score = world.score()
         return {
             "seed": seed,
