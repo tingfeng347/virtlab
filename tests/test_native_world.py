@@ -33,7 +33,9 @@ def test_oriented_containment_against_all_eight_corners():
 
 def test_disjoint_finger_contacts_do_not_qualify_as_a_lift():
     task = Evaluation(initial_z=0.02)
-    sample = dict(height=0.1, gap=0.04, inside=False, speed=0, error=0, work=0, dt=0.02, stable_time=0.02)
+    sample = dict(
+        height=0.1, gap=0.04, inside=False, speed=0, error=0, work=0, dt=0.02, stable_time=0.02
+    )
     task.update(**sample, events=LEFT | RIGHT, time=0.02)
     assert task.score(10)["reason"] == "no_grasp"
     task.update(**sample, events=BOTH, time=0.04)
@@ -142,3 +144,55 @@ def test_combined_step_frame_captures_contacts_without_double_stepping():
     assert first.snapshot() == second.snapshot()
     assert "bin:cube" in frames[-1]["contacts"]
     assert frames[0]["qpos"] != frames[-1]["qpos"]
+
+
+def test_failed_layout_reset_restores_live_world_and_continuation(monkeypatch):
+    from copy import deepcopy
+
+    world = PandaWorld(seed=3)
+    for _ in range(205):
+        world.step(world.expert())
+    saved, frame = world.snapshot(), world.frame()
+    events, work = world.runtime.events.value, world.runtime.work.value
+    expected = PandaWorld()
+    expected.restore(saved)
+
+    scene = deepcopy(world.scene)
+    scene["cube"]["position"][2] = 1.2  # Behind the overhead marker camera.
+    scene["bin"]["position"][0] += 0.06
+    with pytest.raises(ValueError, match="overhead"):
+        world.reset(seed=10, scene=scene, config={"gravity": -1.0, "timestep": 0.001})
+    assert world.snapshot() == saved
+    assert world.frame() == frame
+    assert world.runtime.events.value == events
+    assert world.runtime.work.value == work
+    assert world.model.opt.timestep == 0.002
+    assert world.model.opt.gravity[2] == -9.81
+    np.testing.assert_array_equal(world.model.body("bin").pos, saved["scene"]["bin"]["position"])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(np.linalg, "solve", lambda *args: np.full(6, np.nan))
+        with pytest.raises(ValueError, match="inverse kinematics"):
+            world.reset(seed=11)
+    assert world.snapshot() == saved
+    assert world.frame() == frame
+    for _ in range(100):
+        assert world.step_frame(world.expert()) == expected.step_frame(expected.expert())
+
+
+def test_invalid_marker_noise_and_geometry_rejected_before_reset():
+    world = PandaWorld()
+    saved = world.snapshot()
+
+    class Noise:
+        @staticmethod
+        def normal(*args, **kwargs):
+            return [0.0, 0.0, np.inf, 0.0]
+
+    with pytest.raises(ValueError, match="Non-finite"):
+        world._session.reset(world.config, world.scene, world.half_cube, world.half_bin, Noise())
+    with pytest.raises(ValueError, match="geometry"):
+        world._session.reset(
+            world.config, world.scene, world.half_cube, [0.12, 0.008, 0.05], np.random.default_rng(8)
+        )
+    assert world.snapshot() == saved

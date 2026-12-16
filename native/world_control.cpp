@@ -35,7 +35,7 @@ void expert(double t, const double* pick, const double* place, const double* pic
 bool damped_step(const double* jt, const double* error, double damping, double* delta) noexcept {
     // Cholesky factor of JJ^T + damping I. Positive damping also handles a
     // rank-deficient Jacobian at a singular arm pose. No heap or host callback.
-    if (!(damping > 0.0) || !std::isfinite(damping)) return false;
+    if (!jt || !error || !delta || !(damping > 0.0) || !std::isfinite(damping)) return false;
     double lower[6][6] = {}, y[6] = {}, x[6] = {};
     for (int i = 0; i < 6; ++i) {
         for (int j = 0; j <= i; ++j) {
@@ -178,12 +178,16 @@ using namespace virtlab::panda;
 
 VL_API void vl_panda_expert(double t, const double* pick, const double* place, const double* pick_offset,
                              const double* place_offset, double* action) noexcept {
-    expert(t, pick, place, pick_offset, place_offset, action);
+    if (pick && place && pick_offset && place_offset && action)
+        expert(t, pick, place, pick_offset, place_offset, action);
 }
 
 VL_API int vl_panda_drive(const virtlab::Engine* engine, const mjModel* model, mjData* scratch,
                           double* jacobian, const LeastSquares* solver, Drive** out) noexcept {
-    if (!engine || !model || !scratch || !jacobian || !out) return -1;
+    if (!out) return -1;
+    *out = nullptr;
+    if (!engine || !engine->name_to_id || !engine->kinematics || !engine->com_pos || !engine->jac ||
+        !model || !scratch || !jacobian) return -1;
     if (solver && (!solver->solve || !solver->transpose || !solver->error || !solver->delta)) return -1;
     auto* drive = new (std::nothrow) Drive{
         *engine, *model, *scratch, jacobian, solver ? *solver : LeastSquares{}};
@@ -200,23 +204,28 @@ VL_API int vl_panda_drive(const virtlab::Engine* engine, const mjModel* model, m
 VL_API void vl_panda_drive_delete(Drive* drive) noexcept { delete drive; }
 
 VL_API void vl_panda_drive_map(const Drive* drive, int* joints, int* site) noexcept {
+    if (!drive || !joints || !site) return;
     std::copy_n(drive->q, 9, joints);
     *site = drive->site;
 }
 
 VL_API void vl_panda_drive_memory(Drive* drive, double* values, int write) noexcept {
+    if (!drive || !values) return;
     if (write) std::copy_n(values, 7, drive->memory);
     else std::copy_n(drive->memory, 7, values);
 }
 
 VL_API int vl_panda_initialize(Drive* drive, mjData* data, const double* action) noexcept {
+    if (!drive || !data || !action) return -1;
     return drive->initialize(*data, action);
 }
 
 VL_API int vl_panda_solve(Drive* drive, const double* action, int iterations) noexcept {
+    if (!drive || !action || iterations < 0) return -1;
     return drive->solve(action, iterations);
 }
 
 VL_API int vl_panda_command(Drive* drive, const mjData* data, const double* action, double* out) noexcept {
+    if (!drive || !data || !action || !out) return -1;
     return drive->command(*data, action, out);
 }

@@ -41,5 +41,6 @@ void update(Evaluation& task, const Sample& sample) noexcept;
 const char* reason(const Evaluation& task, double timeout) noexcept;
 Location locate(const mjData& data, int cube, int bin, const Geometry& geometry) noexcept;
 bool valid_task(const Evaluation& task) noexcept;
+bool valid_geometry(const Geometry& geometry) noexcept;
 
 }  // namespace virtlab::panda

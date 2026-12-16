@@ -80,6 +80,7 @@ def _checked(result: int) -> int:
                 -10: "Object is behind the overhead marker sensor",
                 -11: "Inconsistent simulation and control clocks",
                 -12: "Invalid controller state or task state",
+                -13: "Invalid cube or bin geometry",
             }[result]
         )
     return result
