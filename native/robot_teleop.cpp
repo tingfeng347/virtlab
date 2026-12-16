@@ -1,6 +1,6 @@
 // The desktop supplies sampled inputs. Cartesian motion follows the simulation
 // clock even when the viewport skips a frame or a gamepad is disconnected.
-#include "api.h"
+#include "robot_teleop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,27 +29,28 @@ VL_API int vl_robot_grip(double* command, int count, int key) noexcept {
     return 0;
 }
 
-VL_API int vl_robot_teleop(double* command, int count, double frequency, const char* held,
-                           double left_x, double left_y, double right_y, int close, int open) noexcept {
+VL_API int vl_robot_teleop(double* command, int count, double frequency, const char* held, double left_x,
+                           double left_y, double right_y, int close, int open) noexcept {
     if (!command || count != 4 || !held) return -1;
-    if (!(frequency > 0 && std::isfinite(frequency)) ||
-        !std::isfinite(left_x) || !std::isfinite(left_y) || !std::isfinite(right_y)) return -2;
+    if (!(frequency > 0 && std::isfinite(frequency)) || !std::isfinite(left_x) ||
+        !std::isfinite(left_y) || !std::isfinite(right_y))
+        return -2;
     for (int i = 0; i < count; ++i) {
         if (!std::isfinite(command[i])) return -2;
     }
 
     auto down = [&](char key) { return std::strchr(held, key) != nullptr; };
-    const double direction[] = {
-        down('D') - down('A') + vl_robot_stick(left_x),
-        down('W') - down('S') - vl_robot_stick(left_y),
-        down('E') - down('Q') - vl_robot_stick(right_y)
-    };
+    const double direction[] = {down('D') - down('A') + vl_robot_stick(left_x),
+                                down('W') - down('S') - vl_robot_stick(left_y),
+                                down('E') - down('Q') - vl_robot_stick(right_y)};
     const double dt = 1. / frequency;
     if (!std::isfinite(dt)) return -2;
     for (int i = 0; i < 3; ++i) {
         command[i] = std::clamp(command[i] + direction[i] * dt * kSpeed, kLower[i], kUpper[i]);
     }
-    if (open) command[3] = kOpen;
-    else if (close) command[3] = kClosed;
+    if (open)
+        command[3] = kOpen;
+    else if (close)
+        command[3] = kClosed;
     return 0;
 }
