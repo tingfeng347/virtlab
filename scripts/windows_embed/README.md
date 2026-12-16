@@ -15,7 +15,7 @@ PYTHON="$(uv python find --no-project --no-python-downloads 3.12)"
 | `--torch` | `VirtLab-Windows-x64-PyTorch.zip` | PyTorch 2.15.0+cpu，`torch:cpu` |
 | 省略 | `VirtLab-Windows-x64.zip` | NumPy，`cpu` |
 
-CUDA 版随包提供官方 Windows 轮子中的运行库。要用 GPU，请在有兼容 NVIDIA 显卡和驱动的 Windows 机器上运行 `VirtLab-CLI.exe hardware`，确认列出了 `cuda:0` 再选择它。训练默认设备仍为 `cpu`。实机 CUDA 检查见 [Windows 原生构建脚本](../windows.ps1) 和 [check_cuda.py](../check_cuda.py)。
+CUDA 版随包提供官方 Windows 轮子中的运行库。在有兼容 NVIDIA 显卡和驱动的 Windows 机器上运行 `VirtLab-CLI.exe hardware`，确认列出了 `cuda:0`。[工作台](../../virtlab/desktop/training.py)会优先选中检测通过的 CUDA 设备，保留用户的手动选择。[命令行训练](../../virtlab/jobs.py)默认使用 `cpu`，要在首张 NVIDIA 卡上训练，添加 `--device cuda:0`。实机 CUDA 检查见 [Windows 原生构建脚本](../windows.ps1) 和 [check_cuda.py](../check_cuda.py)。
 
 - `--offline` 复用首次构建留下的 `build/download` 和 `build/cache`。`--source` 可指定另一个 Git 工作区，应用、模型、样例、图标、C++ 源码与 `uv.lock` 均取自该目录。
 - 成品在新的 `build/windows-x64-*/` 目录中。解压整个 ZIP 后双击 `VirtLab.exe`，或运行 `VirtLab-CLI.exe hardware`。可用相邻的 `.zip.sha256` 和 `.manifest.json` 检查压缩包与每个文件。
