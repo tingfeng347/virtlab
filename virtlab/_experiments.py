@@ -372,6 +372,19 @@ class Experiment:
         self.channels = _channels(self.frame.observations)
         self._applied = _settings_key(definition)
 
+    def clock(self, episode):
+        """Inspect a pending deadline without submitting edits inside a policy callback."""
+        frame = self.frame
+        if episode.kind == "evaluation" or self.control == "replay":
+            return frame.duration, bool(frame.done)
+        timeout = episode._definition["state"]["protocol"]["timeout"]
+        if timeout == frame.duration:
+            return frame.duration, bool(frame.done)
+        # The stateless fork predicate uses the same end tolerance as stepping.
+        # The driver validates the whole edit before the next physical step.
+        running = _api().vl_experiment_can_fork(frame.time, timeout, 0.0, False, False)
+        return timeout, not running
+
     def sync(self, episode):
         if episode.kind == "evaluation":
             return

@@ -129,6 +129,32 @@ def test_edits_inside_policy_apply_to_the_next_capture_and_survive_reopening(pro
     assert replay["frames"] == saved["frames"]
 
 
+@pytest.mark.parametrize("fork", [False, True], ids=["debug", "branch"])
+def test_policy_can_read_its_edited_clock_without_reentering_the_driver(project, fork):
+    event = Episode(project, interval=0.1)
+    if fork:
+        event = Episode.branch(project, event.finish(), 0.2)
+    start = event.world.time
+    observed = []
+
+    def policy(obs):
+        protocol = event.definition["state"]["protocol"]
+        protocol["timeout"] = start + 0.04
+        observed.append((event.duration, event.done))
+        if len(observed) == 2:
+            protocol["timeout"] = obs["time"]
+            assert event.done and event.duration == obs["time"]
+            # Clock reads must not submit intermediate edits to the driver.
+            protocol["timeout"] = start + 0.04
+        return [0.5, -0.15, 0.25, 0.075]
+
+    event.policy = policy
+    saved = project.run(event.finish())
+    assert observed == [(start + 0.04, False)] * 2
+    assert saved["result"]["duration"] == pytest.approx(start + 0.04)
+    assert event.done
+
+
 def test_invalid_edit_consumes_no_frame_and_a_valid_extension_can_resume(project):
     event = Episode(project, interval=0.1)
     protocol = event.definition["state"]["protocol"]

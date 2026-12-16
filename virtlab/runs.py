@@ -161,8 +161,7 @@ class Episode:
 
     @property
     def duration(self):
-        self._run.sync(self)
-        return self._run.frame.duration
+        return self._run.clock(self)[0]
 
     @property
     def next_checkpoint(self):
@@ -170,8 +169,7 @@ class Episode:
 
     @property
     def done(self):
-        self._run.sync(self)
-        return bool(self._run.frame.done)
+        return self._run.clock(self)[1]
 
     def append(self):
         self._run.sample(self)
