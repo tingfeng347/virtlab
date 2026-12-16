@@ -28,10 +28,40 @@ DEFAULT_CONFIG = dict(
 )
 
 
+def _same(left, right):
+    """Array comparisons must be scalar and preserve precision-dependent model choices."""
+    if left is right:
+        return True
+    if isinstance(left, np.ndarray) or isinstance(right, np.ndarray):
+        return (
+            isinstance(left, np.ndarray)
+            and isinstance(right, np.ndarray)
+            and left.dtype == right.dtype
+            and np.array_equal(left, right)
+        )
+    if isinstance(left, np.generic) or isinstance(right, np.generic):
+        return type(left) is type(right) and bool(left == right)
+    if isinstance(left, dict):
+        return (
+            isinstance(right, dict)
+            and left.keys() == right.keys()
+            and all(_same(v, right[k]) for k, v in left.items())
+        )
+    if isinstance(left, (tuple, list)):
+        return (
+            isinstance(right, type(left))
+            and len(left) == len(right)
+            and all(_same(a, b) for a, b in zip(left, right, strict=True))
+        )
+    return bool(left == right)
+
+
 def _layout(scene):
-    value = deepcopy(scene)
+    # Only these positions are applied directly by the existing native session.
+    value = dict(scene)
     for key in ("cube", "bin"):
-        value[key].pop("position")
+        value[key] = dict(scene[key])
+        del value[key]["position"]
     return value
 
 
@@ -80,7 +110,7 @@ class PandaWorld:
         rng = np.random.default_rng(next_seed)
         half_cube = np.array(new_scene["cube"]["size"]) / 2
         half_bin = np.array(new_scene["bin"]["size"]) / 2
-        if not self.scene or _layout(new_scene) != _layout(self.scene):
+        if not self.scene or not _same(_layout(new_scene), _layout(self.scene)):
             model, model_digest = compile_model(new_scene, self.path)
             data = mj.MjData(model)
             drive = PandaDrive(model)
@@ -187,7 +217,7 @@ class PandaWorld:
         config = _parameters(snap["config"])
         target = self
         # Recompile only when the frozen task differs from the active task.
-        if snap["scene"] != self.scene or config != self.config:
+        if not _same(snap["scene"], self.scene) or not _same(config, self.config):
             target = PandaWorld(snap["scene"], snap["seed"], config, self.path)
             if target.model_digest != snap["model"]:
                 raise ValueError("robot asset changed")
