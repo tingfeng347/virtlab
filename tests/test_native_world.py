@@ -196,3 +196,37 @@ def test_invalid_marker_noise_and_geometry_rejected_before_reset():
             world.config, world.scene, world.half_cube, [0.12, 0.008, 0.05], np.random.default_rng(8)
         )
     assert world.snapshot() == saved
+
+
+def test_ik_interrupts_reach_the_caller_without_advancing_or_corrupting_a_demo(tmp_path, monkeypatch):
+    from virtlab.project import Project
+    from virtlab.runs import Episode
+
+    project = Project.create(tmp_path / "manual")
+    demo = Episode(project, kind="demo", action_source="manual")
+    world = demo.world
+    command = [0.34, 0.08, 0.12, 0.03]
+    saved = world.snapshot()
+    reference = PandaWorld()
+    reference.restore(saved)
+
+    def interrupt(*args):
+        raise KeyboardInterrupt("cancelled")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(np.linalg, "solve", interrupt)
+        for attempt in (
+            lambda: demo.step(command),
+            lambda: world.step(command),
+            lambda: world.reset(seed=5),
+            lambda: world.drive.solve(command),
+        ):
+            with pytest.raises(KeyboardInterrupt, match="cancelled"):
+                attempt()
+            assert world.snapshot() == saved
+            assert len(demo.frames) == 1 and "action" not in demo.frames[0]
+
+    demo.step(command)
+    reference.step(command)
+    assert world.snapshot() == reference.snapshot()
+    assert project.run(demo.save())["frames"][0]["action"] == command

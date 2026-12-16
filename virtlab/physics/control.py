@@ -34,17 +34,27 @@ class _LeastSquares(c.Structure):
         # experiments. Each callback owns its arrays and never sees a world.
         jt, error, delta = np.empty((7, 6)), np.empty(6), np.empty(7)
         eye = np.eye(6)
+        self._interrupts = interrupts = []
 
         @_Solve
         def solve(damping):
             try:
                 delta[:] = jt @ np.linalg.solve(jt.T @ jt + eye * damping, error)
             except Exception:
-                # Never unwind through the C ABI.
+                return -1
+            except BaseException as exc:
+                # ctypes drops exceptions escaping a callback. Let C++ abort
+                # the transition and roll back a reset before propagating it.
+                interrupts.append(exc)
                 return -1
             return 0
 
         super().__init__(jt.ctypes.data, error.ctypes.data, delta.ctypes.data, solve)
+
+    def check(self, status):
+        if self._interrupts:
+            raise self._interrupts.pop()
+        return _checked(status)
 
 
 @lru_cache(maxsize=1)
@@ -88,6 +98,7 @@ class PandaDrive:
         self.scratch = mj.MjData(model)
         self.jac = np.empty((6, model.nv))
         self._solver = _LeastSquares()
+        self._check = self._solver.check if self._solver is not None else _checked
         self._handle = c.c_void_p()
         self._lib, engine = _api()
         _checked(
@@ -126,15 +137,17 @@ class PandaDrive:
         return data._address
 
     def initialize(self, data, action):
-        _checked(self._lib.vl_panda_initialize(self._handle, self._data(data), _vector(_Vec4, action)))
+        self._check(
+            self._lib.vl_panda_initialize(self._handle, self._data(data), _vector(_Vec4, action))
+        )
 
     def solve(self, action, iterations=4):
-        _checked(self._lib.vl_panda_solve(self._handle, _vector(_Vec4, action), iterations))
+        self._check(self._lib.vl_panda_solve(self._handle, _vector(_Vec4, action), iterations))
         return self.memory
 
     def command(self, data, action):
         ctrl = np.empty(self.model.nu)
-        _checked(
+        self._check(
             self._lib.vl_panda_command(
                 self._handle, self._data(data), _vector(_Vec4, action), ctrl.ctypes.data
             )
