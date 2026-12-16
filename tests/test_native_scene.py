@@ -5,7 +5,7 @@ import xml.etree.ElementTree as et
 import numpy as np
 import pytest
 
-from virtlab.physics import default_scene
+from virtlab.physics import PandaWorld, default_scene
 from virtlab.physics.model import BIN_FLOOR, BIN_WALL, _objects, compile_model
 from virtlab.project import validate
 
@@ -105,3 +105,34 @@ def test_mixed_float32_and_json_fields_match_legacy_mjcf():
     assert root.find(".//geom[@name='bin_x1']").get("pos") == "0.1159999966621 0 0.004"
     assert root.find(".//geom[@name='bin_0_-1_lower']").get("size") == "0.0034 0.1169999986887"
     assert isinstance(scene["wide"]["mass"], np.float32)
+
+
+@pytest.mark.parametrize("table_dtype", [float, np.float32, np.float64])
+@pytest.mark.parametrize("cube_dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("bin_dtype", [np.float32, np.float64])
+def test_marker_heights_retain_each_numpy_addition_dtype(table_dtype, cube_dtype, bin_dtype):
+    # With identical dimensions, a Python float and a NumPy float64 promote a
+    # float32 size differently. The difference reaches IK at the release.
+    scene = default_scene()
+    table = scene["table"]
+    table["position"][2] = table_dtype(-0.0167534)
+    table["size"][2] = table_dtype(table["size"][2])
+    for key, dtype in (("cube", cube_dtype), ("bin", bin_dtype)):
+        scene[key]["size"] = np.asarray(scene[key]["size"], dtype=dtype)
+    world = PandaWorld(scene, seed=5)
+    top = table["position"][2] + table["size"][2] / 2
+    assert world.pick[2] == float(top + world.half_cube[2])
+    assert world.place[2] == float(top + BIN_FLOOR + world.half_cube[2])
+
+    # Projecting the two markers uses centre heights. The target pose instead
+    # uses the cube resting on the bin floor. Check both paths independently.
+    camera = world.data.camera("overhead")
+    noise = np.random.default_rng(5).normal(0, 0.23, size=(2, 2))
+    focal = 480 / np.tan(np.radians(55) / 2)
+    for i, (key, observed, half) in enumerate(
+        (("cube", world.pick, world.half_cube), ("bin", world.place, world.half_bin))
+    ):
+        relative = world.data.body(key).xpos - camera.xpos
+        pixels = np.rint(focal * relative[:2] / -relative[2]) + noise[i]
+        expected = camera.xpos[:2] + pixels * (camera.xpos[2] - (top + half[2])) / focal
+        np.testing.assert_allclose(observed[:2], expected, rtol=0, atol=1e-14)

@@ -76,12 +76,14 @@ struct World {
         return std::isfinite(output[0]) && std::isfinite(output[1]) && std::isfinite(z);
     }
 
-    int reset(const Parameters& params, const Layout& scene, const double* noise) noexcept {
+    int reset(const Parameters& params, const Layout& scene, const double* noise,
+              unsigned precision) noexcept {
         if (!params.valid()) return -9;
         if (!finite(scene.cube) || !finite(scene.bin) || !std::isfinite(scene.table_top) ||
             !std::all_of(noise, noise + 4, [](double v) { return std::isfinite(v); })) return -2;
         if (!valid_geometry(scene.geometry)) return -13;
-        if (!ready) return start(params, scene, noise);
+        if (precision & ~(FloorHeight32 | CubeHeight32 | BinHeight32)) return -1;
+        if (!ready) return start(params, scene, noise, precision);
 
         // The scene can reuse the existing model, yet still fail after setConst
         // (e.g. a marker behind the camera or an unavailable numeric provider).
@@ -102,7 +104,7 @@ struct World {
         std::copy_n(drive.memory, 7, previous_memory);
 
         ready = false;
-        const int status = start(params, scene, noise);
+        const int status = start(params, scene, noise, precision);
         if (status == 0) return 0;
         configure(previous_config, previous_geometry, previous_cube, previous_bin);
         if (int error = vl_restore(&drive.engine, &model, &data, physics.get(), size)) return error;
@@ -126,7 +128,8 @@ struct World {
         drive.engine.set_const(&model, &data);
     }
 
-    int start(const Parameters& params, const Layout& scene, const double* noise) noexcept {
+    int start(const Parameters& params, const Layout& scene, const double* noise,
+              unsigned precision) noexcept {
         configure(params, scene.geometry, scene.cube, scene.bin);
         const Engine& engine = drive.engine;
         engine.reset_data(&model, &data);
@@ -134,9 +137,18 @@ struct World {
         *events = 0;
         *work = 0;
         state = {};
-        if (!marker(cube, scene.table_top + geometry.half_cube[2], noise, state.pick) ||
-            !marker(bin, scene.table_top + geometry.half_bin[2], noise + 2, state.place)) return -10;
-        state.place[2] = scene.table_top + geometry.floor + geometry.half_cube[2];
+        // A tensor-backed scene may mix single and double precision. Round
+        // each sum in its source dtype before camera projection or IK.
+        const auto add = [precision](double a, double b, MarkerPrecision flag) {
+            return (precision & flag) ? float(a) + float(b) : a + b;
+        };
+        const double floor = add(scene.table_top, geometry.floor, FloorHeight32);
+        const double cube_z = add(scene.table_top, geometry.half_cube[2], CubeHeight32);
+        const double bin_z = add(scene.table_top, geometry.half_bin[2], BinHeight32);
+        if (!marker(cube, cube_z, noise, state.pick) || !marker(bin, bin_z, noise + 2, state.place))
+            return -10;
+        state.place[2] = add(floor, geometry.half_cube[2], CubeHeight32);
+        if (!std::isfinite(state.place[2])) return -2;
         constexpr double zero[2] = {};
         expert(0, state.pick, state.place, zero, zero, state.action);
         if (int status = drive.initialize(data, state.action)) return status;
@@ -231,8 +243,13 @@ VL_API void vl_panda_world_delete(World* world) noexcept { delete world; }
 
 VL_API int vl_panda_reset(World* world, const Parameters* config, const Layout* layout,
                           const double* noise) noexcept {
+    return vl_panda_reset_mixed(world, config, layout, noise, 0);
+}
+
+VL_API int vl_panda_reset_mixed(World* world, const Parameters* config, const Layout* layout,
+                                const double* noise, unsigned marker_precision) noexcept {
     if (!world || !config || !layout || !noise) return -1;
-    return world->reset(*config, *layout, noise);
+    return world->reset(*config, *layout, noise, marker_precision);
 }
 
 VL_API std::int64_t vl_panda_cycle(const World* world) noexcept {
