@@ -142,9 +142,9 @@ class Episode:
             self._definition,
             intervention=action_source == "manual" or any(pick_offset) or any(place_offset),
         )
-        self.policy = policy
-        if self.policy is None and self._run.control != "manual":
-            self.policy = controller(self._definition)
+        self._policy = policy
+        if policy is None and self._run.control != "manual":
+            self._policy = controller(self._definition)
         self.append()
 
     @property
@@ -176,10 +176,16 @@ class Episode:
     def policy(self):
         if self.kind == "branch" and self._run.control != "manual":
             return self._preview
+        if self.kind == "evaluation" and self._run.control == "policy":
+            # NumPy's read-only flag can be reset by the owner of an array.
+            # Keep the inference weights private even when inspected mid-run.
+            return controller(self.definition)
         return self._policy
 
     @policy.setter
     def policy(self, value):
+        if self.kind == "evaluation":
+            raise PermissionError("正式评测期间不能更换策略")
         self._policy = value
 
     def _preview(self, observation):
@@ -324,6 +330,7 @@ def evaluate(project, policy, seeds, *, state=None, source=None):
         raise ValueError("Evaluation requires distinct non-negative integer seeds")
     policy = load_policy(policy).as_dict()
     state = deepcopy(state or project.state())
+    source = deepcopy(source)
     results = []
     for seed in seeds:
         sample = deepcopy(state)
