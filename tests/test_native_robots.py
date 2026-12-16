@@ -117,3 +117,8 @@ def test_sessions_can_advance_in_parallel_without_sharing_commands():
     assert open_.result()["gripper"] > 0.078
     assert a.snapshot()["elapsed"] == 0.6 and b.snapshot()["elapsed"] == 0.8
     assert a.controller.targets != b.controller.targets
+    with pytest.raises(ValueError, match="different worlds"):
+        a.controller.reset(b.data)
+    a.controller.reset(a.data)
+    assert a.controller.targets == {}
+    assert a.frame()["time"] == close.result()["time"] and a.frame()["gripper"] == 0.08

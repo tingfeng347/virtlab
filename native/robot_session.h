@@ -72,6 +72,7 @@ public:
     void replay(double time, std::span<const double> qpos, std::span<const double> qvel,
                 std::span<const double> ctrl);
 
+    void initialize_controller(mjData& data);
     void validate(const Targets& targets) const;
     void set_targets(const Targets& targets);
     [[nodiscard]] const Targets& targets() const noexcept { return targets_; }

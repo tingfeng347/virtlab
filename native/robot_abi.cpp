@@ -87,6 +87,11 @@ VL_API const char* vl_robot_replay(Session* s, double time, const double* qpos, 
     return checked([&] { s->replay(time, buffer(qpos, nq), buffer(qvel, nv), buffer(ctrl, nu)); });
 }
 
+VL_API const char* vl_robot_reset_controller(Session* s, mjData* data) noexcept {
+    if (!s || !data) return "Missing robot or data";
+    return checked([&] { s->initialize_controller(*data); });
+}
+
 VL_API const char* vl_robot_get_targets(const Session* s, Targets* out) noexcept {
     if (!s || !out) return "Missing robot or targets";
     *out = s->targets();

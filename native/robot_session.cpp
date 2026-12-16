@@ -131,6 +131,12 @@ void Session::reset() {
     }
 }
 
+void Session::initialize_controller(mjData& data) {
+    if (!controller_) throw std::invalid_argument("No verified position controller for this model");
+    targets_ = {};
+    controller_->initialize(data);
+}
+
 void Session::validate(const Targets& targets) const {
     if (controller_) controller_->controls().validate(targets);
     else if (targets.mask) throw std::invalid_argument("No verified position controller for this model");

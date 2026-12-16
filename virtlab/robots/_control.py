@@ -139,6 +139,7 @@ def _api():
         "capture": [ptr, c.POINTER(_Checkpoint), ptr, size],
         "restore": [ptr, c.POINTER(_Checkpoint), ptr, size],
         "replay": [ptr, c.c_double, ptr, size, ptr, size, ptr, size],
+        "reset_controller": [ptr, ptr],
         "get_targets": [ptr, c.POINTER(_Targets)],
         "targets": [ptr, c.POINTER(_Targets), integer],
         "command": [ptr, ptr, ptr, size],
@@ -307,6 +308,13 @@ class Controller:
         with runtime.lock:
             runtime.api.vl_robot_targets(runtime.handle, values, False)
         return runtime.decode(values)
+
+    def reset(self, data):
+        runtime = self._native
+        if data.model._address != self.m._address:
+            raise ValueError("Model and data belong to different worlds")
+        with runtime.lock:
+            runtime.api.vl_robot_reset_controller(runtime.handle, data._address)
 
     def command(self, data):
         runtime = self._native
