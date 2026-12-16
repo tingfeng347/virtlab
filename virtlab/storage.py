@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ._project import command
+from ._sensors import check_clock
 
 
 def now() -> str:
@@ -171,8 +172,7 @@ class Store:
     def record(self, kind, definition, result, frames, checkpoints, *, labels=None) -> str:
         if kind not in {"demo", "debug", "branch", "evaluation", "robot"}:
             raise ValueError(kind)
-        if not frames or any(b["time"] <= a["time"] for a, b in zip(frames, frames[1:])):
-            raise ValueError("Expected a non-empty, strictly increasing simulation clock")
+        check_clock(frames)
         raw = encode(dict(frames=frames, checkpoints=checkpoints))
         payload = zlib.compress(raw, 3)
         checksum = run_digest(kind, definition, result, raw)

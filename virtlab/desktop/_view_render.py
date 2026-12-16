@@ -211,7 +211,6 @@ class ViewRenderer:
     def __init__(self, model, prefs):
         self.source = model
         self.model = model
-        self.data = mj.MjData(model)
         self.scene = mj.MjvScene(model, maxgeom=max(512, model.ngeom * 2 + 128))
         self.options = mj.MjvOption()
         self.options.geomgroup[3:] = 0
@@ -246,6 +245,9 @@ class ViewRenderer:
                     except (RuntimeError, mj.FatalError):
                         if not samples:
                             raise
+                # The offscreen MSAA fallback can require a private model.
+                # Only bind replay storage once that choice is final.
+                self.data = mj.MjData(self.model)
                 self.context.readDepthMap = mj.mjtDepthMap.mjDEPTH_ZERONEAR
                 graphics.remember_viewport(info, requested, self.context)
         except Exception:
