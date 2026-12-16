@@ -98,6 +98,16 @@ def test_evaluation_keeps_its_starting_definition_when_saved_and_forked(project)
     event = Episode(project, **args)
     event.step()
 
+    event.world.config["timeout"] = 0.1
+    event.world.config["release_in_bin"] = False
+    event.world.scene["cube"].clear()
+    event.world.evaluation.collision = True
+    event.world.pick[0] = 0.0
+    event.world.drive.memory[0] = 0.5
+    with pytest.raises(PermissionError):
+        event.world.reset()
+    with pytest.raises(PermissionError):
+        event.world.restore(event.world.snapshot())
     state["scene"]["cube"].clear()
     source["version"]["seeds"].append(10)
     view = event.definition
@@ -117,6 +127,7 @@ def test_evaluation_keeps_its_starting_definition_when_saved_and_forked(project)
     assert saved["definition"] == clean["definition"]
     assert saved["checkpoints"] == clean["checkpoints"]
     assert saved["frames"] == clean["frames"]
+    assert saved["result"] == clean["result"]
     assert saved["result"]["duration"] == 1.0
     robot = Tools(reopened, "robot")
     assert robot.call("observe", {"run": rid, "index": 0}) == clean["frames"][0]["obs"]
