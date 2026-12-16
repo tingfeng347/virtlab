@@ -140,7 +140,7 @@ class WorldSession:
             table["position"][2] + table["size"][2] / 2,
         )
         noise = _Vec4(*rng.normal(0, 0.23, size=4))
-        _checked(self._lib.vl_panda_reset(self._handle, params, layout, noise))
+        self._drive._check(self._lib.vl_panda_reset(self._handle, params, layout, noise))
 
     @property
     def cycle(self):
@@ -161,14 +161,16 @@ class WorldSession:
     def step(self, action):
         command = self._command(action)
         output = _Observation()
-        _checked(self._lib.vl_panda_step(self._handle, command.ctypes.data, command.size, output))
+        self._drive._check(
+            self._lib.vl_panda_step(self._handle, command.ctypes.data, command.size, output)
+        )
         return output
 
     def frame(self, action=None):
         command = None if action is None else self._command(action)
         output = _Frame()
         while True:
-            count = _checked(
+            count = self._drive._check(
                 self._lib.vl_panda_frame(
                     self._handle,
                     None if command is None else command.ctypes.data,
