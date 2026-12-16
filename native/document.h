@@ -41,5 +41,5 @@ inline std::array<double, 3> coordinates(const Json& item, const std::string& fi
 
 Json archive_index(const Json& request);
 Json schedule(const Json& event);
-Json scene_model(const Json& scene, double wall, double floor);
+Json scene_model(const Json& request);
 }  // namespace virtlab

@@ -1,10 +1,12 @@
 """Check MuJoCo's compiled model, including the geometry IDs used by recordings."""
 
+import xml.etree.ElementTree as et
+
 import numpy as np
 import pytest
 
 from virtlab.physics import default_scene
-from virtlab.physics.model import BIN_FLOOR, BIN_WALL, compile_model
+from virtlab.physics.model import BIN_FLOOR, BIN_WALL, _objects, compile_model
 from virtlab.project import validate
 
 
@@ -71,3 +73,35 @@ def test_compilation_is_independent_of_dictionary_order():
     assert reference.names == reordered.names
     for field in ("qpos0", "body_inertia", "geom_matid", "geom_pos", "mat_rgba", "mat_specular"):
         np.testing.assert_array_equal(getattr(reference, field), getattr(reordered, field))
+
+
+def test_mixed_float32_and_json_fields_match_legacy_mjcf():
+    # The stable strings come from the pre-migration NumPy compiler. A single
+    # promoted mass or angle can change every frame after the next contact.
+    scene = default_scene()
+    scene["cube"].update(
+        mass=np.float32(0.08),
+        roughness=np.float32(0.65),
+        friction=np.float32(0.6),
+        rotation=np.array([3.1, 7.5, 30], dtype=np.float32),
+        inertia=[0.000021, 0.000022, 0.000023],
+    )
+    scene["wide"] = {**scene["bin"], "mass": np.float32(0.42)}
+    scene["bin"]["size"] = np.asarray(scene["bin"]["size"], dtype=np.float32)
+    scene["table"]["roughness"] = np.array(0.32, dtype=np.float32)
+    root = et.fromstring("<mujoco><asset/><worldbody/></mujoco>")
+    _objects(root, scene)
+    cube = root.find(".//body[@name='cube']")
+    assert cube.get("euler") == "0.05410520359874 0.1308996975422 0.5235987901688"
+    assert cube.find("inertial").get("mass") == cube.find("geom").get("mass") == "0.08"
+    assert cube.find("geom").get("friction") == "0.6000000238418579 0.004 0.0001"
+    assert root.find(".//material[@name='vl_cube']").get("specular") == "0.23800002"
+    assert root.find(".//material[@name='vl_table']").get("shininess") == "0.6499999761581"
+
+    # The two bins have identical nominal sizes and total mass. Only the
+    # container with a float32 size vector rounds its piece masses to float32.
+    assert root.find(".//geom[@name='wide_floor']").get("mass") == "0.15436972502041918"
+    assert root.find(".//geom[@name='bin_floor']").get("mass") == "0.15436973"
+    assert root.find(".//geom[@name='bin_x1']").get("pos") == "0.1159999966621 0 0.004"
+    assert root.find(".//geom[@name='bin_0_-1_lower']").get("size") == "0.0034 0.1169999986887"
+    assert isinstance(scene["wide"]["mass"], np.float32)

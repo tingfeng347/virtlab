@@ -9,8 +9,10 @@
 using virtlab::Json;
 
 namespace {
-Json compile(const Json& scene, int expected = 0, double wall = 0.006, double floor = 0.01) {
-    const Json request = {{"op", "scene_model"}, {"scene", scene}, {"wall", wall}, {"floor", floor}};
+Json compile(const Json& scene, int expected = 0, double wall = 0.006, double floor = 0.01,
+             const Json& precision = nullptr) {
+    Json request = {{"op", "scene_model"}, {"scene", scene}, {"wall", wall}, {"floor", floor}};
+    if (!precision.is_null()) request["float32"] = precision;
     const auto input = request.dump();
     char* data = nullptr;
     std::size_t size = 0;
@@ -59,6 +61,17 @@ int main() {
     double total = 0;
     for (const auto& part : parts) total += part.at("mass").get<double>();
     assert(std::abs(total - 0.36) < 1e-15);
+
+    const Json precision = {{"cube", {{"rotation", true}}}, {"bin", {{"size", true}}}};
+    const auto typed = compile(scene, 0, 0.006, 0.01, precision);
+    assert(typed.at(1).at("angles").at(1) == float(std::numbers::pi / 2));
+    assert(typed.at(1).at("boxes") == movable.at("boxes"));
+    assert(typed.at(0).at("boxes").at(0).at("half") == Json::array({0.125, float(0.1), 0.005}));
+    compile(scene, 1, 0.006, 0.01, Json::array());
+    compile(scene, 1, 0.006, 0.01, {{"bin", {{"size", "true"}}}});
+    auto oversized = scene;
+    oversized["cube"]["rotation"] = {0, 1e250, 0};
+    compile(oversized, 1, 0.006, 0.01, precision);
 
     compile(scene, 1, 0.1);
     compile(scene, 1, 0.006, 0.1);
