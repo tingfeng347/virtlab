@@ -76,7 +76,7 @@ open dist/VirtLab.app
 
 ## 从源码启动
 
-在仓库根目录使用 Python 3.12、uv 和支持 C++20 的本机编译器。下面的命令使用独立的 `.dev` 环境，保留项目原有的 `.venv`。依赖由 [uv.lock](../uv.lock) 固定。
+在仓库根目录使用 Python 3.12、uv 和支持 C++20 的本机编译器。下面的命令使用独立的 `.dev` 环境，保留项目原有的 `.venv`。依赖由 [uv.lock](../uv.lock) 固定。构建脚本读取 MuJoCo 和 nlohmann/json 的头文件，后者在开发依赖中。保留默认开发依赖。修改 C++ 源文件、切换版本或更新 MuJoCo 后，请重新编译并重启工作台。
 
 ```sh
 UV_PROJECT_ENVIRONMENT=.dev uv sync --locked
@@ -152,6 +152,8 @@ printf '%s\n' '{"id":1,"method":"preview","params":{"changes":{"bin":{"size":[0.
 ```
 
 ## 测试和本地打包
+
+安装 CMake 3.20 或更高版本后，可单独运行 `.dev/bin/python scripts/check_native.py`。它在 `build/native-tests` 编译并加载独立的动态库，生成场景后运行 CTest。独立宿主会验证抓放、复跑、修正分支和双世界并发。测试目录、旧版存档复核及无 Python 构建方法见 [C++ 平台核心](平台核心.md)。
 
 ```sh
 .dev/bin/python -m pytest -q
