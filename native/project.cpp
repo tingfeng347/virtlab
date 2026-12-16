@@ -116,13 +116,32 @@ struct Diagnostics {
     bool invalid = false;
 };
 
+// JSON has already validated UTF-8. Match str.strip() for names entered
+// through the desktop, including full-width spaces from a Chinese IME.
+bool has_text(std::string_view text) {
+    constexpr std::string_view spaces[] = {"\u0085", "\u00a0", "\u1680", "\u2000", "\u2001",
+                                           "\u2002", "\u2003", "\u2004", "\u2005", "\u2006",
+                                           "\u2007", "\u2008", "\u2009", "\u200a", "\u2028",
+                                           "\u2029", "\u202f", "\u205f", "\u3000"};
+    while (!text.empty()) {
+        const auto c = static_cast<unsigned char>(text.front());
+        if (c < 128) {
+            if (!(9 <= c && c <= 13) && !(28 <= c && c <= 32)) return true;
+            text.remove_prefix(1);
+        } else {
+            auto match = std::ranges::find_if(spaces, [&](auto s) { return text.starts_with(s); });
+            if (match == std::end(spaces)) return true;
+            text.remove_prefix(match->size());
+        }
+    }
+    return false;
+}
+
 void check_object(const std::string& key, const Json& item, std::vector<Bounds>& bounds) {
     require(identifier(key), "id");
     const auto name = item.value("name", "");
     const auto kind = item.value("kind", "");
-    require(name.find_first_not_of(" \t\n\r\f\v") != std::string::npos &&
-                one_of(kind, {"table", "box", "camera", "robot", "bin"}),
-            "name / kind");
+    require(has_text(name) && one_of(kind, {"table", "box", "camera", "robot", "bin"}), "name / kind");
     const auto color = item.value("color", "");
     require(color.size() == 7 && color.front() == '#' &&
                 color.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos &&

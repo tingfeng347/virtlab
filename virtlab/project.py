@@ -92,7 +92,10 @@ class Project(Store):
     def _plan(self, changes, *, actor, base, commit, allow_overlap):
         # JSON object keys are strings. Reject implicit numeric-to-string
         # conversions before serialisation can alias distinct input keys.
-        if isinstance(changes, dict) and not all(isinstance(key, str) for key in changes):
+        if isinstance(changes, dict) and any(
+            not isinstance(key, str) or (patch is not None and not isinstance(patch, dict))
+            for key, patch in changes.items()
+        ):
             raise ValueError("Invalid object patch")
         plan = command(
             "plan",

@@ -31,9 +31,20 @@ def _api():
 def command(op, **arguments):
     # Preserve insertion order for the human-visible diff. The storage layer
     # separately canonicalises persisted data before computing its digest.
-    request = json.dumps(
-        {"op": op, **arguments}, ensure_ascii=False, allow_nan=False, separators=(",", ":")
-    ).encode()
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    try:
+        request = encoder.encode({"op": op, **arguments}).encode()
+    except ValueError:
+        # NaN and infinity have no JSON representation. A null numeric
+        # field gets the same object-specific diagnostic from the core.
+        # Do not coerce revisions, actions or the entire patch to null.
+        if op not in ("validate", "plan"):
+            raise
+        key = "scene" if op == "validate" else "changes"
+        if not isinstance(arguments[key], dict):
+            raise
+        arguments[key] = json.loads(json.dumps(arguments[key]), parse_constant=lambda _: None)
+        request = encoder.encode({"op": op, **arguments}).encode()
     core = _api()
     response = c.c_void_p()
     size = c.c_size_t()

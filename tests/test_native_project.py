@@ -58,3 +58,26 @@ def test_only_people_can_accept_overlapping_geometry(tmp_path):
     assert p.edit(change, allow_overlap=True) == 2
     with pytest.raises(Conflict):
         p.edit({"bin": {"name": "过时"}}, base=1)
+
+
+def test_blank_names_follow_unicode_whitespace_rules(tmp_path):
+    p = Project.create(tmp_path / "blank")
+    for blank in [" \t", "\u3000", "\u00a0\u202f\u2009", "\x1c\u0085\u2028"]:
+        assert p.preview({"cube": {"name": blank}})["errors"] == ["cube · name / kind"]
+    assert not p.preview({"cube": {"name": "\u3000方块\u3000"}})["errors"]
+
+
+@pytest.mark.parametrize("bad", [float("inf"), -float("inf"), float("nan")])
+def test_nonfinite_edits_have_field_diagnostics_and_never_commit(tmp_path, bad):
+    p = Project.create(tmp_path / "numbers")
+    scene = p.state()["scene"]
+    scene["cube"]["position"][1] = bad
+    scene["bin"]["friction"] = bad
+    assert set(validate(scene)) == {"cube · position", "bin · mass / friction / roughness"}
+    patch = {"cube": {"position": [0, bad, 0]}}
+    assert p.preview(patch)["errors"] == ["cube · position"]
+    with pytest.raises(ValueError, match="cube · position"):
+        p.edit(patch, allow_overlap=True)
+    with pytest.raises(ValueError, match="Invalid object patch"):
+        p.edit({"cube": bad})
+    assert p.state()["revision"] == 1
