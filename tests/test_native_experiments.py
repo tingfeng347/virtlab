@@ -1,0 +1,122 @@
+"""Native episode driver with real MuJoCo frames and Python host failures."""
+
+from copy import deepcopy
+
+import pytest
+
+from virtlab.project import Project
+from virtlab.runs import Episode, can_branch_at
+
+
+@pytest.fixture
+def project(tmp_path):
+    p = Project.create(tmp_path / "lab")
+    p.configure(protocol={"timeout": 1.0})
+    return p
+
+
+def test_retry_failed_publication_does_not_repeat_action(project, monkeypatch):
+    capture = Episode(project, interval=0.02)
+    clean = Episode(project, interval=0.02)
+    initial = deepcopy(capture.frames)
+    with monkeypatch.context() as patch:
+
+        def reject():
+            raise OSError("recorder unavailable")
+
+        patch.setattr(capture.world, "snapshot", reject)
+        with pytest.raises(OSError, match="recorder unavailable"):
+            capture.step()
+        assert capture.frames == initial and capture.next_checkpoint == 0.02
+        assert capture.world.time == 0.02
+        with pytest.raises(ValueError, match="Unrecorded"):
+            capture.save()
+        with pytest.raises(RuntimeError, match="pending"):
+            capture.step()
+    capture.append()
+    assert capture.world.time == capture.frames[-1]["time"] == 0.02
+    assert capture.next_checkpoint == 0.04
+    assert project.run(capture.finish())["digest"] == project.run(clean.finish())["digest"]
+
+
+def test_propagate_callback_errors_without_consuming_a_step(project):
+    event = Episode(project)
+    first = deepcopy(event.frames)
+    original = event.policy
+
+    def reenter(obs):
+        event.step()
+
+    event.policy = reenter
+    with pytest.raises(RuntimeError, match="already running"):
+        event.finish()
+    for bad in ([1, 2, 3], [float("inf"), 2, 3, 4]):
+        event.policy = lambda obs: bad
+        with pytest.raises(ValueError, match="finite"):
+            event.step()
+    assert first == event.frames and not project.runs()
+    assert event.world.time == event.frames[-1]["time"] == 0.0
+    event.policy = original
+    event.step()
+    assert len(event.frames) == 2
+
+
+def test_evaluation_uses_frozen_permissions_and_simulation_deadline(project):
+    project.configure(protocol={"observations": ["time", "pick", "place"]})
+    event = Episode(project, kind="evaluation", interval=0.13)
+    event.definition["state"]["protocol"]["timeout"] = 0.1
+    event.definition["state"]["protocol"]["observations"].append("joints")
+    assert event.duration == 1.0
+    received = []
+
+    def learner(obs):
+        received.append(set(obs))
+        obs["pick"].clear()
+        return [0.5, -0.15, 0.25, 0.075]
+
+    event.policy = learner
+    with pytest.raises(PermissionError):
+        event.step([0, 0, 0, 0])
+    event.step()
+    assert received == [{"time", "pick", "place"}]
+    assert event.frames[0]["obs"]["pick"] and "joints" not in event.frames[1]["obs"]
+    for args in ({"action_source": "manual"}, {"place_offset": (0, 0.01)}):
+        with pytest.raises(PermissionError):
+            Episode(project, kind="evaluation", **args)
+
+
+def test_branch_previews_and_legacy_shift_are_exact(tmp_path):
+    p = Project.create(tmp_path / "lab")
+    p.configure(protocol={"timeout": 5.5})
+    root = Episode(p, interval=0.1).finish()
+    shifted = Episode.branch(p, root, 4.5, offset=(0, 0.03))
+    before = shifted.policy(shifted.frames[-1]["obs"])
+    shifted.step()
+    assert shifted.frames[-2]["action"] == before
+    shifted.definition["post_offset"] = shifted.definition.pop("offset_history")[0][1]
+    legacy = shifted.finish()
+    again = Episode.branch(p, legacy, 4.1)
+    assert again.definition["offset_history"] == [[4.5, [0, 0.03]]]
+    assert p.run(again.finish())["frames"] == p.run(legacy)["frames"]
+
+
+def test_manual_replay_previews_and_terminal_rules(project):
+    demo = Episode(project, kind="demo", action_source="manual", interval=0.2)
+    command = [0.46, -0.20, 0.25, 0.045]
+    for _ in range(10):
+        demo.step(command)
+    rid = demo.save()
+    run = project.run(rid)
+    assert not can_branch_at(run, 0.2, manual=False)
+    assert can_branch_at(run, 0.2, manual=True)
+    auto = Episode.branch(project, rid, 0)
+    assert auto.policy({}) == command
+    assert project.run(auto.finish())["frames"] == run["frames"]
+    with pytest.raises(ValueError, match="earlier"):
+        Episode.branch(project, rid, 0.2)
+    live = Episode.branch(project, rid, 0.2, manual=True)
+    assert live.policy is None and live.duration == 1.0
+    with pytest.raises(ValueError, match="遥操作"):
+        live.step()
+    live.step(command)
+    assert project.run(live.save())["result"]["duration"] == pytest.approx(0.22)

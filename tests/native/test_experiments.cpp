@@ -1,0 +1,181 @@
+// c++ -std=c++20 -Inative tests/native/test_experiments.cpp native/experiments.cpp -o build/episodes
+#include "experiment.h"
+
+#include <cassert>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <vector>
+
+namespace {
+constexpr auto kAllowed = VL_TIME | VL_PICK | VL_PLACE;
+constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+
+struct Trace {
+    std::vector<VlExpFrame> samples;
+    std::vector<VlExpAction> actions;
+    double time = 0;
+    int policy_calls = 0;
+    bool fail_capture = false;
+    bool stall = false;
+    VlExperiment* reenter = nullptr;
+};
+
+int policy(void* user, std::int64_t index, VlExpAction* action) {
+    auto& t = *static_cast<Trace*>(user);
+    ++t.policy_calls;
+    *action = {{0, 0, 0.1, 0.08}};
+    return index < 0;
+}
+
+int advance(void* user, const VlExpAction* action, double* time) {
+    auto& t = *static_cast<Trace*>(user);
+    t.actions.push_back(*action);
+    if (!t.stall) t.time += 0.02;
+    *time = t.time;
+    return 0;
+}
+
+int sample(void* user, const VlExpFrame* frame, const VlExpAction* action);
+constexpr VlExpHost callbacks{policy, advance, sample};
+
+int sample(void* user, const VlExpFrame* frame, const VlExpAction* action) {
+    auto& t = *static_cast<Trace*>(user);
+    if (t.reenter)
+        assert(vl_experiment_drive(t.reenter, &callbacks, user, nullptr, 0) == VL_EXP_BUSY);
+    if (t.fail_capture) return 1;
+    if (frame->index == 0) {
+        assert(!action);
+    } else {
+        assert(action && t.actions.back().xyz_gap[3] == action->xyz_gap[3]);
+    }
+    t.samples.push_back(*frame);
+    return 0;
+}
+
+using Session = std::unique_ptr<VlExperiment, decltype(&vl_experiment_close)>;
+
+Session open(const VlExpSpec& spec, const VlExpBranch* branch = nullptr, int expected = VL_EXP_OK) {
+    VlExperiment* raw = nullptr;
+    VlExpFrame frame{};
+    assert(vl_experiment_open(&spec, branch, &raw, &frame) == expected);
+    assert(bool(raw) == (expected == VL_EXP_OK));
+    return Session(raw, vl_experiment_close);
+}
+
+void clock_and_recovery() {
+    auto e = open({0.11, 0.05, VL_DEMO, VL_EXPERT, kAllowed, 0});
+    Trace trace;
+    trace.reenter = e.get();
+    assert(vl_experiment_drive(e.get(), &callbacks, &trace, nullptr, 0) == VL_EXP_INVALID);
+    assert(!vl_experiment_sample(e.get(), &callbacks, &trace, 0));
+    assert(trace.samples.front().checkpoint);
+    trace.fail_capture = true;
+    assert(vl_experiment_drive(e.get(), &callbacks, &trace, nullptr, 1) == VL_EXP_CALLBACK);
+    assert(vl_experiment_drive(e.get(), &callbacks, &trace, nullptr, 1) == VL_EXP_PENDING);
+    assert(vl_experiment_sample(e.get(), &callbacks, &trace, 0) == VL_EXP_CLOCK);
+    assert(trace.policy_calls == 1 && trace.samples.size() == 1);
+    trace.fail_capture = false;
+    assert(!vl_experiment_sample(e.get(), &callbacks, &trace, trace.time));
+    assert(!vl_experiment_drive(e.get(), &callbacks, &trace, nullptr, 1));
+    assert(trace.samples.size() == 7 && trace.actions.size() == 6 && trace.policy_calls == 6);
+    for (auto& frame : trace.samples) {
+        assert(bool(frame.checkpoint) == (frame.index == 0 || frame.index == 3 || frame.index == 5));
+        assert(bool(frame.done) == (frame.index == 6));
+    }
+    double ends[4];
+    assert(vl_experiment_segments(e.get(), ends, 3) == VL_EXP_INVALID);
+    assert(vl_experiment_segments(e.get(), ends, 4) == 1 && ends[0] == trace.time);
+    assert(!vl_experiment_drive(e.get(), &callbacks, &trace, nullptr, 1));
+    assert(trace.actions.size() == 6);
+}
+
+void control_boundaries() {
+    open({1, kNan, VL_DEBUG, VL_MANUAL, 0, 0}, nullptr, VL_EXP_INTERVAL);
+    open({1, 0, VL_EVALUATION, VL_MANUAL, 0, 0}, nullptr, VL_EXP_INTERVENTION);
+    open({1, 0, VL_EVALUATION, VL_POLICY, kAllowed, 1}, nullptr, VL_EXP_INTERVENTION);
+    open({1, 0, VL_DEBUG, VL_EXPERT, VL_TIME, 0}, nullptr, VL_EXP_OBSERVATIONS);
+    open({1, 0, VL_DEBUG, VL_IDLE, VL_EE | 128, 0}, nullptr, VL_EXP_OBSERVATIONS);
+    open({1, 0, VL_DEBUG, VL_REPLAY, kAllowed, 0}, nullptr, VL_EXP_CONTROLLER);
+    auto e = open({1, 0, VL_EVALUATION, VL_POLICY, kAllowed, 0});
+    Trace t;
+    assert(!vl_experiment_sample(e.get(), &callbacks, &t, 0));
+    assert(!t.samples.front().checkpoint);
+    VlExpAction external{{1, 2, 3, 0}};
+    assert(vl_experiment_drive(e.get(), &callbacks, &t, &external, 0) == VL_EXP_INTERVENTION);
+    assert(vl_experiment_sample(e.get(), &callbacks, &t, 0.02) == VL_EXP_INTERVENTION);
+    assert(t.actions.empty());
+    auto manual = open({1, 0, VL_DEMO, VL_MANUAL, 0, 0});
+    assert(!vl_experiment_sample(manual.get(), &callbacks, &t, 0));
+    assert(vl_experiment_drive(manual.get(), &callbacks, &t, nullptr, 0) == VL_EXP_MISSING_INPUT);
+    external.xyz_gap[1] = kNan;
+    assert(vl_experiment_drive(manual.get(), &callbacks, &t, &external, 0) == VL_EXP_COMMAND);
+    assert(t.actions.empty());
+    t.stall = true;
+    external.xyz_gap[1] = 2;
+    assert(vl_experiment_drive(manual.get(), &callbacks, &t, &external, 0) == VL_EXP_CLOCK);
+}
+
+void branches() {
+    VlExpSpec spec{5.04, 0.1, VL_BRANCH, VL_EXPERT, kAllowed, 0};
+    VlExpCheckpoint points[] = {{3, 5.04, 5.04, 1}, {0, 0, 0, 1}, {1, 5.0, 5.0, 1}};
+    VlExpOffset previous{5.02, 1, 0};
+    VlExpBranch b{};
+    b.at = 4.9999999;
+    b.y = 0.04;
+    b.recorded_until = 5.04;
+    b.frame_count = 4;
+    b.checkpoints = points;
+    b.checkpoint_count = 3;
+    b.history = &previous;
+    b.history_count = 1;
+    auto child = open(spec, &b);
+    previous.x = 12;  // The native driver owns a copy.
+    Trace t;
+    t.time = 5;
+    assert(!vl_experiment_drive(child.get(), &callbacks, &t, nullptr, 1));
+    assert(t.samples.size() == 2 && t.samples.front().index == 2);
+    assert(!t.samples.front().checkpoint && t.actions[0].xyz_gap[0] == 0);
+    assert(std::abs(t.actions[0].xyz_gap[1] - 0.02) < 1e-12);
+    assert(t.actions[1].xyz_gap[0] > 0.5 && t.actions[1].xyz_gap[0] < 0.6);
+
+    b.at = -1;
+    open(spec, &b, VL_EXP_NO_CHECKPOINT);
+    b.at = 5.1;
+    open(spec, &b, VL_EXP_TERMINAL);
+    b.at = 5;
+    points[2].complete = 0;
+    open(spec, &b, VL_EXP_BAD_CHECKPOINT);
+    points[2].complete = 1;
+    b.manual = 1;
+    open(spec, &b, VL_EXP_MANUAL_OFFSET);
+    b.y = 0;
+    auto live = open(spec, &b);
+    assert(vl_experiment_drive(live.get(), &callbacks, &t, nullptr, 0) == VL_EXP_MISSING_INPUT);
+
+    b.manual = 0;
+    spec.control = VL_MANUAL;
+    spec.timeout = 10;
+    open(spec, &b, VL_EXP_BAD_CHECKPOINT);
+    VlExpAction tape[] = {{{0, 0, 0, 0}}, {{1, 0, 0, 0}}, {{2, 0, 0, 0}}};
+    b.replay = tape;
+    b.replay_count = 3;
+    auto replay = open(spec, &b);
+    tape[2].xyz_gap[0] = 99;
+    Trace copy;
+    copy.time = 5;
+    assert(!vl_experiment_drive(replay.get(), &callbacks, &copy, nullptr, 1));
+    assert(copy.policy_calls == 0 && copy.actions.size() == 2);
+    assert(copy.actions[0].xyz_gap[0] == 1 && copy.actions[1].xyz_gap[0] == 2);
+    assert(!vl_experiment_can_fork(5.04, 10.0, 5.04, 1, 0));
+    assert(vl_experiment_can_fork(5.04, 10.0, 5.04, 1, 1));
+}
+}  // namespace
+
+int main() {
+    assert(vl_experiment_open(nullptr, nullptr, nullptr, nullptr) == VL_EXP_INVALID);
+    vl_experiment_close(nullptr);
+    clock_and_recovery();
+    control_boundaries();
+    branches();
+}
