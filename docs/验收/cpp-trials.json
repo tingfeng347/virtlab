@@ -10,12 +10,12 @@
     }
   },
   "current": {
-    "inputs_sha256": "c774f80284b6a41aa8799750c78d40ec4823e50bc47ed944d55dca9350afa868",
+    "inputs_sha256": "66ed177ce09d61329131aa6310cb9f029f18f9d6047be6911ecef8e33a894e2b",
     "runtime": {
       "machine": "arm64",
       "mujoco": "4.1.0",
       "native_abi": 1,
-      "native_sha256": "93f3a562b303ad44f026d5b4dace26b326a1448ec085c1762b6a0100ec5d91ec",
+      "native_sha256": "6cd9d66b3a44e027719890b1943bc97a714e135b9e98930673c78173bae7c984",
       "numpy": "2.5.5",
       "platform": "macOS-27.2.1-arm64-arm-64bit",
       "python": "3.12.16"
