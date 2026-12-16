@@ -134,6 +134,7 @@ def test_policy_can_read_its_edited_clock_without_reentering_the_driver(project,
     event = Episode(project, interval=0.1)
     if fork:
         event = Episode.branch(project, event.finish(), 0.2)
+    original = event.policy
     start = event.world.time
     observed = []
 
@@ -146,7 +147,7 @@ def test_policy_can_read_its_edited_clock_without_reentering_the_driver(project,
             assert event.done and event.duration == obs["time"]
             # Clock reads must not submit intermediate edits to the driver.
             protocol["timeout"] = start + 0.04
-        return [0.5, -0.15, 0.25, 0.075]
+        return original(obs)
 
     event.policy = policy
     saved = project.run(event.finish())
@@ -396,6 +397,81 @@ def test_branch_previews_and_legacy_shift_are_exact(tmp_path):
     again = Episode.branch(p, legacy, 4.1)
     assert again.definition["offset_history"] == [[4.5, [0, 0.03]]]
     assert p.run(again.finish())["frames"] == p.run(legacy)["frames"]
+
+
+def test_wrapping_a_shifted_branch_applies_the_offset_once(project):
+    project.configure(protocol={"timeout": 4.7})
+    rid = Episode(project, interval=0.1).finish()
+    baseline = Episode.branch(project, rid, 4.5, offset=(0, 0.03))
+    expected = project.run(baseline.finish())
+    branch = Episode.branch(project, rid, 4.5, offset=(0, 0.03))
+    original = branch.policy
+    seen = []
+
+    def log_policy(obs):
+        action = original(obs)
+        seen.append(action)
+        return action
+
+    branch.policy = log_policy
+    assert branch.policy is log_policy
+    index = len(branch.frames) - 1
+    branch.step()
+    assert branch.frames[index]["action"] == seen[0]
+    assert project.run(branch.finish())["frames"] == expected["frames"]
+    assert seen == [frame["action"] for frame in expected["frames"][index:-1]]
+
+    replaced = Episode.branch(project, rid, 4.5, offset=(0, 0.03))
+    command = [0.5, -0.15, 0.25, 0.075]
+    replaced.policy = lambda obs: command
+    replaced.step()
+    assert replaced.frames[index]["action"] == command
+
+
+def test_custom_branch_policy_rejects_recursive_stepping_and_retries(project):
+    parent = Episode(project, interval=0.1).finish()
+    branch = Episode.branch(project, parent, 0.2)
+    original = branch.policy
+    before = deepcopy(branch.frames)
+    branch.policy = lambda obs: branch.step()
+    with pytest.raises(RuntimeError, match="already running"):
+        branch.finish()
+    assert branch.frames == before
+    branch.policy = original
+    assert project.run(branch.finish())["frames"] == project.run(parent)["frames"]
+
+
+def test_manual_replay_wrapper_advances_only_after_a_successful_capture(project, monkeypatch):
+    demo = Episode(project, kind="demo", action_source="manual", interval=0.02)
+    for step in range(5):
+        demo.step([0.46, -0.2, 0.25, 0.04 + step * 0.001])
+    rid = demo.save()
+    replay = Episode.branch(project, rid, 0.02)
+    original = replay.policy
+    commands = []
+
+    def log_command(obs):
+        commands.append(original(obs))
+        return commands[-1]
+
+    replay.policy = log_command
+    replay.definition["state"]["protocol"]["timeout"] = 1.5
+    assert replay.duration == 0.1
+    with monkeypatch.context() as patch:
+
+        def reject():
+            raise OSError("recorder unavailable")
+
+        patch.setattr(replay.world, "snapshot", reject)
+        with pytest.raises(OSError, match="recorder unavailable"):
+            replay.step()
+        with pytest.raises(RuntimeError, match="pending"):
+            replay.finish()
+    assert len(commands) == 1
+    replay.append()
+    saved = project.run(replay.finish())
+    assert saved["frames"] == project.run(rid)["frames"]
+    assert commands == [frame["action"] for frame in saved["frames"][1:-1]]
 
 
 def test_manual_replay_previews_and_terminal_rules(project):

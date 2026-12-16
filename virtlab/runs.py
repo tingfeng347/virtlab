@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import platform
 from copy import copy, deepcopy
+from functools import partial
 
 import mujoco
 
@@ -91,6 +92,7 @@ def nearest(frames, at):
 
 class Episode:
     _pending_frame = None
+    _branch_override = False
 
     def __init__(
         self,
@@ -176,8 +178,10 @@ class Episode:
 
     @property
     def policy(self):
-        if self.kind == "branch" and self._run.control != "manual":
-            return self._preview
+        if self.kind == "branch" and not self._branch_override and self._run.control != "manual":
+            # A script can save this callable and wrap it with its own policy.
+            # Bind the original controller now, keeping the playback cursor live.
+            return partial(self._preview, self._policy)
         if self.kind == "evaluation" and self._run.control == "policy":
             # NumPy's read-only flag can be reset by the owner of an array.
             # Keep the inference weights private even when inspected mid-run.
@@ -188,10 +192,11 @@ class Episode:
     def policy(self, value):
         if self.kind == "evaluation":
             raise PermissionError("正式评测期间不能更换策略")
+        self._branch_override = self.kind == "branch"
         self._policy = value
 
-    def _preview(self, observation):
-        base = self._policy(observation) if self._policy is not None else None
+    def _preview(self, controller, observation):
+        base = controller(observation) if controller is not None else None
         return self._run.preview(base)
 
     def _infer(self, index):
@@ -290,7 +295,7 @@ class Episode:
         obj.frames[-1].pop("action", None)
         obj.frames[-1].pop("effective", None)
         obj.checkpoints = {i: c for i, c in parent["checkpoints"].items() if int(i) <= index}
-        obj.policy = None if obj._run.control in ("manual", "replay") else controller(definition)
+        obj._policy = None if obj._run.control in ("manual", "replay") else controller(definition)
         return obj
 
 
