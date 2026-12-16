@@ -1,9 +1,10 @@
 // Narrow C boundary for the asset host. No Python callbacks in the physics loop.
+#include "robot_abi.h"
+
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
 
-#include "api.h"
 #include "robot_session.h"
 
 namespace {
@@ -43,6 +44,10 @@ VL_API const char* vl_robot_create(const virtlab::Engine* engine, mjModel* model
                                    Session** out) noexcept {
     if (!engine || !model || !data || !report || !out) return "Missing robot or engine";
     *out = nullptr;
+    if (!engine->step || !engine->forward || !engine->state_size || !engine->get_state ||
+        !engine->set_state || !engine->reset_data || !engine->name_to_id ||
+        (model->nkey && !engine->reset_data_keyframe))
+        return "Incomplete MuJoCo callback table";
     return checked([&] { *out = new Session(*engine, *model, *data, collisions, limits, *report); });
 }
 

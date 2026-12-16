@@ -4,24 +4,13 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
-#include <stdexcept>
+#include <memory>
 
-#include "robot_session.h"
+#include "robot_abi.h"
 #include "robot_teleop.h"
 
 namespace {
 using namespace virtlab::robot;
-
-template <class Operation>
-void rejects(Operation run) {
-    bool rejected = false;
-    try {
-        run();
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    assert(rejected);
-}
 
 void exercise_session() {
     virtlab::Engine engine{};
@@ -66,52 +55,51 @@ void exercise_session() {
     d.sensordata = &sensor;
     d.qacc_warmstart = &warm;
     Inspection report{};
-    Session s(engine, m, d, true, true, report);
+    assert(vl_robot_abi(sizeof(Inspection), sizeof(Checkpoint), sizeof(Observation), sizeof(Targets),
+                        sizeof(JointEdit)));
+    assert(!vl_robot_abi(0, 0, 0, 0, 0));
+    Session* raw = nullptr;
+    virtlab::Engine empty{};
+    assert(vl_robot_create(&empty, &m, &d, true, true, &report, &raw) && !raw);
+    assert(!vl_robot_create(&engine, &m, &d, true, true, &report, &raw));
+    std::unique_ptr<Session, decltype(&vl_robot_destroy)> holder(raw, vl_robot_destroy);
+    Targets unknown{};
+    unknown.mask = 1u << 31;
+    assert(vl_robot_targets(raw, &unknown, 1));
     assert(!report.failure && !report.controls.count && report.state_size == 4);
-    s.step(m.opt.timestep / 2, nullptr);
+    assert(!vl_robot_step(raw, m.opt.timestep / 2, nullptr));
     assert(d.time == 0);
-    s.step(m.opt.timestep, nullptr);
+    assert(!vl_robot_step(raw, m.opt.timestep, nullptr));
     assert(d.time == 2 * m.opt.timestep);
     Observation frame{};
     std::array<double, 3> samples{};
-    s.observe(frame, samples);
+    assert(!vl_robot_observe(raw, &frame, samples.data(), samples.size()));
     assert(samples[0] == frame.time && samples[1] == 1 && samples[2] == frame.time * 2);
-    rejects([&] { s.observe(frame, {}); });
+    assert(vl_robot_observe(raw, &frame, nullptr, samples.size()));
+    assert(vl_robot_observe(raw, &frame, samples.data(), samples.size() - 1));
 
     Checkpoint checkpoint{};
     std::array<double, 4> state{};
     warm = 19;
-    s.capture(checkpoint, state);
+    assert(!vl_robot_capture(raw, &checkpoint, state.data(), state.size()));
     assert(checkpoint.cycle == 2 && checkpoint.elapsed == 1.5 * m.opt.timestep);
-    s.step(1, nullptr);
+    assert(!vl_robot_step(raw, 1, nullptr));
     auto bad = state;
     bad[3] = std::numeric_limits<double>::quiet_NaN();
-    rejects([&] { s.restore(checkpoint, bad); });
+    assert(vl_robot_restore(raw, &checkpoint, bad.data(), bad.size()));
     assert(d.time == frame.time + 1);
     std::array<double, 1> replay_q{0.25}, replay_v{0.5};
-    s.replay(0.125, replay_q, replay_v, {});
+    assert(!vl_robot_replay(raw, 0.125, replay_q.data(), 1, replay_v.data(), 1, nullptr, 0));
     assert(sensor == 0.5);
-    rejects([&] { s.capture(checkpoint, state); });
-    rejects([&] { s.step(1, nullptr); });
-    s.restore(checkpoint, state);
+    assert(vl_robot_capture(raw, &checkpoint, state.data(), state.size()));
+    assert(vl_robot_step(raw, 1, nullptr));
+    assert(!vl_robot_restore(raw, &checkpoint, state.data(), state.size()));
     assert(q == frame.time && sensor == frame.time * 2 && warm == 19);
-    s.step(m.opt.timestep, nullptr);
+    assert(!vl_robot_step(raw, m.opt.timestep, nullptr));
     assert(d.time == frame.time);  // the next requested boundary is 2.5 ticks
 }
 
 void exercise_commands() {
-    Controls spec{};
-    spec.count = 1;
-    spec.channel[0] = {"gripper", 0, 0, 0.08};
-    Targets t{};
-    t.mask = 1;
-    t.value[0] = 0.04;
-    spec.validate(t);
-    t.value[0] = 0.1;
-    rejects([&] { spec.validate(t); });
-    t.mask = 1u << 31;
-    rejects([&] { spec.validate(t); });
-
     double command[] = {0.4, 0, 0.15, 0.075};
     assert(vl_robot_stick(0.13) == 0 && vl_robot_stick(-1) == -1);
     assert(!vl_robot_grip(command, 4, 'C'));

@@ -142,7 +142,7 @@ void Session::initialize_controller(mjData& data) {
 
 void Session::validate(const Targets& targets) const {
     if (controller_)
-        controller_->controls().validate(targets);
+        robot::validate(controller_->controls(), targets);
     else if (targets.mask)
         throw std::invalid_argument("No verified position controller for this model");
 }

@@ -44,12 +44,13 @@ Kind identify(const Engine& engine, const mjModel& m) {
     return Kind::Generic;
 }
 
-void Controls::validate(const Targets& targets) const {
-    if (targets.mask >> count)
+void validate(const Controls& spec, const Targets& targets) {
+    const int count = spec.count;
+    if (count < 0 || count > kMaxChannels || targets.mask >> count)
         throw std::invalid_argument("No verified position controller for this model");
     for (int i = 0; i < count; ++i) {
         if (!(targets.mask & (1u << i))) continue;
-        const auto& binding = channel[i];
+        const auto& binding = spec.channel[i];
         const double x = targets.value[i];
         if (!(std::isfinite(x) && x >= binding.lower && x <= binding.upper)) {
             throw std::invalid_argument(std::string(binding.name) + ": target outside " +

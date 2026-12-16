@@ -3,44 +3,15 @@
 #include <array>
 #include <cstdint>
 
-#include "world_engine.h"
+#include "robot_abi.h"
 
 namespace virtlab::robot {
 
-// These are the supported controllers' logical action widths, not limits on
-// the number of joints or actuators in a user-imported model.
-inline constexpr int kMaxChannels = 12;
 inline constexpr const char* kLegs[] = {"FR", "FL", "RR", "RL"};
 
 enum class Kind { Generic, Panda, Go2 };
 
-// Plain records also used by the C interface. Bit i is a named action override
-// in controller order; actuator addresses may differ between MJCF files.
-struct Targets {
-    std::uint32_t mask{};
-    double value[kMaxChannels]{};
-
-    [[nodiscard]] double get(int i, double fallback) const noexcept {
-        return (mask & (1u << i)) ? value[i] : fallback;
-    }
-};
-
-struct Binding {
-    const char* name;
-    int actuator;
-    double lower;
-    double upper;
-};
-
-struct Controls {
-    const char* name{};
-    int count{};
-    double input_per_metre{1};
-    Binding channel[kMaxChannels]{};
-
-    void validate(const Targets& targets) const;
-};
-
+void validate(const Controls& spec, const Targets& targets);
 Kind identify(const Engine& engine, const mjModel& model);
 
 // Conventionally named controls, verified against the compiled transmissions.
