@@ -10,28 +10,40 @@ from pathlib import Path
 import mujoco as mj
 import numpy as np
 
+from .._native import library
+
 
 class _Engine(c.Structure):
     _fields_ = [
         (symbol, c.c_void_p)
-        for symbol in ("mj_step", "mj_forward", "mj_stateSize", "mj_getState", "mj_setState")
+        for symbol in (
+            "mj_step",
+            "mj_forward",
+            "mj_stateSize",
+            "mj_getState",
+            "mj_setState",
+            "mj_resetData",
+            "mj_resetDataKeyframe",
+            "mj_name2id",
+            "mj_setConst",
+            "mj_kinematics",
+            "mj_comPos",
+            "mj_jac",
+        )
     ]
 
 
 @lru_cache(maxsize=1)
 def _load():
     suffix = {"Windows": ".dll", "Darwin": ".dylib"}.get(platform.system(), ".so")
-    binary = Path(__file__).with_name("virtlab_runtime" + suffix)
-    if not binary.is_file():
-        raise RuntimeError("Missing VirtLab runtime. Run python scripts/build_native.py")
-    runtime = c.CDLL(str(binary))
+    runtime = library()
     if runtime.vl_version() != mj.mj_version():
         raise RuntimeError("MuJoCo ABI changed. Rebuild with python scripts/build_native.py")
     pattern = "mujoco.dll" if suffix == ".dll" else f"libmujoco*{suffix}*"
-    library = next(Path(mj.__file__).parent.glob(pattern), None)
-    if library is None:
+    path = next(Path(mj.__file__).parent.glob(pattern), None)
+    if path is None:
         raise RuntimeError(f"MuJoCo shared library missing ({pattern})")
-    backend = c.CDLL(str(library))
+    backend = c.CDLL(str(path))
     functions = _Engine(*(c.cast(getattr(backend, key), c.c_void_p) for key, _ in _Engine._fields_))
     ptr = c.c_void_p
     runtime.vl_state_size.argtypes = [ptr, ptr]
@@ -60,6 +72,14 @@ def _checked(result: int) -> int:
                 -2: "Non-finite state or control input",
                 -3: "Control frequency must not exceed physics frequency",
                 -4: "MuJoCo integration became unstable",
+                -5: "Expected seven Panda arm actuators and one coupled gripper",
+                -6: "Panda requires position-actuated joints",
+                -7: "Panda inverse kinematics failed",
+                -8: "Cannot allocate native controller or world",
+                -9: "Invalid physics, control or evaluation parameters",
+                -10: "Object is behind the overhead marker sensor",
+                -11: "Inconsistent simulation and control clocks",
+                -12: "Invalid controller state or task state",
             }[result]
         )
     return result

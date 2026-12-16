@@ -1,28 +1,91 @@
-"""Independent, contact-aware evaluation. No access to the learning objective."""
+"""Python records for the native, reward-independent Panda task evaluator."""
 
+import ctypes as c
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
 from .model import BIN_FLOOR, BIN_WALL
+from .native import _checked, _load
 
 LEFT, RIGHT, COLLISION, FLOOR, BOTH = 1, 2, 4, 8, 128
 
 
+class _Geometry(c.Structure):
+    _fields_ = [
+        ("half_cube", c.c_double * 3),
+        ("half_bin", c.c_double * 3),
+        ("wall", c.c_double),
+        ("floor", c.c_double),
+    ]
+
+    def __init__(self, half_cube, half_bin):
+        super().__init__(tuple(half_cube), tuple(half_bin), BIN_WALL, BIN_FLOOR)
+
+
+class _Task(c.Structure):
+    _fields_ = [
+        ("initial_z", c.c_double),
+        ("peak_height", c.c_double),
+        ("lifted", c.c_int),
+        ("released", c.c_int),
+        ("release_valid", c.c_int),
+        ("inside", c.c_int),
+        ("stable", c.c_double),
+        ("collision", c.c_int),
+        ("position_error", c.c_double),
+        ("touch", c.c_int),
+        ("energy", c.c_double),
+        ("completion_time", c.c_double),
+        ("completed", c.c_int),
+    ]
+
+    def record(self):
+        result = {
+            name: bool(getattr(self, name)) if field == c.c_int else getattr(self, name)
+            for name, field in self._fields_[:-1]
+        }
+        if not self.completed:
+            result["completion_time"] = None
+        return result
+
+
+class _Sample(c.Structure):
+    _fields_ = [
+        ("height", c.c_double),
+        ("gap", c.c_double),
+        ("speed", c.c_double),
+        ("error", c.c_double),
+        ("work", c.c_double),
+        ("dt", c.c_double),
+        ("time", c.c_double),
+        ("stable_time", c.c_double),
+        ("events", c.c_int),
+        ("inside", c.c_int),
+        ("release_in_bin", c.c_int),
+    ]
+
+
+@lru_cache(maxsize=1)
+def _api():
+    lib, _, engine = _load()
+    ptr = c.c_void_p
+    lib.vl_panda_sample.argtypes = [c.POINTER(_Task), c.POINTER(_Sample)]
+    lib.vl_panda_sample.restype = None
+    lib.vl_panda_reason.argtypes = [c.POINTER(_Task), c.c_double]
+    lib.vl_panda_reason.restype = c.c_char_p
+    lib.vl_panda_location.argtypes = [ptr, ptr, ptr, c.POINTER(_Geometry), c.POINTER(c.c_double)]
+    lib.vl_panda_contacts.argtypes = [ptr, ptr, ptr, c.c_size_t]
+    return lib, c.byref(engine)
+
+
 def contact_flags(model):
-    """Precompute a pair table so the native loop can retain sub-frame events."""
-    flags = np.zeros((model.ngeom, model.ngeom), dtype=np.uint8)
-    cube = model.geom("cube").id
-    floor = model.geom("bin_floor").id
-    sides = np.flatnonzero(model.geom_bodyid == model.body("bin").id)
-    sides = sides[sides != floor]
-    for part, flag in (("left_finger", LEFT), ("right_finger", RIGHT), ("hand", 0)):
-        geoms = np.flatnonzero(model.geom_bodyid == model.body(part).id)
-        flags[geoms, cube] = flag
-        flags[np.ix_(geoms, sides)] = COLLISION
-    flags[sides, cube] = COLLISION
-    flags[floor, cube] = FLOOR
-    return flags | flags.T
+    """Return the contact classification table used by the native substep loop."""
+    flags = np.empty((model.ngeom, model.ngeom), dtype=np.uint8)
+    lib, engine = _api()
+    _checked(lib.vl_panda_contacts(engine, model._address, flags.ctypes.data, flags.size))
+    return flags
 
 
 @dataclass
@@ -40,6 +103,12 @@ class Evaluation:
     energy: float = 0.0
     completion_time: float | None = None
 
+    def _state(self):
+        return _Task(
+            **{**vars(self), "completion_time": self.completion_time or 0.0},
+            completed=self.completion_time is not None,
+        )
+
     def update(
         self,
         *,
@@ -55,72 +124,24 @@ class Evaluation:
         stable_time,
         release_in_bin=True,
     ):
-        self.energy += work
-        self.collision |= bool(events & COLLISION)
-        self.touch |= bool(events & BOTH)
-        self.peak_height = max(self.peak_height, height - self.initial_z)
-        if events & BOTH and height - self.initial_z >= 0.05:
-            self.lifted = True
-            if release_in_bin:
-                self.released = self.release_valid = False
-        # Freeze the first release after a qualifying lift. An open gripper
-        # above a falling cube must not turn into a second release at landing.
-        if self.lifted and not self.released and gap > 0.047 and not events & (LEFT | RIGHT):
-            self.released = True
-            self.release_valid = bool(inside or not release_in_bin)
-        self.inside = bool(inside)
-        self.position_error = float(error)
-        if (
-            self.lifted
-            and self.release_valid
-            and self.inside
-            and events & FLOOR
-            and not events & (LEFT | RIGHT)
-            and speed < 0.012
-            and not self.collision
-        ):
-            self.stable += dt
-            if self.stable + 1e-9 >= stable_time and self.completion_time is None:
-                self.completion_time = time
-        else:
-            self.stable = 0.0
-            self.completion_time = None
+        task = self._state()
+        sample = _Sample(
+            height, gap, speed, error, work, dt, time, stable_time, events, bool(inside), release_in_bin
+        )
+        _api()[0].vl_panda_sample(task, sample)
+        vars(self).update(task.record())
 
     def score(self, timeout):
-        if self.collision:
-            reason = "rim_collision"
-        elif not self.touch:
-            reason = "no_grasp"
-        elif not self.lifted:
-            reason = "not_lifted"
-        elif not self.released:
-            reason = "not_released"
-        elif not self.inside:
-            reason = "outside_bin"
-        elif not self.release_valid:
-            reason = "early_release"
-        elif self.completion_time is None:
-            reason = "unstable"
-        elif self.completion_time > timeout + 1e-9:
-            reason = "timeout"
-        else:
-            reason = "success"
-        # release_valid is checkpoint memory. Keep the public score schema
-        # compatible with existing runs and report a distinct failure reason.
+        reason = _api()[0].vl_panda_reason(self._state(), timeout).decode()
         result = dict(vars(self), success=reason == "success", reason=reason)
         del result["release_valid"]
         return result
 
 
 def location(data, half_cube, half_bin):
-    """Containment of the complete oriented block in the bin's local frame."""
-    cube, box = data.body("cube"), data.body("bin")
-    world_to_box = box.xmat.reshape(3, 3).T
-    relative = world_to_box @ (cube.xpos - box.xpos)
-    extent = abs(world_to_box @ cube.xmat.reshape(3, 3)) @ half_cube
-    inside = (
-        np.all(abs(relative[:2]) + extent[:2] <= half_bin[:2] - BIN_WALL + 1e-5)
-        and relative[2] + extent[2] <= half_bin[2] + 1e-5
-        and relative[2] - extent[2] >= -half_bin[2] + BIN_FLOOR - 0.003
-    )
-    return inside, np.linalg.norm(relative[:2])
+    """Containment and placement error for the complete oriented block."""
+    lib, engine = _api()
+    error = c.c_double()
+    geometry = _Geometry(half_cube, half_bin)
+    inside = lib.vl_panda_location(engine, data.model._address, data._address, geometry, error)
+    return bool(_checked(inside)), error.value
