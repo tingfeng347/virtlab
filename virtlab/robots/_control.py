@@ -169,6 +169,9 @@ class NativeRobot:
         self.handle = c.c_void_p()
         self.info = _Inspection()
         self.lock = RLock()
+        # Only callers using Controller.targets need a live Python dictionary.
+        # Track the last submission to avoid re-encoding unchanged targets.
+        self._target_view: tuple[dict, dict] | None = None
         self.api.vl_robot_create(
             c.byref(functions),
             model._address,
@@ -203,19 +206,50 @@ class NativeRobot:
     def decode(self, targets):
         return {name: targets.value[i] for name, i in self.channels.items() if targets.mask & (1 << i)}
 
-    def reset(self):
-        self.api.vl_robot_reset(self.handle)
+    def target_dict(self):
+        if self._target_view is None:
+            values = _Targets()
+            self.api.vl_robot_get_targets(self.handle, values)
+            current = self.decode(values)
+            self._target_view = current, current.copy()
+        return self._target_view[0]
+
+    def set_targets(self, overrides):
+        # Freeze the exact input before ctypes releases the GIL. Only bind a
+        # replacement after the native controller accepts the entire edit.
+        submitted = dict(overrides) if isinstance(overrides, dict) else overrides
+        self.api.vl_robot_targets(self.handle, self.encode(submitted), True)
+        self._target_view = (overrides, submitted) if isinstance(overrides, dict) else None
+
+    def sync_targets(self):
+        if self._target_view is not None:
+            current, submitted = self._target_view
+            if current != submitted:
+                self.set_targets(current)
+
+    def reset(self, *, controller_data=None):
+        if controller_data is None:
+            self.api.vl_robot_reset(self.handle)
+        else:
+            self.api.vl_robot_reset_controller(self.handle, controller_data._address)
+        self._target_view = None
 
     def step(self, seconds, targets):
+        if targets is None:
+            self.sync_targets()
         self.api.vl_robot_step(
             self.handle, float(seconds), None if targets is None else self.encode(targets)
         )
+        if targets is not None:
+            self._target_view = None
 
     def pose(self, edits):
+        self.sync_targets()
         values = (_JointEdit * len(edits))(*edits)
         self.api.vl_robot_pose(self.handle, values, len(edits))
 
     def observe(self):
+        self.sync_targets()
         out = _Observation()
         values = np.empty(sum(self._lengths.values()))
         self.api.vl_robot_observe(self.handle, out, values.ctypes.data, values.size)
@@ -237,6 +271,7 @@ class NativeRobot:
         return result
 
     def capture(self):
+        self.sync_targets()
         checkpoint = _Checkpoint()
         state = np.empty(self.info.state_size)
         self.api.vl_robot_capture(self.handle, checkpoint, state.ctypes.data, state.size)
@@ -254,8 +289,10 @@ class NativeRobot:
         checkpoint = _Checkpoint(cycle, float(snapshot["elapsed"]), self.encode(snapshot["targets"]))
         state = _vector(snapshot["state"], "Invalid integration state")
         self.api.vl_robot_restore(self.handle, checkpoint, state.ctypes.data, state.size)
+        self._target_view = None
 
     def replay(self, frame):
+        self.sync_targets()
         fields = [_vector(frame[k], f"Invalid replay field {k}") for k in ("qpos", "qvel", "ctrl")]
         self.api.vl_robot_replay(
             self.handle,
@@ -290,17 +327,16 @@ class Controller:
 
     @property
     def targets(self):
+        """Live overrides validated when next read or applied by the native session."""
         runtime = self._native
-        values = _Targets()
         with runtime.lock:
-            runtime.api.vl_robot_get_targets(runtime.handle, values)
-        return runtime.decode(values)
+            return runtime.target_dict()
 
     @targets.setter
     def targets(self, overrides):
         runtime = self._native
         with runtime.lock:
-            runtime.api.vl_robot_targets(runtime.handle, runtime.encode(overrides), True)
+            runtime.set_targets(overrides)
 
     def validate(self, overrides):
         runtime = self._native
@@ -314,7 +350,7 @@ class Controller:
         if data.model._address != self.m._address:
             raise ValueError("Model and data belong to different worlds")
         with runtime.lock:
-            runtime.api.vl_robot_reset_controller(runtime.handle, data._address)
+            runtime.reset(controller_data=data)
 
     def command(self, data):
         runtime = self._native
@@ -322,5 +358,6 @@ class Controller:
             raise ValueError("Model and data belong to different worlds")
         out = np.empty(self.m.nu)
         with runtime.lock:
+            runtime.sync_targets()
             runtime.api.vl_robot_command(runtime.handle, data._address, out.ctypes.data, out.size)
         return out
