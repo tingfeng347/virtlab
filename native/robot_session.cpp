@@ -28,7 +28,7 @@ Session::Session(const Engine& engine, mjModel& m, mjData& d, bool collisions, b
     : engine_(engine), model_(m), data_(d), kind_(identify(engine, m)) {
     report = {};
     report.kind = kind_ == Kind::Go2 ? "go2" : (kind_ == Kind::Panda ? "panda" : "generic");
-    report.state_size = engine_.state_size(&m, mjSTATE_INTEGRATION);
+    report.state_size = vl_state_size(&engine_, &m);
     if (!(m.opt.timestep >= 1e-5 && m.opt.timestep <= 0.1))
         throw std::invalid_argument("Unsupported simulation timestep: " + std::to_string(m.opt.timestep) + " s");
     if (!collisions) {
@@ -163,20 +163,16 @@ void Session::step(double seconds, const Targets* replace) {
     const auto next = elapsed_ + seconds;
     const auto end = boundary(next);
     if (replace) set_targets(*replace);
+    // Recompute feedback each physical tick, irrespective of host call frequency.
+    const double frequency = std::nextafter(1. / model_.opt.timestep, 0.);
     while (cycle_ < end) {
         if (controller_) controller_->command(data_, targets_, data_.ctrl);
-        if (!finite(data_.ctrl, model_.nu)) throw std::invalid_argument("Non-finite state or control input");
-        const auto previous = data_.time;
-        engine_.step(&model_, &data_);
-        if (!(data_.time > previous)) throw std::invalid_argument("MuJoCo integration became unstable");
-        double work = 0;
-        for (mjtSize i = 0; i < model_.nu; ++i) {
-            work += model_.opt.timestep * std::abs(data_.actuator_force[i] * data_.actuator_velocity[i]);
-        }
-        // Update sensors, contacts and feedback at the post-integration instant.
-        engine_.forward(&model_, &data_);
-        if (!std::isfinite(work) || !finite(data_.qpos, model_.nq) || !finite(data_.qvel, model_.nv))
-            throw std::invalid_argument("MuJoCo integration became unstable");
+        std::uint8_t events;
+        double work;
+        const int ticks = vl_advance(&engine_, &model_, &data_, data_.ctrl, static_cast<int>(model_.nu),
+                                     cycle_, frequency, nullptr, 0, &events, &work);
+        if (ticks == -2) throw std::invalid_argument("Non-finite state or control input");
+        if (ticks != 1) throw std::invalid_argument("MuJoCo integration became unstable");
         ++cycle_;
     }
     elapsed_ = next;
@@ -241,10 +237,10 @@ void Session::observe(Observation& out, std::span<double> channels) const {
 
 void Session::capture(Checkpoint& checkpoint, std::span<double> state) const {
     if (replay_) throw std::invalid_argument("Replay does not contain the simulator integration state");
-    if (std::ssize(state) != engine_.state_size(&model_, mjSTATE_INTEGRATION))
-        throw std::invalid_argument("Invalid integration state");
-    engine_.get_state(&model_, &data_, state.data(), mjSTATE_INTEGRATION);
-    if (!finite(state.data(), state.size())) throw std::invalid_argument("Non-finite state or control input");
+    const int size = vl_state_size(&engine_, &model_);
+    if (std::ssize(state) != size) throw std::invalid_argument("Invalid integration state");
+    if (vl_capture(&engine_, &model_, &data_, state.data(), size) != 0)
+        throw std::invalid_argument("Non-finite state or control input");
     checkpoint = {cycle_, elapsed_, targets_};
 }
 
@@ -252,18 +248,15 @@ void Session::restore(const Checkpoint& checkpoint, std::span<const double> stat
     validate(checkpoint.targets);
     if (checkpoint.cycle < 0 || checkpoint.cycle > kMaxCycle || boundary(checkpoint.elapsed) != checkpoint.cycle)
         throw std::invalid_argument("Inconsistent checkpoint time");
-    if (std::ssize(state) != engine_.state_size(&model_, mjSTATE_INTEGRATION) ||
-        state.empty() || !finite(state.data(), state.size()))
+    const int size = vl_state_size(&engine_, &model_);
+    if (std::ssize(state) != size || state.empty() || !std::isfinite(state[0]))
         throw std::invalid_argument("Invalid integration state");
     const double expected = checkpoint.cycle * model_.opt.timestep;
     if (std::abs(state[0] - expected) > 1e-8 * std::max({1., std::abs(state[0]), expected}))
         throw std::invalid_argument("Physics time differs from the controller clock");
 
-    engine_.set_state(&model_, &data_, state.data(), mjSTATE_INTEGRATION);
-    engine_.forward(&model_, &data_);
-    // Forward updates the derived observations and also touches warm starts.
-    // Reinstate the recorded integration state before resuming control.
-    engine_.set_state(&model_, &data_, state.data(), mjSTATE_INTEGRATION);
+    if (vl_restore(&engine_, &model_, &data_, state.data(), size) != 0)
+        throw std::invalid_argument("Invalid integration state");
     cycle_ = checkpoint.cycle;
     elapsed_ = checkpoint.elapsed;
     targets_ = checkpoint.targets;
