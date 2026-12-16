@@ -12,6 +12,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ._project import command
+from ._sensors import check_clock
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
@@ -169,8 +172,7 @@ class Store:
     def record(self, kind, definition, result, frames, checkpoints, *, labels=None) -> str:
         if kind not in {"demo", "debug", "branch", "evaluation", "robot"}:
             raise ValueError(kind)
-        if not frames or any(b["time"] <= a["time"] for a, b in zip(frames, frames[1:])):
-            raise ValueError("Expected a non-empty, strictly increasing simulation clock")
+        check_clock(frames)
         raw = encode(dict(frames=frames, checkpoints=checkpoints))
         payload = zlib.compress(raw, 3)
         checksum = run_digest(kind, definition, result, raw)
@@ -226,23 +228,16 @@ class Store:
                                 where run=?""",
                 (rid,),
             ).fetchone()
-            if not row or row["kind"] != "demo":
-                raise PermissionError("Only demonstrations may be labelled for learning")
-            labels = json.loads(row["data"])
-            if outcome is not None:
-                if outcome not in ("success", "failure", "unknown"):
-                    raise ValueError("Invalid label")
-                labels["outcome"] = outcome
-            if selected is not None:
-                labels["selected"] = bool(selected)
-            if segments is not None:
-                duration = json.loads(row["result"])["duration"]
-                for seg in segments:
-                    if not (0 <= seg["start"] < seg["end"] <= duration + 1e-7 and seg["label"].strip()):
-                        raise ValueError("Invalid segment range")
-                labels["segments"] = segments
-            if note is not None:
-                labels["note"] = str(note)
+            labels = command(
+                "annotate",
+                kind=row["kind"] if row else None,
+                labels=json.loads(row["data"]) if row else {},
+                duration=json.loads(row["result"]).get("duration") if row else None,
+                outcome=outcome,
+                selected=None if selected is None else bool(selected),
+                segments=segments,
+                note=None if note is None else str(note),
+            )
             db.execute("update labels set data=? where run=?", (encode(labels), rid))
             self.log(db, actor, "annotate", {"id": rid, "labels": labels})
         return labels

@@ -11,12 +11,13 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinB
 from ..access import Access
 from ..compute import gamepad_ready
 from ..dependencies import MissingModel, restore_builtin
+from ..robots import _teleop
 from ..runs import Episode, can_branch_at, nearest, record_robot
 from ..sensors import replay
 
 
 def stick(value):
-    return np.sign(value) * max(0.0, abs(value) - 0.13) / 0.87
+    return _teleop.stick(value)
 
 
 class Teleop:
@@ -25,7 +26,7 @@ class Teleop:
             project, kind="demo", action_source="manual", interval=interval
         )
         self.initial_length = len(self.episode.frames)
-        self.command = np.array(self.episode.world.action)
+        self.command = np.array(self.episode.world.action, dtype=np.float64)
         self.held = set()
         self.pad = None
         if gamepad and gamepad_ready():
@@ -41,26 +42,18 @@ class Teleop:
                     None,
                 )
 
+    def grip(self, key):
+        _teleop.grip(self.command, key)
+
     def step(self):
-        e = self.episode
-        keys = self.held
-        delta = np.array([int(a in keys) - int(b in keys) for a, b in ("DA", "WS", "EQ")], float)
+        state = None
         if self.pad is not None:
             import glfw
 
             glfw.poll_events()
-            value = glfw.get_gamepad_state(self.pad)
-            if value:
-                delta += [stick(value.axes[0]), -stick(value.axes[1]), -stick(value.axes[3])]
-                if value.buttons[0]:
-                    self.command[3] = 0.0
-                if value.buttons[1]:
-                    self.command[3] = 0.075
-        dt = 1.0 / e.world.frequency
-        self.command[:3] = np.clip(
-            self.command[:3] + delta * dt * 0.18, [-0.4, -0.7, 0.008], [0.8, 0.7, 0.9]
-        )
-        e.step(self.command)
+            state = glfw.get_gamepad_state(self.pad)
+        _teleop.integrate(self.command, self.episode.world.frequency, self.held, state)
+        self.episode.step(self.command)
 
 
 class Transport:

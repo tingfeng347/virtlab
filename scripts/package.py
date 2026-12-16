@@ -46,7 +46,11 @@ def app_icon():
 
 def notices(include_torch=False):
     path = BUILD / "NOTICE.txt"
-    rows = ["VirtLab · third-party components in the local build"]
+    rows = [
+        "VirtLab · third-party components in the local build",
+        "JSON for Modern C++ 3.12.0 · https://github.com/nlohmann/json",
+        (ROOT / "native/JSON-LICENSE.txt").read_text(encoding="utf-8"),
+    ]
     for package in (
         "numpy",
         "mujoco",
