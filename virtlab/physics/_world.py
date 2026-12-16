@@ -10,6 +10,9 @@ from .control import _Vec3, _Vec4, _vector
 from .native import _checked, _load
 from .scoring import Evaluation, _Geometry, _Task
 
+# native/world.h ScenePrecision
+_FLOOR_HEIGHT32, _CUBE_HEIGHT32, _BIN_HEIGHT32, _BIN_BOUNDS32 = 1, 2, 4, 8
+
 
 class _Parameters(c.Structure):
     _fields_ = [
@@ -102,6 +105,15 @@ def _api():
     return lib
 
 
+@lru_cache(maxsize=1)
+def _mixed_reset():
+    lib = _api()
+    reset = lib.vl_panda_reset_mixed
+    reset.argtypes = [*lib.vl_panda_reset.argtypes, c.c_uint]
+    reset.restype = c.c_int
+    return reset
+
+
 class WorldSession:
     """Keep the host allocations alive for exactly as long as their native borrower."""
 
@@ -133,14 +145,28 @@ class WorldSession:
     def reset(self, config, scene, half_cube, half_bin, rng):
         params = _Parameters(*(config[name] for name, _ in _Parameters._fields_))
         table = scene["table"]
+        top = table["position"][2] + table["size"][2] / 2
         layout = _Layout(
             _Geometry(half_cube, half_bin),
             _vector(_Vec3, scene["cube"]["position"]),
             _vector(_Vec3, scene["bin"]["position"]),
-            table["position"][2] + table["size"][2] / 2,
+            top,
         )
         noise = _Vec4(*rng.normal(0, 0.23, size=4))
-        self._drive._check(self._lib.vl_panda_reset(self._handle, params, layout, noise))
+        # Mirror ScenePrecision. A Python float promotes differently from a
+        # NumPy float64 when combined with a float32 tensor dimension.
+        precision = _FLOOR_HEIGHT32 if isinstance(top, np.float32) else 0
+        if np.result_type(top, half_cube[2]) == np.float32:
+            precision |= _CUBE_HEIGHT32
+        if np.result_type(top, half_bin[2]) == np.float32:
+            precision |= _BIN_HEIGHT32
+        if np.asarray(half_bin).dtype.type is np.float32:
+            precision |= _BIN_BOUNDS32
+        if precision:
+            status = _mixed_reset()(self._handle, params, layout, noise, precision)
+        else:
+            status = self._lib.vl_panda_reset(self._handle, params, layout, noise)
+        self._drive._check(status)
 
     @property
     def cycle(self):

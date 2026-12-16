@@ -400,9 +400,7 @@ Json execute(const Json& request) {
     if (op == "create") return create(request);
     if (op == "simulation") return simulation(request.at("defaults"), request.at("values"));
     if (op == "validate") return validate(request.at("scene")).errors;
-    if (op == "scene_model")
-        return virtlab::scene_model(request.at("scene"), request.at("wall").get<double>(),
-                                    request.at("floor").get<double>());
+    if (op == "scene_model") return virtlab::scene_model(request);
     if (op == "repair") return repair(request.at("scene"));
     if (op == "plan") return plan(request);
     if (op == "protocol") return protocol(request.at("current"), request.at("patch"));

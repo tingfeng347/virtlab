@@ -380,16 +380,23 @@ def _rim(body, key, half, material, sign):
             _bead(body, f"{tag}_rib_{side}", loc, 2, 0.0034, z - 0.009, material + "_rib")
 
 
-def _materials(assets, surfaces, kind):
+def _decimal(value, single):
+    return str(np.float32(value) if single else value)
+
+
+def _materials(assets, surfaces, kind, single):
     main, *accents = surfaces
-    precision = ".13g" if kind == "table" else ""
+
+    def decimal(value):
+        return f"{value:.13g}" if kind == "table" else _decimal(value, single)
+
     et.SubElement(
         assets,
         "material",
         name=main["name"],
         rgba=_vec(main["rgba"]),
-        specular=format(main["specular"], precision),
-        shininess=format(main["shininess"], precision),
+        specular=decimal(main["specular"]),
+        shininess=decimal(main["shininess"]),
         texture=main["texture"],
         texuniform="false",
         texrepeat="1 1",
@@ -414,13 +421,45 @@ def _native_value(value):
     raise TypeError(f"Expected numeric scene values, got {type(value).__name__}")
 
 
+def _scene_inputs(scene):
+    # JSON alone loses NumPy scalar promotion and shortest decimal formatting.
+    # Each editable field can arrive from a different tensor or Python list.
+    inputs = dict(scene)
+    precision = {}
+    for key, item in scene.items():
+        if item.get("kind") in ("camera", "robot"):
+            continue
+        fields = {
+            field: True
+            for field in ("size", "rotation", "roughness", "mass")
+            if np.asarray(item.get(field)).dtype.type is np.float32
+        }
+        if fields:
+            precision[key] = fields
+        if "mass" in fields:
+            # The original MJCF used the printed mass before splitting a bin.
+            inputs[key] = {**item, "mass": float(str(item["mass"]))}
+    return inputs, precision
+
+
 def _objects(root, scene):
     """Serialize the native rigid bodies and interleave non-contact visual trim."""
     assets, world = root.find("asset"), root.find("worldbody")
-    objects = command("scene_model", scene=scene, wall=BIN_WALL, floor=BIN_FLOOR, default=_native_value)
+    inputs, precision = _scene_inputs(scene)
+    objects = command(
+        "scene_model",
+        scene=inputs,
+        wall=BIN_WALL,
+        floor=BIN_FLOOR,
+        float32=precision,
+        default=_native_value,
+    )
     for item in objects:
         key, half = item["name"], item["half"]
-        material = _materials(assets, item["materials"], item["kind"])
+        single = precision.get(key, {})
+        if "size" in single:
+            half = np.asarray(half, dtype=np.float32)
+        material = _materials(assets, item["materials"], item["kind"], "roughness" in single)
         body = et.SubElement(
             world, "body", pos=_vec(item["position"]), name=key, euler=_vec(item["angles"])
         )
@@ -428,8 +467,14 @@ def _objects(root, scene):
             et.SubElement(body, "freejoint", name=item["joint"])
         if item["inertia"]:
             et.SubElement(
-                body, "inertial", pos="0 0 0", mass=str(item["mass"]), diaginertia=_vec(item["inertia"])
+                body,
+                "inertial",
+                pos="0 0 0",
+                mass=_decimal(item["mass"], "mass" in single),
+                diaginertia=_vec(item["inertia"]),
             )
+        # For a bin, each mass is an arithmetic result in the size vector's dtype.
+        mass_field = "size" if item["kind"] == "bin" else "mass"
         for part in item["boxes"]:
             _geom(
                 body,
@@ -437,7 +482,7 @@ def _objects(root, scene):
                 part["half"],
                 material,
                 part["offset"],
-                mass=str(part["mass"]),
+                mass=_decimal(part["mass"], mass_field in single),
                 friction=" ".join(map(str, item["friction"])),
                 solref=_vec(item["solref"]),
                 solimp=_vec(item["solimp"]),
