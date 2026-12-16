@@ -1,8 +1,7 @@
 // A per-model Panda session. The host retains the MuJoCo handles, RNG stream
 // and serialisation format. This session owns the clock, control transition,
 // marker readings, evaluation and checkpoint admission.
-#include "world_control.h"
-#include "world_score.h"
+#include "world.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,38 +9,6 @@
 #include <new>
 
 namespace virtlab::panda {
-
-struct Parameters {
-    double timestep, frequency, gravity, stable_time, timeout;
-    int release_in_bin;
-
-    bool valid() const noexcept {
-        const double period = timestep * frequency;
-        return timestep > 0 && frequency > 0 && period >= 1e-5 && period <= 1 &&
-               std::isfinite(gravity) && std::isfinite(stable_time) && stable_time >= 0 &&
-               std::isfinite(timeout) && timeout > 0;
-    }
-};
-
-struct Layout {
-    Geometry geometry;
-    double cube[3], bin[3], table_top;
-};
-
-struct Observation {
-    double time, joints[9], ee[3], gap, pick[3], place[3], action[4];
-};
-
-struct State {
-    std::int64_t cycle;
-    double action[4], pick[3], place[3];
-    Evaluation evaluation;
-};
-
-struct Checkpoint {
-    State state;
-    double memory[7];
-};
 
 namespace {
 

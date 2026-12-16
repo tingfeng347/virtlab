@@ -1,5 +1,4 @@
-#include "api.h"
-#include "world_score.h"
+#include "world.h"
 
 #include <algorithm>
 #include <cmath>
