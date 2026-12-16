@@ -1,6 +1,10 @@
 #pragma once
 
+#include "api.h"
+
 #include <mujoco/mujoco.h>
+
+#include <cstdint>
 
 namespace virtlab {
 
@@ -25,3 +29,14 @@ struct Engine {
 static_assert(sizeof(mjtNum) == sizeof(double), "VirtLab requires a double-precision MuJoCo build");
 
 }  // namespace virtlab
+
+// Shared integration and warm-start restoration used by every model type.
+VL_API int vl_version();
+VL_API int vl_state_size(const virtlab::Engine* engine, const mjModel* model);
+VL_API int vl_capture(const virtlab::Engine* engine, const mjModel* model, const mjData* data,
+                      double* dest, int size);
+VL_API int vl_restore(const virtlab::Engine* engine, const mjModel* model, mjData* data,
+                      const double* source, int size);
+VL_API int vl_advance(const virtlab::Engine* engine, const mjModel* model, mjData* data,
+                      const double* controls, int count, std::int64_t cycle, double frequency,
+                      const std::uint8_t* pair_flags, int pairs, std::uint8_t* events, double* work);

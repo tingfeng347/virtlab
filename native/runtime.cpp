@@ -15,6 +15,8 @@ namespace {
 constexpr int kState = mjSTATE_INTEGRATION;
 
 bool valid(const double* values, int length) {
+    if (length == 0) return true;
+    if (!values || length < 0) return false;
     return std::all_of(values, values + length, [](double v) { return std::isfinite(v); });
 }
 }  // namespace
@@ -27,7 +29,7 @@ VL_API int vl_state_size(const Engine* engine, const mjModel* model) {
 
 VL_API int vl_capture(const Engine* engine, const mjModel* model, const mjData* data,
                       double* dest, int size) {
-    if (size != vl_state_size(engine, model)) return -1;
+    if (!dest || size != vl_state_size(engine, model)) return -1;
     engine->get_state(model, data, dest, kState);
     return valid(dest, size) ? 0 : -2;
 }
@@ -53,11 +55,11 @@ VL_API int vl_advance(const Engine* engine, const mjModel* model, mjData* data,
     const double ratio = 1.0 / (frequency * dt);
     if (!(ratio >= 1.0 && ratio <= 100000.0) || cycle < 0 || cycle > (1LL << 45))
         return -3;
-    if (count != model->nu || (pair_flags && pairs != model->ngeom * model->ngeom))
-        return -1;
+    if (!events || !work || count != model->nu) return -1;
+    if (pair_flags && pairs != static_cast<std::int64_t>(model->ngeom) * model->ngeom) return -1;
     if (!valid(controls, count)) return -2;
     const auto nsteps = std::llround((cycle + 1) * ratio) - std::llround(cycle * ratio);
-    std::copy_n(controls, count, data->ctrl);
+    if (count > 0 && controls != data->ctrl) std::copy_n(controls, count, data->ctrl);
     *work = 0;
     *events = 0;
     for (std::int64_t step = 0; step < nsteps; ++step) {
