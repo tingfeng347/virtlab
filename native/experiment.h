@@ -77,7 +77,7 @@ struct VlExpBranch {
     std::size_t checkpoint_count;
     const VlExpOffset* history;
     std::size_t history_count;
-    // Outgoing actions of the original manual recording (no final action).
+    // Outgoing actions only (no final action). NaN marks unavailable samples.
     const VlExpAction* replay;
     std::size_t replay_count;
 };

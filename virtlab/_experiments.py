@@ -236,11 +236,12 @@ def _api():
 def can_branch_at(run, time, *, manual):
     """Only live takeover can extend a short manual recording."""
     d = run["definition"]
+    frames = run.get("frames")
     return bool(
         _api().vl_experiment_can_fork(
             time,
             d["state"]["protocol"]["timeout"],
-            run["frames"][-1]["time"],
+            frames[-1]["time"] if frames else d.get("recorded_until", 0.0),
             d["controller"] == "manual",
             manual,
         )
@@ -341,7 +342,11 @@ class Experiment:
         if definition["controller"] == "manual" and not manual:
             replay = (_Action * (len(frames) - 1))()
             for i in range(len(replay)):
-                replay[i] = _command(frames[i].get("action"))
+                try:
+                    replay[i] = _command(frames[i].get("action"))
+                except ValueError:
+                    # Only the native driver knows which prefix can be skipped.
+                    replay[i] = _Action((float("nan"), 0, 0, 0))
         branch = _Branch(
             at,
             *offset,
