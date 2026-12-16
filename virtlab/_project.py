@@ -28,11 +28,15 @@ def _api():
     return core
 
 
-def command(op, **arguments):
+def command(op, *, default=None, **arguments):
     # Preserve insertion order for the human-visible diff. The storage layer
     # separately canonicalises persisted data before computing its digest.
     request = json.dumps(
-        {"op": op, **arguments}, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        {"op": op, **arguments},
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        default=default,
     ).encode()
     core = _api()
     response = c.c_void_p()
