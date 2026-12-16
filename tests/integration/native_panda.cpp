@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -151,11 +152,8 @@ int run(Context& t, Trial trial) {
            t.samples != (original ? 501 : 310) ||
            std::string_view(reason) != (correct ? "success" : "rim_collision");
 }
-}  // namespace
 
-int main(int argc, char** argv) try {
-    if (argc != 3) return 1;
-    Backend backend(std::filesystem::absolute(argv[1]));
+int exercise(const Backend& backend, const char* scene_path, double shift) {
 #define MJ_FN(name) backend.get<decltype(&name)>(#name)
     if (MJ_FN(mj_version)() != vl_version()) throw std::runtime_error("MuJoCo ABI mismatch");
     const virtlab::Engine engine{MJ_FN(mj_step),
@@ -170,7 +168,7 @@ int main(int argc, char** argv) try {
                                  MJ_FN(mj_kinematics),
                                  MJ_FN(mj_comPos),
                                  MJ_FN(mj_jac)};
-    std::unique_ptr<mjModel, decltype(&mj_deleteModel)> m(MJ_FN(mj_loadModel)(argv[2], nullptr),
+    std::unique_ptr<mjModel, decltype(&mj_deleteModel)> m(MJ_FN(mj_loadModel)(scene_path, nullptr),
                                                           MJ_FN(mj_deleteModel));
     if (!m) return 2;
     auto make_data = MJ_FN(mj_makeData);
@@ -195,6 +193,8 @@ int main(int argc, char** argv) try {
     Parameters params{0.002, 50, -9.81, 0.5, 10, 1};
     Layout scene{
         {{0.02, 0.02, 0.02}, {0.12, 0.09, 0.05}, 0.008, 0.008}, {0.39, 0, 0.02}, {0.53, -0.22, 0.05}, 0};
+    scene.cube[0] += shift;
+    scene.bin[0] -= shift;
     double noise[4] = {};
     if (vl_panda_reset(handle, &params, &scene, noise)) return 7;
     Context t{};
@@ -209,6 +209,19 @@ int main(int argc, char** argv) try {
         }
     }
     return 0;
+}
+}  // namespace
+
+int main(int argc, char** argv) try {
+    if (argc != 3 && argc != 4) return 1;
+    Backend backend(std::filesystem::absolute(argv[1]));
+    if (argc == 3) return exercise(backend, argv[2], 0);
+    if (std::string_view(argv[3]) != "--parallel") return 1;
+    // Share the MuJoCo module, never the mutable model, drive or scratch
+    // buffers. Both layouts must reproduce their own checkpoint exactly.
+    auto first = std::async(std::launch::async, [&] { return exercise(backend, argv[2], -0.004); });
+    const int second = exercise(backend, argv[2], 0.004);
+    return first.get() || second;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
     return 9;
