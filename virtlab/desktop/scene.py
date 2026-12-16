@@ -760,7 +760,7 @@ def library(host):
     search.setFixedSize(211, 29)
     h.addWidget(search)
     layout.addWidget(header)
-    body, row = panel(horizontal=True, gap=12, margins=(12, 5, 16, 9))
+    body, row = panel(horizontal=True, margins=(12, 5, 16, 9))
     folders, left = panel()
     buttons = []
     category = [None]
@@ -785,6 +785,8 @@ def library(host):
         left.addWidget(_folder_button(host, label, partial(choose, i), library=True))
     left.addStretch()
     row.addWidget(folders)
+    gallery, cards = panel(horizontal=True)
+    row.addWidget(gallery, 1)
     for key, label in [
         ("panda", "Panda"),
         ("go2", "Go2"),
@@ -794,7 +796,6 @@ def library(host):
         ("camera", t("相机", "Camera")),
     ]:
         wrapper, v = panel(gap=4)
-        wrapper.setMinimumWidth(0)
         b = QToolButton()
         pix = QPixmap(str(Path(__file__).with_name("thumbs") / (key + ".png")))
         b.setIcon(pix)
@@ -803,19 +804,19 @@ def library(host):
             b.setEnabled(False)
             b.setToolTip(t("请先返回 Panda 实验台", "Return to the Panda bench first"))
         b.setAccessibleName(label)
-        b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
-        b.setMinimumWidth(30)
-        b.setMaximumWidth(168)
         b.setStyleSheet(
             f"QToolButton{{background:{host.colors['hover']};border-radius:4px}} QToolButton:hover{{border:1px solid {host.colors['accent']}}}"
         )
         b.clicked.connect(lambda _, k=key: host.asset(k))
-        v.addWidget(b, 1)
+        v.addStretch()
+        v.addWidget(b, 0, Qt.AlignHCenter)
         caption = line(label)
         caption.setAlignment(Qt.AlignCenter)
         v.addWidget(caption)
-        row.addWidget(wrapper, 1)
+        v.addStretch()
+        cards.addWidget(wrapper)
         buttons.append((key, wrapper, b, caption))
+    cards.addStretch()
     search.textChanged.connect(refresh)
 
     def fit(width, height):
@@ -827,12 +828,29 @@ def library(host):
         folders.setFixedWidth(185 if width > 1000 else 138)
         crumb.setVisible(width >= 610)
         search.setFixedWidth(min(211, max(135, round(width * 0.35))))
-        row.setSpacing(5 if compact else 12)
-        for _, _, b, caption in buttons:
+        # Use six equal columns for both the full and Agent library. Filtering
+        # hides columns without stretching the remaining thumbnails or labels.
+        if width >= 1360:
+            row.setSpacing(29)
+            max_column, max_thumb = 189, 166
+        else:
+            row.setSpacing(44 if width >= 1120 else 12)
+            max_column, max_thumb = 164, 126
+        margins = row.contentsMargins()
+        available = width - margins.left() - margins.right()
+        if not compact:
+            available -= folders.width() + row.spacing()
+        column = min(max_column, available // len(buttons))
+        thumb_width = min(max_thumb, column - (5 if compact else 12))
+        max_height = height - header.height() - margins.top() - margins.bottom() - 4
+        for _, wrapper, b, caption in buttons:
+            wrapper.setFixedWidth(column)
             font = caption.font()
             font.setPixelSize(min(13 if compact else 17, host.font().pixelSize()))
             caption.setFont(font)
-            b.setIconSize(QSize(58 if compact else 122, min(96, max(29, height - 88))))
+            thumb_height = min(114, round(thumb_width * 0.71), max_height - caption.sizeHint().height())
+            b.setFixedSize(thumb_width, thumb_height)
+            b.setIconSize(QSize(thumb_width - 16, thumb_height - 10))
 
     box.fit = fit
     layout.addWidget(body, 1)
