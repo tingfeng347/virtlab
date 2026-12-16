@@ -196,6 +196,32 @@ VL_API int vl_panda_step(World* world, const double* action, int count, Observat
     return 0;
 }
 
+VL_API int vl_panda_frame(World* world, const double* action, int count, Frame* frame,
+                           double* values, int length, int* pairs, int capacity) noexcept {
+    const auto& m = world->model;
+    const auto& d = world->data;
+    if (!frame || !values || length != m.nq + m.nv + m.nu || capacity < 0 ||
+        (capacity && !pairs) || count != (action ? 4 : 0)) return -1;
+    if (action) {
+        if (int status = world->step(action)) return status;
+    }
+    world->observe(frame->observation);
+    std::copy_n(d.xpos + 3 * world->cube, 3, frame->cube);
+    std::copy_n(d.qpos, m.nq, values);
+    std::copy_n(d.qvel, m.nv, values + m.nq);
+    std::copy_n(d.ctrl, m.nu, values + m.nq + m.nv);
+    int contacts = 0;
+    for (int i = 0; i < d.ncon; ++i) {
+        const auto& contact = d.contact[i];
+        if (contact.dist > 0 || contact.geom[0] < 0 || contact.geom[1] < 0) continue;
+        if (contacts == capacity) return d.ncon;
+        pairs[2 * contacts] = m.geom_bodyid[contact.geom[0]];
+        pairs[2 * contacts + 1] = m.geom_bodyid[contact.geom[1]];
+        ++contacts;
+    }
+    return contacts;
+}
+
 VL_API const char* vl_panda_score(const World* world, Evaluation* result) noexcept {
     *result = world->state.evaluation;
     return reason(*result, world->config.timeout);

@@ -53,6 +53,10 @@ class _Observation(c.Structure):
         )
 
 
+class _Frame(c.Structure):
+    _fields_ = [("observation", _Observation), ("cube", _Vec3)]
+
+
 class _Checkpoint(c.Structure):
     _fields_ = [
         ("cycle", c.c_int64),
@@ -86,6 +90,7 @@ def _api():
     lib.vl_panda_observe.argtypes = [ptr, c.POINTER(_Observation)]
     lib.vl_panda_observe.restype = None
     lib.vl_panda_step.argtypes = [ptr, ptr, c.c_int, c.POINTER(_Observation)]
+    lib.vl_panda_frame.argtypes = [ptr, ptr, c.c_int, c.POINTER(_Frame), ptr, c.c_int, ptr, c.c_int]
     lib.vl_panda_score.argtypes = [ptr, c.POINTER(_Task)]
     lib.vl_panda_score.restype = c.c_char_p
     lib.vl_panda_snapshot.argtypes = lib.vl_panda_restore.argtypes = [
@@ -119,6 +124,11 @@ class WorldSession:
             )
         )
         weakref.finalize(self, self._lib.vl_panda_world_delete, self._handle)
+        model = runtime.model
+        self._values = np.empty(model.nq + model.nv + model.nu)
+        self._qpos, self._qvel, self._ctrl = np.split(self._values, (model.nq, model.nq + model.nv))
+        self._names = tuple(model.body(i).name for i in range(model.nbody))
+        self._pairs = np.empty((32, 2), dtype=np.int32)
 
     def reset(self, config, scene, half_cube, half_bin, rng):
         params = _Parameters(*(config[name] for name, _ in _Parameters._fields_))
@@ -141,13 +151,53 @@ class WorldSession:
         self._lib.vl_panda_observe(self._handle, output)
         return output
 
-    def step(self, action):
+    @staticmethod
+    def _command(action):
         command = np.ascontiguousarray(action, dtype=np.float64)
         if command.shape != (4,):
             raise ValueError("Expected XYZ and gripper gap in metres")
+        return command
+
+    def step(self, action):
+        command = self._command(action)
         output = _Observation()
         _checked(self._lib.vl_panda_step(self._handle, command.ctypes.data, command.size, output))
         return output
+
+    def frame(self, action=None):
+        command = None if action is None else self._command(action)
+        output = _Frame()
+        while True:
+            count = _checked(
+                self._lib.vl_panda_frame(
+                    self._handle,
+                    None if command is None else command.ctypes.data,
+                    0 if command is None else command.size,
+                    output,
+                    self._values.ctypes.data,
+                    self._values.size,
+                    self._pairs.ctypes.data,
+                    len(self._pairs),
+                )
+            )
+            if count <= len(self._pairs):
+                break
+            # A dense contact patch can exceed the reusable buffer. Re-read
+            # the current state without repeating the control transition.
+            self._pairs = np.empty((count, 2), dtype=np.int32)
+            command = None
+        contacts = {
+            ":".join(sorted((self._names[a], self._names[b]))) for a, b in self._pairs[:count].tolist()
+        }
+        return dict(
+            **output.observation.record(),
+            qpos=self._qpos.tolist(),
+            qvel=self._qvel.tolist(),
+            ctrl=self._ctrl.tolist(),
+            cube=list(output.cube),
+            contacts=sorted(contacts),
+            action=list(output.observation.action),
+        )
 
     def score(self):
         task = _Task()

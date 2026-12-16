@@ -132,23 +132,13 @@ class PandaWorld:
         return dict(task, success=reason == "success", reason=reason)
 
     def frame(self):
-        d, m = self.data, self.model
-        contacts = set()
-        for contact in d.contact:
-            if contact.dist > 0:
-                continue
-            parts = [m.body(m.geom_bodyid[g]).name for g in contact.geom]
-            contacts.add(":".join(sorted(parts)))
-        observed = self._session.observe()
-        return dict(
-            **observed.record(),
-            qpos=d.qpos.tolist(),
-            qvel=d.qvel.tolist(),
-            ctrl=d.ctrl.tolist(),
-            cube=d.body("cube").xpos.tolist(),
-            contacts=sorted(contacts),
-            action=list(observed.action),
-        )
+        return self._session.frame()
+
+    def step_frame(self, action):
+        """Advance one control interval and return a complete, independently owned frame."""
+        if action is None:
+            raise ValueError("Expected XYZ and gripper gap in metres")
+        return self._session.frame(action)
 
     def snapshot(self):
         return deepcopy(

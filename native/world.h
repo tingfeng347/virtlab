@@ -32,6 +32,11 @@ struct Observation {
     double time, joints[9], ee[3], gap, pick[3], place[3], action[4];
 };
 
+struct Frame {
+    Observation observation;
+    double cube[3];
+};
+
 struct State {
     std::int64_t cycle;
     double action[4], pick[3], place[3];
@@ -90,6 +95,13 @@ VL_API void vl_panda_expert(double time, const double* pick, const double* place
                             const double* place_offset, double* action) noexcept;
 VL_API int vl_panda_step(virtlab::panda::World* world, const double* action, int count,
                           virtlab::panda::Observation* result) noexcept;
+// Record the current state, optionally advancing one action first. The packed
+// vector is [qpos, qvel, ctrl]. Supply room for capacity pairs of body IDs.
+// A return value larger than capacity requests a larger buffer: read again
+// with a null action so the same control cycle is never executed twice.
+VL_API int vl_panda_frame(virtlab::panda::World* world, const double* action, int count,
+                           virtlab::panda::Frame* frame, double* values, int length,
+                           int* pairs, int capacity) noexcept;
 VL_API const char* vl_panda_score(const virtlab::panda::World* world,
                                   virtlab::panda::Evaluation* result) noexcept;
 

@@ -123,3 +123,22 @@ def test_native_time_rounds_as_recorded_at_decimal_boundaries():
     for t in (6.5599999999995, 3.8066666666665, 8.4759999999995, 10.0):
         world.data.time = t
         assert world.observe()["time"] == round(t, 12)
+
+
+def test_combined_step_frame_captures_contacts_without_double_stepping():
+    first = PandaWorld(seed=23)
+    second = PandaWorld(seed=23)
+    # Force a buffer resize on the first contact. The frame must be re-read
+    # without advancing the world again.
+    second._session._pairs = np.empty((0, 2), dtype=np.int32)
+    frames = []
+    for _ in range(500):
+        command = first.expert()
+        first.step(command)
+        frames.append(second.step_frame(command))
+        assert frames[-1] == first.frame() == second.frame()
+    assert frames[0]["time"] == 0.02
+    assert second.cycle == first.cycle == 500
+    assert first.snapshot() == second.snapshot()
+    assert "bin:cube" in frames[-1]["contacts"]
+    assert frames[0]["qpos"] != frames[-1]["qpos"]
