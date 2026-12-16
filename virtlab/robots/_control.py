@@ -1,231 +1,318 @@
-"""Semantic robot bindings. Addresses for feedback and commands are independent."""
+"""C ABI marshalling for the imported-robot runtime and named controllers."""
 
 from __future__ import annotations
 
-import math
+import ctypes as c
+import weakref
 from collections.abc import Mapping
+from functools import lru_cache
+from threading import RLock
 
 import mujoco as mj
 import numpy as np
 
+from virtlab.physics.native import _load
+
 LEGS = ("FR", "FL", "RR", "RL")
-GO2_JOINTS = tuple(f"{leg}_{part}_joint" for leg in LEGS for part in ("hip", "thigh", "calf"))
-ARM = tuple(f"joint{i}" for i in range(1, 8))
 FINGERS = ("finger_joint1", "finger_joint2")
-ARM_HOME = np.array((0, 0, 0, -1.57079, 0, 1.57079, -0.7853))
-CROUCH = np.tile([0.0, 1.25, -2.50], 4)
-STAND = np.tile([0.0, 0.73, -1.49], 4)
-HINGE = mj.mjtJoint.mjJNT_HINGE
-SLIDE = mj.mjtJoint.mjJNT_SLIDE
-FREE = mj.mjtJoint.mjJNT_FREE
-JOINT = mj.mjtTrn.mjTRN_JOINT
-TENDON = mj.mjtTrn.mjTRN_TENDON
+_CHANNELS = 12
 
 
-def identify(model: mj.MjModel) -> str:
-    names = {model.joint(i).name for i in range(model.njnt)}
-    if len(names.intersection(GO2_JOINTS)) >= 6:
-        return "go2"
-    if set(ARM).issubset(names) and names.intersection(FINGERS):
-        return "panda"
-    return "generic"
+class _Targets(c.Structure):
+    _fields_ = [("mask", c.c_uint32), ("value", c.c_double * _CHANNELS)]
 
 
-def _direct_motor(m: mj.MjModel, joint: str, expected: str) -> int:
-    jid = m.joint(joint).id
-    candidates = np.flatnonzero((m.actuator_trntype == JOINT) & (m.actuator_trnid[:, 0] == jid))
-    if len(candidates) != 1:
-        raise ValueError(f"{joint}: expected one joint actuator, found {len(candidates)}")
-    i = int(candidates[0])
-    label = m.actuator(i).name
-    if label and label != expected:
-        raise ValueError(f"{joint}: actuator {label!r} conflicts with expected {expected!r}")
-    if not np.allclose(m.actuator_gear[i], [1, 0, 0, 0, 0, 0]):
-        raise ValueError(f"{joint}: incompatible transmission ratio")
-    if not m.actuator_ctrllimited[i] or m.actuator_dyntype[i] != mj.mjtDyn.mjDYN_NONE:
-        raise ValueError(f"{joint}: unsupported command limits or actuator dynamics")
-    return i
+class _Binding(c.Structure):
+    _fields_ = [
+        ("name", c.c_char_p),
+        ("actuator", c.c_int),
+        ("lower", c.c_double),
+        ("upper", c.c_double),
+    ]
 
 
-def _require_joint(m: mj.MjModel, name: str, kind: mj.mjtJoint, axis, targets) -> int:
-    jid = mj.mj_name2id(m, mj.mjtObj.mjOBJ_JOINT, name)
-    if jid < 0:
-        raise ValueError(f"{name}: missing joint")
-    if m.jnt_type[jid] != kind or not np.allclose(m.jnt_axis[jid], axis):
-        raise ValueError(f"{name}: incompatible type or axis")
-    a, b = m.jnt_range[jid]
-    if not m.jnt_limited[jid] or not (a <= min(targets) <= max(targets) <= b):
-        raise ValueError(f"{name}: motion outside joint limits [{a}, {b}]")
-    return jid
+class _Controls(c.Structure):
+    _fields_ = [
+        ("name", c.c_char_p),
+        ("count", c.c_int),
+        ("input_per_metre", c.c_double),
+        ("channel", _Binding * _CHANNELS),
+    ]
 
 
-def _gripper(m: mj.MjModel) -> tuple[int, float]:
-    """Return actuator address and native command per metre of total jaw opening."""
-    fingers = [_require_joint(m, name, SLIDE, [0, 1, 0], [0, 0.04]) for name in FINGERS]
-    if not any(
-        m.eq_type[e] == mj.mjtEq.mjEQ_JOINT
-        and m.eq_active0[e]
-        and {m.eq_obj1id[e], m.eq_obj2id[e]} == set(fingers)
-        and np.allclose(m.eq_data[e, :5], [0, 1, 0, 0, 0])
-        for e in range(m.neq)
+class _Trial(c.Structure):
+    _fields_ = [
+        ("attempted", c.c_int),
+        ("passed", c.c_int),
+        ("duration", c.c_double),
+        ("start_height", c.c_double),
+        ("end_height", c.c_double),
+        ("height_span", c.c_double),
+        ("support", c.c_uint32),
+        ("closed", c.c_double),
+        ("opened", c.c_double),
+        ("hand_displacement", c.c_double),
+        ("input_per_metre", c.c_double),
+    ]
+
+    def as_dict(self, kind):
+        if not self.attempted:
+            return {}
+        result = {"passed": bool(self.passed), "duration": self.duration}
+        if kind == "go2":
+            result.update(
+                start_height=self.start_height,
+                end_height=self.end_height,
+                height_span=self.height_span,
+                support=_feet(self.support),
+            )
+        else:
+            result.update(
+                closed=self.closed,
+                opened=self.opened,
+                hand_displacement=self.hand_displacement,
+                input_per_metre=self.input_per_metre,
+            )
+        return result
+
+
+class _Inspection(c.Structure):
+    _fields_ = [
+        ("kind", c.c_char_p),
+        ("warning", c.c_char_p),
+        ("failure", c.c_char_p),
+        ("visible", c.c_int),
+        ("contact", c.c_int),
+        ("state_size", c.c_int),
+        ("controls", _Controls),
+        ("trial", _Trial),
+    ]
+
+
+class _Checkpoint(c.Structure):
+    _fields_ = [("cycle", c.c_int64), ("elapsed", c.c_double), ("targets", _Targets)]
+
+
+class _Observation(c.Structure):
+    _fields_ = [
+        ("time", c.c_double),
+        ("contacts", c.c_int),
+        ("feet", c.c_uint32),
+        ("height", c.c_double),
+        ("gripper", c.c_double),
+        ("hand", c.c_double * 3),
+        ("targets", _Targets),
+    ]
+
+
+class _JointEdit(c.Structure):
+    _fields_ = [("joint", c.c_int), ("position", c.c_double)]
+
+
+def _feet(mask):
+    return sorted(name for i, name in enumerate(LEGS) if mask & (1 << i))
+
+
+def _check(error, _func, _args):
+    if error:
+        raise ValueError(error.decode("utf-8", errors="replace"))
+
+
+@lru_cache(maxsize=1)
+def _api():
+    runtime, backend, functions = _load()
+    ptr, integer, size = c.c_void_p, c.c_int, c.c_size_t
+    runtime.vl_robot_abi.argtypes = [size] * 5
+    runtime.vl_robot_abi.restype = integer
+    if not runtime.vl_robot_abi(
+        *map(c.sizeof, (_Inspection, _Checkpoint, _Observation, _Targets, _JointEdit))
     ):
-        raise ValueError("finger_joint1 and finger_joint2 must be synchronized")
-    tendons = np.flatnonzero(m.actuator_trntype == TENDON)
-    if len(tendons) == 1:
-        i = int(tendons[0])
-        t = m.actuator_trnid[i, 0]
-        a = m.tendon_adr[t]
-        if (
-            m.tendon_num[t] != 2
-            or set(m.wrap_objid[a : a + 2]) != set(fingers)
-            or not np.all(m.wrap_type[a : a + 2] == mj.mjtWrap.mjWRAP_JOINT)
-            or not np.allclose(m.wrap_prm[a : a + 2], 0.5)
-        ):
-            raise ValueError("Panda tendon must drive both fingers equally")
-        maximum = 255.0
-    else:
-        i = _direct_motor(m, "finger_joint1", "actuator8")
-        maximum = 0.04
-    # The command at maximum input must give a 40 mm steady-state finger position.
-    gain = m.actuator_gainprm[i, 0]
-    bias = m.actuator_biasprm[i]
-    if not (
-        m.actuator_ctrllimited[i]
-        and np.allclose(m.actuator_ctrlrange[i], [0, maximum])
-        and np.allclose(m.actuator_gear[i], [1, 0, 0, 0, 0, 0])
-        and m.actuator_dyntype[i] == mj.mjtDyn.mjDYN_NONE
-        and m.actuator_biastype[i] == mj.mjtBias.mjBIAS_AFFINE
-        and gain > 0
-        and bias[0] == 0
-        and np.isclose(gain * maximum, -bias[1] * 0.04)
-    ):
-        raise ValueError(f"Panda finger_joint1: incompatible input units, expected 0..{maximum:g}")
-    return i, maximum / 0.08
+        raise RuntimeError("Robot ABI changed. Rebuild with python scripts/build_native.py")
+    runtime.vl_robot_destroy.argtypes = [ptr]
+    runtime.vl_robot_destroy.restype = None
+    for name, args in {
+        "create": [ptr, ptr, ptr, integer, integer, c.POINTER(_Inspection), c.POINTER(ptr)],
+        "reset": [ptr],
+        "step": [ptr, c.c_double, c.POINTER(_Targets)],
+        "pose": [ptr, c.POINTER(_JointEdit), size],
+        "observe": [ptr, c.POINTER(_Observation), ptr, size],
+        "capture": [ptr, c.POINTER(_Checkpoint), ptr, size],
+        "restore": [ptr, c.POINTER(_Checkpoint), ptr, size],
+        "replay": [ptr, c.c_double, ptr, size, ptr, size, ptr, size],
+        "get_targets": [ptr, c.POINTER(_Targets)],
+        "targets": [ptr, c.POINTER(_Targets), integer],
+        "command": [ptr, ptr, ptr, size],
+    }.items():
+        method = getattr(runtime, "vl_robot_" + name)
+        method.argtypes = args
+        method.restype = c.c_char_p
+        method.errcheck = _check
+    return runtime, backend, functions
+
+
+def _vector(value, error):
+    result = np.require(value, dtype=np.float64, requirements=["C", "A"])
+    if result.ndim != 1:
+        raise ValueError(error)
+    return result
+
+
+class NativeRobot:
+    """Keep borrowed mjModel and mjData alive until the native session is gone."""
+
+    def __init__(self, model, data, options):
+        if data.model._address != model._address:
+            raise ValueError("Model and data belong to different worlds")
+        self.api, self.backend, functions = _api()
+        self.model, self.data = model, data
+        self.handle = c.c_void_p()
+        self.info = _Inspection()
+        self.lock = RLock()
+        self.api.vl_robot_create(
+            c.byref(functions),
+            model._address,
+            data._address,
+            options["collisions"],
+            options["limits"],
+            self.info,
+            self.handle,
+        )
+        weakref.finalize(self, self.api.vl_robot_destroy, self.handle)
+        bindings = self.info.controls
+        self.channels = {bindings.channel[i].name.decode(): i for i in range(bindings.count)}
+        self.kind = self.info.kind.decode()
+        self._lengths = dict(
+            qpos=model.nq, qvel=model.nv, ctrl=model.nu, sensors=model.nsensordata, forces=model.nu
+        )
+
+    def encode(self, overrides):
+        if not isinstance(overrides, Mapping):
+            raise TypeError("Expected a dictionary of named joint targets")
+        targets = _Targets()
+        for name, value in overrides.items():
+            if not self.channels:
+                raise ValueError("No verified position controller for this model")
+            if name not in self.channels:
+                raise ValueError(f"Unknown action {name!r}")
+            index = self.channels[name]
+            targets.mask |= 1 << index
+            targets.value[index] = float(value)
+        return targets
+
+    def decode(self, targets):
+        return {name: targets.value[i] for name, i in self.channels.items() if targets.mask & (1 << i)}
+
+    def reset(self):
+        self.api.vl_robot_reset(self.handle)
+
+    def step(self, seconds, targets):
+        self.api.vl_robot_step(
+            self.handle, float(seconds), None if targets is None else self.encode(targets)
+        )
+
+    def pose(self, edits):
+        values = (_JointEdit * len(edits))(*edits)
+        self.api.vl_robot_pose(self.handle, values, len(edits))
+
+    def observe(self):
+        out = _Observation()
+        values = np.empty(sum(self._lengths.values()))
+        self.api.vl_robot_observe(self.handle, out, values.ctypes.data, values.size)
+        result = {
+            "time": out.time,
+            "contacts": out.contacts,
+            "targets": self.decode(out.targets),
+        }
+        start = 0
+        for name, count in self._lengths.items():
+            result[name] = values[start : start + count].tolist()
+            start += count
+        if self.kind == "go2":
+            result["feet"] = _feet(out.feet)
+            if self.model.njnt and self.model.jnt_type[0] == mj.mjtJoint.mjJNT_FREE:
+                result["height"] = out.height
+        elif self.kind == "panda" and self.channels:
+            result.update(gripper=out.gripper, hand=list(out.hand))
+        return result
+
+    def capture(self):
+        checkpoint = _Checkpoint()
+        state = np.empty(self.info.state_size)
+        self.api.vl_robot_capture(self.handle, checkpoint, state.ctypes.data, state.size)
+        return {
+            "cycle": checkpoint.cycle,
+            "elapsed": checkpoint.elapsed,
+            "state": state.tolist(),
+            "targets": self.decode(checkpoint.targets),
+        }
+
+    def restore(self, snapshot):
+        cycle = snapshot["cycle"]
+        if type(cycle) is not int or not -(1 << 63) <= cycle < (1 << 63):
+            raise ValueError("Inconsistent checkpoint time")
+        checkpoint = _Checkpoint(cycle, float(snapshot["elapsed"]), self.encode(snapshot["targets"]))
+        state = _vector(snapshot["state"], "Invalid integration state")
+        self.api.vl_robot_restore(self.handle, checkpoint, state.ctypes.data, state.size)
+
+    def replay(self, frame):
+        fields = [_vector(frame[k], f"Invalid replay field {k}") for k in ("qpos", "qvel", "ctrl")]
+        self.api.vl_robot_replay(
+            self.handle,
+            float(frame["time"]),
+            *(x for field in fields for x in (field.ctypes.data, field.size)),
+        )
 
 
 class Controller:
-    """Run named, bounded position commands on the matching MuJoCo transmissions."""
+    """The public inspection view delegates all control decisions to its session."""
 
-    def __init__(self, model: mj.MjModel, kind: str):
-        self.m = model
-        self.kind = kind
-        self.ranges: dict[str, tuple[float, float]] = {}
-        self.mapping: dict[str, int] = {}
-        self.targets: dict[str, float] = {}
-        self.scale = 1.0
-        if kind == "go2":
-            self.name = "go2.stand-pd.v1"
-            self._bind_go2()
-        elif kind == "panda":
-            self.name = "panda.position.v1"
-            self._bind_panda()
-        else:
-            raise ValueError("No compatible robot controller")
+    def __init__(self, native: NativeRobot):
+        self._native = native
+        self.kind = native.kind
+        self.m = native.model
+        spec = native.info.controls
+        self.name = spec.name.decode()
+        self.scale = spec.input_per_metre
+        self.mapping = {name: spec.channel[i].actuator for name, i in native.channels.items()}
+        self.ranges = {
+            name: (spec.channel[i].lower, spec.channel[i].upper) for name, i in native.channels.items()
+        }
+
+        # Preserve address metadata for inspector and external controller users.
+        names = tuple(native.channels)
+        joints = names[:-1] + FINGERS if self.kind == "panda" else names
+        ids = [self.m.joint(name).id for name in joints]
         self.inputs = np.array(list(self.mapping.values()), dtype=int)
-        joints = GO2_JOINTS if kind == "go2" else ARM + FINGERS
-        joint_ids = np.array([model.joint(name).id for name in joints])
-        self.positions = model.jnt_qposadr[joint_ids]
-        self.velocities = model.jnt_dofadr[joint_ids]
-        self.limits = model.actuator_ctrlrange[self.inputs]
-        self._command = np.zeros(model.nu)
+        self.positions = self.m.jnt_qposadr[ids]
+        self.velocities = self.m.jnt_dofadr[ids]
+        self.limits = self.m.actuator_ctrlrange[self.inputs]
 
-    def _bind_go2(self):
-        m = self.m
-        if m.njnt != 13 or m.jnt_type[0] != FREE:
-            raise ValueError("Go2 requires one floating base and 12 hinge joints")
-        if m.nu != 12:
-            raise ValueError(f"Go2 requires 12 motors, found {m.nu}")
-        for ix, name in enumerate(GO2_JOINTS):
-            leg, part, _ = name.split("_")
-            axis = [1, 0, 0] if part == "hip" else [0, 1, 0]
-            j = _require_joint(m, name, HINGE, axis, [CROUCH[ix], STAND[ix]])
-            body = m.jnt_bodyid[j]
-            if part == "hip":
-                x, y = m.body_pos[body, :2]
-                if (x > 0) != (leg[0] == "F") or (y > 0) != (leg[1] == "L"):
-                    raise ValueError(f"{name}: base location and leg label disagree")
-            else:
-                parent = m.jnt_bodyid[m.joint(GO2_JOINTS[ix - 1]).id]
-                if m.body_parentid[body] != parent:
-                    raise ValueError(f"{name}: joint is on a different leg")
-            if part == "calf":
-                foot = mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM, leg)
-                if foot < 0 or m.geom_bodyid[foot] != body:
-                    raise ValueError(f"{name}: missing or mismatched foot contact {leg}")
-            i = _direct_motor(m, name, name.removesuffix("_joint"))
-            if (
-                m.actuator_biastype[i] != mj.mjtBias.mjBIAS_NONE
-                or m.actuator_gaintype[i] != mj.mjtGain.mjGAIN_FIXED
-                or m.actuator_gainprm[i, 0] != 1
-            ):
-                raise ValueError(f"{name}: expected direct torque input in N m")
-            self.mapping[name] = i
-            self.ranges[name] = tuple(m.jnt_range[j])
+    @property
+    def targets(self):
+        runtime = self._native
+        values = _Targets()
+        with runtime.lock:
+            runtime.api.vl_robot_get_targets(runtime.handle, values)
+        return runtime.decode(values)
 
-    def _bind_panda(self):
-        m = self.m
-        if m.nu != 8 or m.njnt != 9:
-            raise ValueError(f"Panda requires 7 arm and 1 gripper actuator, found {m.nu} actuators")
-        for ix, name in enumerate(ARM):
-            j = _require_joint(m, name, HINGE, [0, 0, 1], [ARM_HOME[ix]])
-            i = _direct_motor(m, name, f"actuator{ix + 1}")
-            gain = m.actuator_gainprm[i, 0]
-            if not (
-                m.actuator_biastype[i] == mj.mjtBias.mjBIAS_AFFINE
-                and gain > 0
-                and np.isclose(gain, -m.actuator_biasprm[i, 1])
-            ):
-                raise ValueError(f"{name}: expected position input in radians")
-            lower = max(m.jnt_range[j, 0], m.actuator_ctrlrange[i, 0])
-            upper = min(m.jnt_range[j, 1], m.actuator_ctrlrange[i, 1])
-            if not lower <= ARM_HOME[ix] <= upper:
-                raise ValueError(f"{name}: invalid actuator range")
-            self.mapping[name] = i
-            self.ranges[name] = (lower, upper)
-        if mj.mj_name2id(m, mj.mjtObj.mjOBJ_BODY, "hand") < 0:
-            raise ValueError("Missing Panda hand")
-        self.mapping["gripper"], self.scale = _gripper(m)
-        self.ranges["gripper"] = (0.0, 0.08)
+    @targets.setter
+    def targets(self, overrides):
+        runtime = self._native
+        with runtime.lock:
+            runtime.api.vl_robot_targets(runtime.handle, runtime.encode(overrides), True)
 
-    def reset(self, data: mj.MjData):
-        self.targets = {}
-        if self.kind == "go2":
-            data.qpos[self.positions] = CROUCH
-            mj.mj_forward(self.m, data)
-            # Start two millimetres above contact, letting dynamics settle the feet.
-            data.qpos[2] += 0.024 - min(data.geom(foot).xpos[2] for foot in LEGS)
-        else:
-            data.qpos[self.positions] = np.r_[ARM_HOME, 0.04, 0.04]
-        data.ctrl[:] = self.command(data)
-        mj.mj_forward(self.m, data)
+    def validate(self, overrides):
+        runtime = self._native
+        values = runtime.encode(overrides)
+        with runtime.lock:
+            runtime.api.vl_robot_targets(runtime.handle, values, False)
+        return runtime.decode(values)
 
-    def validate(self, overrides: Mapping[str, float]) -> dict[str, float]:
-        if not isinstance(overrides, Mapping):
-            raise TypeError("Expected a dictionary of named joint targets")
-        result = {}
-        for name, value in overrides.items():
-            if name not in self.ranges:
-                raise ValueError(f"Unknown action {name!r}")
-            lower, upper = self.ranges[name]
-            value = float(value)
-            if not math.isfinite(value) or not lower <= value <= upper:
-                raise ValueError(f"{name}: target outside [{lower}, {upper}]")
-            result[name] = value
-        return result
-
-    def command(self, data: mj.MjData) -> np.ndarray:
-        if self.kind == "go2":
-            s = max(0.0, min((data.time - 0.25) / 1.2, 1.0))
-            ref = CROUCH + (STAND - CROUCH) * (s * s * (3 - 2 * s))
-            for index, name in enumerate(GO2_JOINTS):
-                if name in self.targets:
-                    ref[index] = self.targets[name]
-            # The two models differ in damping/contact params and motor order.
-            # Feedback is gathered by joint addresses, torque scattered by transmission.
-            tau = 80 * (ref - data.qpos[self.positions]) - 4 * data.qvel[self.velocities]
-            self._command[self.inputs] = np.clip(tau, self.limits[:, 0], self.limits[:, 1])
-        else:
-            for i, name in enumerate(ARM):
-                self._command[self.inputs[i]] = self.targets.get(name, ARM_HOME[i])
-            self._command[self.inputs[-1]] = self.targets.get("gripper", 0.08) * self.scale
-        return self._command
+    def command(self, data):
+        runtime = self._native
+        if data.model._address != self.m._address:
+            raise ValueError("Model and data belong to different worlds")
+        out = np.empty(self.m.nu)
+        with runtime.lock:
+            runtime.api.vl_robot_command(runtime.handle, data._address, out.ctypes.data, out.size)
+        return out
