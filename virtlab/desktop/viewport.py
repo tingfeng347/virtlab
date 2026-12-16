@@ -271,7 +271,9 @@ class Viewport(QWidget):
                 if self.renderer:
                     self.renderer.close()
                     self.renderer = None
-                self.renderer = ViewRenderer(model, self.host.prefs)
+                self.renderer = ViewRenderer(
+                    model, self.host.prefs, tabletop=self.mode in ("scene", "debug")
+                )
                 self.renderer.update(frame)
                 family = "table" if self.renderer.panda else "robot"
                 key = f"{self.mode}_{family}_view"
