@@ -160,6 +160,31 @@ def test_invalid_edit_consumes_no_frame_and_a_valid_extension_can_resume(project
     assert saved["result"]["duration"] == 0.06
 
 
+@pytest.mark.parametrize("widen", [True, False], ids=["grant", "revoke"])
+def test_agent_reads_only_recorded_and_still_authorized_observations(project, widen):
+    from virtlab.agent import Tools
+
+    narrow = ["time", "pick", "place"]
+    wide = [*narrow, "joints"]
+    before, after = (narrow, wide) if widen else (wide, narrow)
+    project.configure(protocol={"observations": before})
+    event = Episode(project)
+    event.step()
+    event.definition["state"]["protocol"]["observations"] = after
+    event.step()
+    rid = event.save()
+    frame = project.run(rid)["frames"][1]
+    assert "joints" in frame  # Raw physics is available even when the observation was withheld.
+    assert set(frame["obs"]) == set(before)
+
+    robot = Tools(Project(project.root), "robot")
+    request = {"run": rid, "index": 1}
+    assert robot.call("observe", request) == {key: frame["obs"][key] for key in narrow}
+    assert robot.call("observe", {**request, "keys": ["time"]}) == {"time": frame["time"]}
+    with pytest.raises(PermissionError, match="^Observation denied$"):
+        robot.call("observe", {**request, "keys": ["time", "joints"]})
+
+
 def test_reject_policy_edit_before_physics_and_recover_without_a_missing_tick(project):
     event = Episode(project, interval=0.02)
     original = event.policy
