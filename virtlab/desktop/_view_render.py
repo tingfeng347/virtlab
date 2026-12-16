@@ -53,11 +53,11 @@ def default_view(model, data, *, tabletop=False):
     """Start on the studio camera, with a freely orbitable orbit target."""
     if tabletop:
         return dict(
-            target=[0.307, 0, 0.264],
-            distance=1.22,
-            azimuth=84.0,
-            elevation=-6.6,
-            fovy=47.0,
+            target=[0.295, 0, 0.26],
+            distance=1.04,
+            azimuth=93.0,
+            elevation=-9.0,
+            fovy=54.5,
             ortho=False,
             style="solid",
         )
