@@ -32,6 +32,25 @@ DIALOGS = {
 }
 
 
+def _wait_for_thumbnails(strip, *, require_images, timeout_ms=10000):
+    """Process the strip's single-shot timer until every visible slot is ready."""
+    from PySide6.QtCore import QElapsedTimer
+    from PySide6.QtTest import QTest
+
+    if not strip.rid or not strip.isVisible():
+        return
+    elapsed = QElapsedTimer()
+    elapsed.start()
+    while len(strip.images) < strip.thumbnail_count:
+        if elapsed.elapsed() >= timeout_ms:
+            raise RuntimeError(
+                f"Dataset thumbnails incomplete ({len(strip.images)}/{strip.thumbnail_count})"
+            )
+        QTest.qWait(10)
+    if require_images and any(image.isNull() for image in strip.images):
+        raise RuntimeError("Missing dataset thumbnail")
+
+
 def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=None):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import QPoint, Qt, QTimer
@@ -83,6 +102,8 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
 
         def snap(key, *top):
             QTest.qWait(150)
+            if w.mode == "datasets":
+                _wait_for_thumbnails(w.page.strip, require_images=not project)
             image = QImage(w.size(), QImage.Format_RGB32)
             image.fill(Qt.transparent)
             painter = QPainter(image)
@@ -182,7 +203,7 @@ def review(out, project=None, *, size=(1586, 992), lang="zh", scale=100, pages=N
                     if pages and mode not in pages:
                         continue
                     w.switch(mode)
-                    QTest.qWait(700 if mode == "datasets" else 160)
+                    QTest.qWait(160)
                     snap(name + "-" + suffix)
                     before = w.page.center.geometry()
                     w.toggle_agent()

@@ -208,6 +208,21 @@ int exercise(const Backend& backend, const char* scene_path, double shift) {
             return 8;
         }
     }
+    // The corrected run completed after one second. An invalid batch cannot
+    // change its verdict, then changing only the deadline takes effect now.
+    Evaluation verdict{};
+    auto score = [&] { return std::string_view(vl_panda_score(handle, &verdict)); };
+    Edit edit{};
+    edit.frequency = 50;
+    edit.stable_time = 0.5;
+    edit.timeout = 1;
+    edit.release_in_bin = 1;
+    Geometry bad{};
+    edit.bounds = &bad;
+    if (vl_panda_edit(handle, &edit) != -13 || score() != "success") return 9;
+    edit.bounds = nullptr;
+    if (vl_panda_edit(handle, &edit) || score() != "timeout") return 10;
+    if (vl_panda_cycle(handle) != 500) return 11;
     return 0;
 }
 }  // namespace

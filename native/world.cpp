@@ -194,7 +194,8 @@ struct World {
         return 0;
     }
 
-    int restore(const Checkpoint& saved, const double* physics, int count) noexcept {
+    int restore(const Checkpoint& saved, const double* physics, int count,
+                const RateSpan* rates, std::size_t length) noexcept {
         // Complete all checks before mutating either the simulator or the
         // controller. Partial records must leave the live branch usable.
         const auto& s = saved.state;
@@ -202,8 +203,20 @@ struct World {
         if (!finite(s.action) || !finite(s.pick) || !finite(s.place) || !finite(saved.memory) ||
             !valid_task(s.evaluation)) return -12;
         if (!physics || count != vl_state_size(&drive.engine, &model)) return -1;
-        const double ratio = 1.0 / (config.timestep * config.frequency);
-        const double expected = std::llround(s.cycle * ratio) * config.timestep;
+        // Sum the same absolute tick boundaries as vl_advance. Rounding a
+        // segment's duration instead would move non-integral rates by a tick.
+        if ((length && !rates) || length > std::size_t(s.cycle)) return -11;
+        std::int64_t first = 0, ticks = 0;
+        for (std::size_t i = 0; i <= length; ++i) {
+            const auto [last, frequency] =
+                i < length ? rates[i] : RateSpan{s.cycle, config.frequency};
+            if (!(frequency > 0) || (i < length && (last <= first || last > s.cycle))) return -11;
+            const double ratio = 1.0 / (config.timestep * frequency);
+            if (!(ratio >= 1.0 && ratio <= 100000.0)) return -11;
+            ticks += std::llround(last * ratio) - std::llround(first * ratio);
+            first = last;
+        }
+        const double expected = ticks * config.timestep;
         const double tolerance = 1e-9 * std::max({1.0, std::abs(physics[0]), std::abs(expected)});
         if (std::abs(physics[0] - expected) > tolerance) return -11;
         if (int status = vl_restore(&drive.engine, &model, &data, physics, count)) return status;
@@ -252,6 +265,36 @@ VL_API int vl_panda_reset_mixed(World* world, const Parameters* config, const La
                                 const double* noise, unsigned precision) noexcept {
     if (!world || !config || !layout || !noise) return -1;
     return world->reset(*config, *layout, noise, precision);
+}
+
+VL_API int vl_panda_edit(World* world, const Edit* edit) noexcept {
+    if (!world || !world->ready || !edit) return -1;
+    auto config = world->config;
+    config.frequency = edit->frequency;
+    config.stable_time = edit->stable_time;
+    config.timeout = edit->timeout;
+    config.release_in_bin = edit->release_in_bin;
+    if (!config.valid()) return -9;
+    if (edit->bounds && !valid_geometry(*edit->bounds)) return -13;
+
+    auto state = world->state;
+    if (edit->pick) std::copy_n(edit->pick, 3, state.pick);
+    if (edit->place) std::copy_n(edit->place, 3, state.place);
+    if (edit->action) std::copy_n(edit->action, 4, state.action);
+    if (edit->evaluation) state.evaluation = *edit->evaluation;
+    if (!finite(state.pick) || !finite(state.place) || !finite(state.action)) return -2;
+    if (!valid_task(state.evaluation)) return -12;
+    if (edit->memory && !std::all_of(edit->memory, edit->memory + 7,
+                                     [](double x) { return std::isfinite(x); })) return -12;
+
+    world->config = config;
+    world->state = state;
+    if (edit->memory) std::copy_n(edit->memory, 7, world->drive.memory);
+    if (edit->bounds) {
+        world->geometry = *edit->bounds;
+        world->single_bin_bounds = edit->single_bin_bounds != 0;
+    }
+    return 0;
 }
 
 VL_API std::int64_t vl_panda_cycle(const World* world) noexcept {
@@ -310,6 +353,11 @@ VL_API int vl_panda_snapshot(const World* world, Checkpoint* saved, double* phys
 }
 
 VL_API int vl_panda_restore(World* world, const Checkpoint* saved, const double* physics, int count) noexcept {
+    return vl_panda_restore_rates(world, saved, physics, count, nullptr, 0);
+}
+
+VL_API int vl_panda_restore_rates(World* world, const Checkpoint* saved, const double* physics,
+                                   int count, const RateSpan* rates, std::size_t length) noexcept {
     if (!world || !world->ready || !saved) return -1;
-    return world->restore(*saved, physics, count);
+    return world->restore(*saved, physics, count, rates, length);
 }

@@ -18,7 +18,7 @@ from ._project import command
 from .dependencies import MissingModel, asset_path, model_source
 from .jobs import ACTIVE, folder, jobs, metrics, verified_policy, verify_initial
 from .project import Project
-from .runs import environment
+from .runs import Episode, environment
 from .storage import atomic, child, digest, encode, export_path, now, verify_run
 
 FORMAT = "virtlab/1"
@@ -507,10 +507,18 @@ def resume_status(project, task):
         return "blocked", prefix + (str(error) or type(error).__name__)
 
 
-def _branch_available(run):
+def _branch_available(project, run):
     try:
         time = branch_checkpoint(run)
-        return time is not None and can_branch_at(run, time, manual=True)
+        if time is None:
+            return False
+        if "controller" not in run["definition"]:
+            # Custom recordings lack the normal controller metadata. Restore
+            # in memory to verify the actual physics clock, RNG and model.
+            # Do not step or save the temporary branch.
+            Episode.branch(project, run["id"], time, manual=True)
+            return True
+        return can_branch_at(run, time, manual=True)
     except (KeyError, TypeError, ValueError, OverflowError):
         # A viewable legacy recording can have an incomplete checkpoint index.
         return False
@@ -547,7 +555,7 @@ def capabilities(project):
             playback
             and d.get("env", {}).get("mujoco") == environment()["mujoco"]
             and row["kind"] != "robot"
-            and _branch_available(run)
+            and _branch_available(project, run)
         )
         report = {"id": row["id"], "playback": playback, "branch": branch}
         if d.get("policy"):

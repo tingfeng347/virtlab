@@ -113,6 +113,8 @@ class Episode:
         self.project = project
         self._kind = kind
         self.world = make_world(project, state, seed)
+        if kind == "evaluation":
+            self.world._freeze_evaluation()
         self.frames = []
         self.checkpoints = {}
         self._definition = dict(
