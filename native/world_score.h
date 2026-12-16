@@ -39,7 +39,8 @@ struct Location {
 
 void update(Evaluation& task, const Sample& sample) noexcept;
 const char* reason(const Evaluation& task, double timeout) noexcept;
-Location locate(const mjData& data, int cube, int bin, const Geometry& geometry) noexcept;
+Location locate(const mjData& data, int cube, int bin, const Geometry& geometry,
+                bool single_bin_bounds = false) noexcept;
 bool valid_task(const Evaluation& task) noexcept;
 bool valid_geometry(const Geometry& geometry) noexcept;
 
@@ -51,3 +52,6 @@ VL_API const char* vl_panda_reason(const virtlab::panda::Evaluation* task, doubl
 // Return 1 inside the bin, 0 outside, or -1 on invalid input. Error is in metres.
 VL_API int vl_panda_location(const virtlab::Engine* engine, const mjModel* model, const mjData* data,
                              const virtlab::panda::Geometry* geometry, double* error) noexcept;
+// Same inputs and pose arithmetic. Only the bin bounds round to float32.
+VL_API int vl_panda_location_f32(const virtlab::Engine* engine, const mjModel* model, const mjData* data,
+                                 const virtlab::panda::Geometry* geometry, double* error) noexcept;

@@ -69,9 +69,22 @@ bool valid_geometry(const Geometry& g) noexcept {
            g.floor > 0 && g.floor / 2 < g.half_bin[2];
 }
 
+// The thresholds follow the input bin's dtype. Body poses and the projected
+// cube extents always come from the double-precision MuJoCo state.
+template <class Real>
+static bool contains(const Geometry& g, const double* rel, const double* extent) noexcept {
+    const Real wall = Real(g.wall), floor = Real(g.floor);
+    constexpr Real tolerance = Real(1e-5);
+    return std::abs(rel[0]) + extent[0] <= Real(g.half_bin[0]) - wall + tolerance &&
+           std::abs(rel[1]) + extent[1] <= Real(g.half_bin[1]) - wall + tolerance &&
+           rel[2] + extent[2] <= Real(g.half_bin[2]) + tolerance &&
+           rel[2] - extent[2] >= -Real(g.half_bin[2]) + floor - Real(0.003);
+}
+
 // Transform the centre and all three oriented half axes into the bin's
 // coordinates. The sum of their absolute projections bounds all eight corners.
-Location locate(const mjData& data, int cube, int bin, const Geometry& g) noexcept {
+Location locate(const mjData& data, int cube, int bin, const Geometry& g,
+                bool single_bin_bounds) noexcept {
     const double* box = data.xmat + 9 * bin;
     const double* block = data.xmat + 9 * cube;
     double rel[3] = {}, extent[3] = {};
@@ -86,10 +99,8 @@ Location locate(const mjData& data, int cube, int bin, const Geometry& g) noexce
             extent[i] = std::fma(std::abs(projection), g.half_cube[j], extent[i]);
         }
     }
-    const bool inside = std::abs(rel[0]) + extent[0] <= g.half_bin[0] - g.wall + 1e-5 &&
-                        std::abs(rel[1]) + extent[1] <= g.half_bin[1] - g.wall + 1e-5 &&
-                        rel[2] + extent[2] <= g.half_bin[2] + 1e-5 &&
-                        rel[2] - extent[2] >= -g.half_bin[2] + g.floor - 0.003;
+    const bool inside = single_bin_bounds ? contains<float>(g, rel, extent)
+                                          : contains<double>(g, rel, extent);
     return {inside, std::sqrt(rel[0] * rel[0] + rel[1] * rel[1])};
 }
 
@@ -105,15 +116,25 @@ VL_API const char* vl_panda_reason(const Evaluation* task, double timeout) noexc
     return task ? reason(*task, timeout) : nullptr;
 }
 
-VL_API int vl_panda_location(const virtlab::Engine* engine, const mjModel* m, const mjData* d,
-                             const Geometry* g, double* error) noexcept {
+static int location(const virtlab::Engine* engine, const mjModel* m, const mjData* d, const Geometry* g,
+                    double* error, bool single_bin_bounds) noexcept {
     if (!engine || !engine->name_to_id || !m || !d || !g || !error || !valid_geometry(*g)) return -1;
     const int cube = engine->name_to_id(m, mjOBJ_BODY, "cube");
     const int bin = engine->name_to_id(m, mjOBJ_BODY, "bin");
     if (cube < 0 || bin < 0) return -1;
-    const Location result = locate(*d, cube, bin, *g);
+    const Location result = locate(*d, cube, bin, *g, single_bin_bounds);
     *error = result.error;
     return result.inside;
+}
+
+VL_API int vl_panda_location(const virtlab::Engine* engine, const mjModel* m, const mjData* d,
+                             const Geometry* g, double* error) noexcept {
+    return location(engine, m, d, g, error, false);
+}
+
+VL_API int vl_panda_location_f32(const virtlab::Engine* engine, const mjModel* m, const mjData* d,
+                                 const Geometry* g, double* error) noexcept {
+    return location(engine, m, d, g, error, true);
 }
 
 // Build a symmetric lookup once per compiled layout. The substep loop can

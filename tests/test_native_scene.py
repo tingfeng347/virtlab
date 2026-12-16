@@ -2,11 +2,13 @@
 
 import xml.etree.ElementTree as et
 
+import mujoco as mj
 import numpy as np
 import pytest
 
 from virtlab.physics import PandaWorld, default_scene
 from virtlab.physics.model import BIN_FLOOR, BIN_WALL, _objects, compile_model
+from virtlab.physics.scoring import location
 from virtlab.project import validate
 
 
@@ -136,3 +138,43 @@ def test_marker_heights_retain_each_numpy_addition_dtype(table_dtype, cube_dtype
         pixels = np.rint(focal * relative[:2] / -relative[2]) + noise[i]
         expected = camera.xpos[:2] + pixels * (camera.xpos[2] - (top + half[2])) / focal
         np.testing.assert_allclose(observed[:2], expected, rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize("size", [(0.24, 0.18, 0.10), (0.54, 0.56, 0.62)])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_bin_boundary_decisions_survive_checkpoint_restore(size, dtype):
+    scene = default_scene()
+    # Identical numeric dimensions, different source dtypes. A double table
+    # height promotes the marker but must not promote the scoring thresholds.
+    scene["table"]["size"][2] = np.float64(scene["table"]["size"][2])
+    scene["bin"]["size"] = list(np.asarray(size, dtype=np.float32).astype(dtype))
+    world = PandaWorld(scene, config={"gravity": 0.0})
+    model, data = world.model, world.data
+    # Isolate scoring from the solver moving a block that is touching a wall.
+    model.opt.disableflags |= int(mj.mjtDisableBit.mjDSBL_CONTACT)
+    q = model.joint("cube_joint").qposadr[0]
+
+    def thresholds(half):
+        return [
+            half[0] - BIN_WALL + 1e-5,
+            half[1] - BIN_WALL + 1e-5,
+            half[2] + 1e-5,
+            -half[2] + BIN_FLOOR - 0.003,
+        ]
+
+    single = thresholds(world.half_bin.astype(np.float32))
+    double = thresholds(world.half_bin.astype(np.float64))
+    for axis, sign, edge32, edge64 in zip([0, 1, 2, 2], [1, 1, 1, -1], single, double, strict=True):
+        edge = (float(edge32) + edge64) / 2
+        expected = sign * edge < sign * (edge32 if dtype is np.float32 else edge64)
+        data.qpos[q : q + 3] = data.body("bin").xpos
+        data.qpos[q + axis] += edge - sign * world.half_cube[axis]
+        data.qvel[:] = 0
+        mj.mj_forward(model, data)
+        assert location(data, world.half_cube, world.half_bin)[0] == expected
+        checkpoint = world.snapshot()
+        world.step(world.expert())
+        assert world.score()["inside"] == expected
+        world.restore(checkpoint)
+        world.step(world.expert())
+        assert world.score()["inside"] == expected

@@ -10,7 +10,8 @@ from .control import _Vec3, _Vec4, _vector
 from .native import _checked, _load
 from .scoring import Evaluation, _Geometry, _Task
 
-_FLOOR_HEIGHT32, _CUBE_HEIGHT32, _BIN_HEIGHT32 = 1, 2, 4  # native/world.h MarkerPrecision
+# native/world.h ScenePrecision
+_FLOOR_HEIGHT32, _CUBE_HEIGHT32, _BIN_HEIGHT32, _BIN_BOUNDS32 = 1, 2, 4, 8
 
 
 class _Parameters(c.Structure):
@@ -152,13 +153,15 @@ class WorldSession:
             top,
         )
         noise = _Vec4(*rng.normal(0, 0.23, size=4))
-        # Mirror MarkerPrecision. A Python float promotes differently from a
+        # Mirror ScenePrecision. A Python float promotes differently from a
         # NumPy float64 when combined with a float32 tensor dimension.
         precision = _FLOOR_HEIGHT32 if isinstance(top, np.float32) else 0
         if np.result_type(top, half_cube[2]) == np.float32:
             precision |= _CUBE_HEIGHT32
         if np.result_type(top, half_bin[2]) == np.float32:
             precision |= _BIN_HEIGHT32
+        if np.asarray(half_bin).dtype.type is np.float32:
+            precision |= _BIN_BOUNDS32
         if precision:
             status = _mixed_reset()(self._handle, params, layout, noise, precision)
         else:

@@ -48,6 +48,7 @@ struct World {
     Geometry geometry{};
     State state{};
     bool ready{};
+    bool single_bin_bounds{};
 
     void position(int body, const double* xyz) noexcept {
         std::copy_n(xyz, 3, model.body_pos + 3 * body);
@@ -82,7 +83,7 @@ struct World {
         if (!finite(scene.cube) || !finite(scene.bin) || !std::isfinite(scene.table_top) ||
             !std::all_of(noise, noise + 4, [](double v) { return std::isfinite(v); })) return -2;
         if (!valid_geometry(scene.geometry)) return -13;
-        if (precision & ~(FloorHeight32 | CubeHeight32 | BinHeight32)) return -1;
+        if (precision & ~(FloorHeight32 | CubeHeight32 | BinHeight32 | BinBounds32)) return -1;
         if (!ready) return start(params, scene, noise, precision);
 
         // The scene can reuse the existing model, yet still fail after setConst
@@ -139,7 +140,7 @@ struct World {
         state = {};
         // A tensor-backed scene may mix single and double precision. Round
         // each sum in its source dtype before camera projection or IK.
-        const auto add = [precision](double a, double b, MarkerPrecision flag) {
+        const auto add = [precision](double a, double b, ScenePrecision flag) {
             return (precision & flag) ? float(a) + float(b) : a + b;
         };
         const double floor = add(scene.table_top, geometry.floor, FloorHeight32);
@@ -156,6 +157,7 @@ struct World {
         if (int status = drive.command(data, state.action, data.ctrl)) return status;
         engine.forward(&model, &data);
         state.evaluation.initial_z = data.xpos[3 * cube + 2];
+        single_bin_bounds = precision & BinBounds32;
         ready = true;
         return 0;
     }
@@ -183,7 +185,7 @@ struct World {
         if (ticks < 0) return ticks;
         ++state.cycle;
         std::copy_n(action, 4, state.action);
-        const auto location = locate(data, cube, bin, geometry);
+        const auto location = locate(data, cube, bin, geometry, single_bin_bounds);
         const double* v = data.cvel + 6 * cube + 3;
         const double speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
         update(state.evaluation, {data.xpos[3 * cube + 2], gap(), speed, location.error, *work,
@@ -247,9 +249,9 @@ VL_API int vl_panda_reset(World* world, const Parameters* config, const Layout* 
 }
 
 VL_API int vl_panda_reset_mixed(World* world, const Parameters* config, const Layout* layout,
-                                const double* noise, unsigned marker_precision) noexcept {
+                                const double* noise, unsigned precision) noexcept {
     if (!world || !config || !layout || !noise) return -1;
-    return world->reset(*config, *layout, noise, marker_precision);
+    return world->reset(*config, *layout, noise, precision);
 }
 
 VL_API std::int64_t vl_panda_cycle(const World* world) noexcept {
