@@ -39,6 +39,6 @@ UV_PROJECT_ENVIRONMENT=.dev uv sync --locked
 
 [C++20 核心](docs/平台核心.md)负责场景、机器人控制、仿真时钟、实验分支和评分。Python 接入训练算法与 Agent。
 
-基础环境使用 CPU。可选装 PyTorch，优先使用通过检测的 NVIDIA CUDA 设备。物理仿真与评分仍在 CPU 上运行。CUDA 路径尚未在 NVIDIA 实机上验收。
+Windows 轻量版可从「设置 → 渲染与计算 → 配置 CUDA…」复用已有 Python 环境、按需安装或仅用 CPU。桌面端优先使用通过检测的 NVIDIA CUDA 设备。物理仿真与评分仍在 CPU 上运行。[Windows 11 实机验收](docs/Windows实测.md)覆盖 RTX 3050 Ti Laptop、PyTorch 2.6.0 和 CUDA 12.6。
 
-[PyTorch 接口](docs/PyTorch.md) · [CUDA 与设备选择](docs/硬件适配.md) · [训练方法](virtlab/learning/README.md) · [验收记录](docs/平台核心.md#构建和验收结果)
+[PyTorch 接口](docs/PyTorch.md) · [CUDA 与设备选择](docs/硬件适配.md) · [训练方法](virtlab/learning/README.md) · [性能与并行采样](docs/性能与并行仿真实施记录.md) · [验收记录](docs/平台核心.md#构建和验收结果)

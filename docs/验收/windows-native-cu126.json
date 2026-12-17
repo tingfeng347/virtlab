@@ -1,0 +1,917 @@
+{
+  "date": "2026-12-16",
+  "base_commit": "953aca53fd3be4561a678cb79ab4070b3c0ee5ba",
+  "working_tree": true,
+  "source_sha256": {
+    "virtlab/jobs.py": "cbe93dcc3d02cd29ec4d3b77ccdaa907e89512e7f587bc539f0c72e693b46057",
+    "virtlab/sensors.py": "90ff196626f8fe946cfbc9a4a79df413ac1ebea53bfd233ae261999bd34bd361",
+    "scripts/windows.ps1": "e0872d8b47342a3857097e7507b1bc5131536f267d64cffeae3ad089856f5327",
+    "scripts/package.py": "a9d4984dec6cf8bf3b8eafe489e866b20690330b733fe7b0bb2bcadde3e994ee",
+    "scripts/check_launch.py": "6bbc1c43f10c4b0d83a816018a0a1111fadde9662528d0b59ebaa0e7c69165ec",
+    "scripts/benchmark.py": "9534f06a9dde7cc616646bd835396905a9caffa6baee3371324f9ea8f437040f",
+    "scripts/compare_devices.py": "17f5171b92dafe0a77290f8924bfbf008e203442a6b63d293b90a3e05b6476c2"
+  },
+  "environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.2",
+    "virtlab": "0.1.0",
+    "mujoco": "4.1.0",
+    "numpy": "2.5.5",
+    "pyside": "6.12.1",
+    "cpu": "Intel Core i7-12700H",
+    "ram_gib": 16,
+    "msvc": "14.44.35207",
+    "nvidia_driver": "561.09",
+    "torch": "2.6.0+cu126",
+    "torch_cuda": "12.6",
+    "name": "NVIDIA GeForce RTX 3050 Ti Laptop GPU",
+    "memory_bytes": 4294443008,
+    "capability": [
+      8,
+      6
+    ]
+  },
+  "tests": {
+    "ctest_passed": 10,
+    "pytest_base": {
+      "tests": 502,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 15,
+      "passed": 487
+    },
+    "pytest_cu126": {
+      "tests": 538,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 3,
+      "passed": 535
+    }
+  },
+  "sensors": {
+    "default": {
+      "available": true,
+      "rgb": true,
+      "depth": true,
+      "segmentation": true,
+      "backend": "glfw",
+      "vendor": "Intel",
+      "renderer": "Intel(R) Iris(R) Xe Graphics",
+      "version": "4.6.0 - Build 31.0.101.4502",
+      "software": false,
+      "max_samples": 16,
+      "requested_msaa": 4,
+      "msaa": 4
+    },
+    "preload_torch": {
+      "available": true,
+      "rgb": true,
+      "depth": true,
+      "segmentation": true,
+      "backend": "glfw",
+      "vendor": "NVIDIA Corporation",
+      "renderer": "NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2",
+      "version": "4.6.0 NVIDIA 561.09",
+      "software": false,
+      "max_samples": 32,
+      "requested_msaa": 4,
+      "msaa": 0
+    }
+  },
+  "cuda": {
+    "bc": {
+      "module": {
+        "action_device": "cuda:0",
+        "parameter_device": "cuda:0",
+        "gradient_device": "cuda:0",
+        "gradient_l1": 0.2701212465763092,
+        "max_action_error": 2.639979114101021e-07
+      },
+      "max_weight_error": 4.401309472434889e-08,
+      "loss_error": 1.0197593969252239e-07
+    },
+    "ppo": {
+      "module": {
+        "action_device": "cuda:0",
+        "parameter_device": "cuda:0",
+        "gradient_device": "cuda:0",
+        "gradient_l1": 0.0022168441209942102,
+        "max_action_error": 4.776863998801062e-08
+      },
+      "max_weight_error": 5.476425757322545e-09,
+      "loss_error": 8.153859198944957e-09
+    }
+  },
+  "resume": {
+    "torch:cpu": {
+      "training_seed": 42,
+      "bc_demo_seed": 7,
+      "paused_after": 2,
+      "test_seeds": [
+        20001,
+        20002,
+        20003,
+        20004
+      ],
+      "bc": {
+        "identical_checkpoints": 6,
+        "last_checkpoint_sha256": "5e380b039046b9f72520e3975909240b5aae1b100bca952c2b5a7561f42dcc66",
+        "before": 0,
+        "after": 4,
+        "total": 4
+      },
+      "ppo": {
+        "identical_checkpoints": 8,
+        "last_checkpoint_sha256": "b458393b5a3b8cdb3ccf585173876ebee1d0197549e7bca5dc7ae501a0be7812",
+        "before": 0,
+        "after": 4,
+        "total": 4
+      }
+    },
+    "cuda:0": {
+      "training_seed": 42,
+      "bc_demo_seed": 7,
+      "paused_after": 2,
+      "test_seeds": [
+        20001,
+        20002,
+        20003,
+        20004
+      ],
+      "bc": {
+        "identical_checkpoints": 6,
+        "last_checkpoint_sha256": "9128ce683053755cb6849fff895a16d201ce86d8a5f8ab46947d329465b325a7",
+        "before": 0,
+        "after": 4,
+        "total": 4
+      },
+      "ppo": {
+        "identical_checkpoints": 8,
+        "last_checkpoint_sha256": "eccec6f95a8fab03a68f9d73efc07f0096fd0a3f62a81ee6ba083203efe06441",
+        "before": 0,
+        "after": 4,
+        "total": 4
+      }
+    }
+  },
+  "autograd": {
+    "cpu": {
+      "gradient_device": "cpu",
+      "pinned_observations": false,
+      "workers": 2,
+      "samples": 1500,
+      "updates": 80,
+      "loss_first": 0.13261687755584717,
+      "loss_last": 4.656954821768977e-09,
+      "train_seeds": [
+        7,
+        42,
+        113
+      ],
+      "test_seeds": [
+        20001,
+        20002,
+        20003,
+        20004
+      ],
+      "before": 0,
+      "after": 4
+    },
+    "cuda": {
+      "gradient_device": "cuda:0",
+      "pinned_observations": true,
+      "workers": 2,
+      "samples": 1500,
+      "updates": 80,
+      "loss_first": 0.13261687755584717,
+      "loss_last": 4.656544483339076e-09,
+      "train_seeds": [
+        7,
+        42,
+        113
+      ],
+      "test_seeds": [
+        20001,
+        20002,
+        20003,
+        20004
+      ],
+      "before": 0,
+      "after": 4
+    }
+  },
+  "training": {
+    "devices": [
+      {
+        "device": "cpu",
+        "name": "CPU",
+        "precision": "float64",
+        "engine": "numpy",
+        "requested": "cpu"
+      },
+      {
+        "device": "torch:cpu",
+        "name": "PyTorch CPU",
+        "engine": "torch",
+        "precision": "float32",
+        "torch": "2.6.0+cu126",
+        "runtime": "CPU",
+        "requested": "torch:cpu"
+      },
+      {
+        "device": "cuda:0",
+        "name": "NVIDIA GeForce RTX 3050 Ti Laptop GPU",
+        "engine": "torch",
+        "precision": "float32",
+        "torch": "2.6.0+cu126",
+        "runtime": "12.6",
+        "requested": "cuda:0"
+      }
+    ],
+    "training_seeds": [
+      7,
+      42,
+      113
+    ],
+    "test_seeds": [
+      20001,
+      20002,
+      20003,
+      20004,
+      20005,
+      20006,
+      20007,
+      20008,
+      20009,
+      20010,
+      20011,
+      20012,
+      20013,
+      20014,
+      20015,
+      20016,
+      20017,
+      20018,
+      20019,
+      20020,
+      20021,
+      20022,
+      20023,
+      20024,
+      20025,
+      20026,
+      20027,
+      20028,
+      20029,
+      20030,
+      20031,
+      20032
+    ],
+    "results": {
+      "bc/cpu": {
+        "seconds": [
+          0.9005,
+          0.8947,
+          0.9024
+        ],
+        "median_seconds": 0.9005,
+        "synthetic_update_ms": 0.0263,
+        "successes_by_seed": [
+          32,
+          32,
+          32
+        ],
+        "total_successes": 96,
+        "total_trials": 96
+      },
+      "bc/torch:cpu": {
+        "seconds": [
+          0.9212,
+          0.8929,
+          0.9304
+        ],
+        "median_seconds": 0.9212,
+        "synthetic_update_ms": 0.0634,
+        "successes_by_seed": [
+          32,
+          32,
+          32
+        ],
+        "total_successes": 96,
+        "total_trials": 96
+      },
+      "bc/cuda:0": {
+        "seconds": [
+          0.8883,
+          0.9065,
+          0.9186
+        ],
+        "median_seconds": 0.9065,
+        "synthetic_update_ms": 0.2436,
+        "successes_by_seed": [
+          32,
+          32,
+          32
+        ],
+        "total_successes": 96,
+        "total_trials": 96
+      },
+      "ppo/cpu": {
+        "seconds": [
+          7.772,
+          7.981,
+          7.8852
+        ],
+        "median_seconds": 7.8852,
+        "synthetic_update_ms": 0.1076,
+        "successes_by_seed": [
+          32,
+          32,
+          32
+        ],
+        "total_successes": 96,
+        "total_trials": 96
+      },
+      "ppo/torch:cpu": {
+        "seconds": [
+          7.8033,
+          8.1238,
+          7.9465
+        ],
+        "median_seconds": 7.9465,
+        "synthetic_update_ms": 0.4063,
+        "successes_by_seed": [
+          32,
+          32,
+          32
+        ],
+        "total_successes": 96,
+        "total_trials": 96
+      },
+      "ppo/cuda:0": {
+        "seconds": [
+          7.8043,
+          8.0425,
+          8.0213
+        ],
+        "median_seconds": 8.0213,
+        "synthetic_update_ms": 1.7081,
+        "successes_by_seed": [
+          32,
+          32,
+          32
+        ],
+        "total_successes": 96,
+        "total_trials": 96
+      }
+    }
+  },
+  "physics": {
+    "panda/physics": {
+      "repeats": 7,
+      "simulated_seconds": 10,
+      "physics_dt": 0.002,
+      "control_calls": 500,
+      "median_seconds": 0.1304,
+      "steps_per_second": 38338,
+      "real_time_factor": 76.68,
+      "peak_rss_mib": null
+    },
+    "go2/physics": {
+      "repeats": 7,
+      "simulated_seconds": 4,
+      "physics_dt": 0.002,
+      "control_calls": 200,
+      "median_seconds": 0.0463,
+      "steps_per_second": 43184,
+      "real_time_factor": 86.37,
+      "peak_rss_mib": null
+    }
+  },
+  "replay": {
+    "benchmark": {
+      "preload_torch": false,
+      "qt_platform": "offscreen",
+      "renderer": "Intel(R) Iris(R) Xe Graphics",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "high",
+      "ms": {
+        "panda/debug": {
+          "median_ms": 76.69,
+          "p95_ms": 82.59
+        },
+        "panda/experiments": {
+          "median_ms": 78.18,
+          "p95_ms": 87.14
+        },
+        "go2/debug": {
+          "median_ms": 68.18,
+          "p95_ms": 75.15
+        },
+        "go2/experiments": {
+          "median_ms": 142.43,
+          "p95_ms": 156.69
+        }
+      }
+    },
+    "benchmark-torch": {
+      "preload_torch": true,
+      "qt_platform": "offscreen",
+      "renderer": "NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "high",
+      "ms": {
+        "panda/debug": {
+          "median_ms": 13.76,
+          "p95_ms": 16.05
+        },
+        "panda/experiments": {
+          "median_ms": 11.62,
+          "p95_ms": 13.54
+        },
+        "go2/debug": {
+          "median_ms": 9.99,
+          "p95_ms": 11.34
+        },
+        "go2/experiments": {
+          "median_ms": 5.81,
+          "p95_ms": 6.34
+        }
+      }
+    },
+    "confirm-torch": {
+      "preload_torch": true,
+      "qt_platform": "offscreen",
+      "renderer": "NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "high",
+      "ms": {
+        "panda/debug": {
+          "median_ms": 13.84,
+          "p95_ms": 15.65
+        },
+        "panda/experiments": {
+          "median_ms": 11.73,
+          "p95_ms": 13.4
+        },
+        "go2/debug": {
+          "median_ms": 11.14,
+          "p95_ms": 12.47
+        },
+        "go2/experiments": {
+          "median_ms": 5.92,
+          "p95_ms": 6.57
+        }
+      }
+    },
+    "confirm": {
+      "preload_torch": false,
+      "qt_platform": "offscreen",
+      "renderer": "Intel(R) Iris(R) Xe Graphics",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "high",
+      "ms": {
+        "panda/debug": {
+          "median_ms": 78.53,
+          "p95_ms": 94.94
+        },
+        "panda/experiments": {
+          "median_ms": 78.14,
+          "p95_ms": 82.63
+        },
+        "go2/debug": {
+          "median_ms": 69.79,
+          "p95_ms": 85.85
+        },
+        "go2/experiments": {
+          "median_ms": 146.34,
+          "p95_ms": 164.91
+        }
+      }
+    },
+    "low": {
+      "preload_torch": false,
+      "qt_platform": "offscreen",
+      "renderer": "Intel(R) Iris(R) Xe Graphics",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "low",
+      "ms": {
+        "panda/debug": {
+          "median_ms": 72.88,
+          "p95_ms": 82.54
+        },
+        "panda/experiments": {
+          "median_ms": 73.83,
+          "p95_ms": 88.47
+        },
+        "go2/debug": {
+          "median_ms": 62.13,
+          "p95_ms": 71.1
+        },
+        "go2/experiments": {
+          "median_ms": 140.18,
+          "p95_ms": 149.56
+        }
+      }
+    },
+    "medium": {
+      "preload_torch": false,
+      "qt_platform": "offscreen",
+      "renderer": "Intel(R) Iris(R) Xe Graphics",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "medium",
+      "ms": {
+        "panda/debug": {
+          "median_ms": 72.9,
+          "p95_ms": 86.5
+        },
+        "panda/experiments": {
+          "median_ms": 74.58,
+          "p95_ms": 80.14
+        },
+        "go2/debug": {
+          "median_ms": 65.24,
+          "p95_ms": 75.88
+        },
+        "go2/experiments": {
+          "median_ms": 145.91,
+          "p95_ms": 158.63
+        }
+      }
+    },
+    "no-shadows": {
+      "preload_torch": false,
+      "qt_platform": "offscreen",
+      "renderer": "Intel(R) Iris(R) Xe Graphics",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "high",
+      "shadows": false,
+      "requested_msaa": 4,
+      "msaa": 4,
+      "ms": {
+        "panda/debug": {
+          "median_ms": 58.4,
+          "p95_ms": 63.83
+        },
+        "panda/experiments": {
+          "median_ms": 38.99,
+          "p95_ms": 43.69
+        },
+        "go2/debug": {
+          "median_ms": 37.65,
+          "p95_ms": 50.42
+        },
+        "go2/experiments": {
+          "median_ms": 62.45,
+          "p95_ms": 73.99
+        }
+      }
+    },
+    "no-msaa": {
+      "preload_torch": false,
+      "qt_platform": "offscreen",
+      "renderer": "Intel(R) Iris(R) Xe Graphics",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "high",
+      "shadows": true,
+      "requested_msaa": 0,
+      "msaa": 0,
+      "ms": {
+        "panda/debug": {
+          "median_ms": 79.05,
+          "p95_ms": 94.38
+        },
+        "panda/experiments": {
+          "median_ms": 76.36,
+          "p95_ms": 89.86
+        },
+        "go2/debug": {
+          "median_ms": 65.87,
+          "p95_ms": 74.84
+        },
+        "go2/experiments": {
+          "median_ms": 141.76,
+          "p95_ms": 164.15
+        }
+      }
+    },
+    "neither": {
+      "preload_torch": false,
+      "qt_platform": "offscreen",
+      "renderer": "Intel(R) Iris(R) Xe Graphics",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "high",
+      "shadows": false,
+      "requested_msaa": 0,
+      "msaa": 0,
+      "ms": {
+        "panda/debug": {
+          "median_ms": 55.46,
+          "p95_ms": 64.04
+        },
+        "panda/experiments": {
+          "median_ms": 33.31,
+          "p95_ms": 36.0
+        },
+        "go2/debug": {
+          "median_ms": 30.99,
+          "p95_ms": 33.28
+        },
+        "go2/experiments": {
+          "median_ms": 56.35,
+          "p95_ms": 60.47
+        }
+      }
+    },
+    "high-default": {
+      "preload_torch": false,
+      "qt_platform": "offscreen",
+      "renderer": "Intel(R) Iris(R) Xe Graphics",
+      "samples": 120,
+      "window": [
+        1586,
+        992
+      ],
+      "quality": "high",
+      "shadows": true,
+      "requested_msaa": 4,
+      "msaa": 4,
+      "ms": {
+        "panda/debug": {
+          "median_ms": 75.95,
+          "p95_ms": 81.25
+        },
+        "panda/experiments": {
+          "median_ms": 78.9,
+          "p95_ms": 98.24
+        },
+        "go2/debug": {
+          "median_ms": 67.25,
+          "p95_ms": 75.73
+        },
+        "go2/experiments": {
+          "median_ms": 141.56,
+          "p95_ms": 154.29
+        }
+      }
+    }
+  },
+  "desktop": {
+    "base": [
+      {
+        "qt_platform": "windows",
+        "renderer": "Intel(R) Iris(R) Xe Graphics",
+        "project": "桌面抓放",
+        "width": 1586,
+        "height": 848,
+        "window_scale": 1.5,
+        "time": 4.2,
+        "run": "RUN_002",
+        "reopened": false
+      },
+      {
+        "qt_platform": "windows",
+        "renderer": "Intel(R) Iris(R) Xe Graphics",
+        "project": "桌面抓放",
+        "width": 1586,
+        "height": 848,
+        "window_scale": 1.5,
+        "time": 3.8,
+        "run": "RUN_002",
+        "reopened": true
+      }
+    ],
+    "cu126": [
+      {
+        "qt_platform": "windows",
+        "renderer": "Intel(R) Iris(R) Xe Graphics",
+        "project": "桌面抓放",
+        "width": 1586,
+        "height": 848,
+        "window_scale": 1.5,
+        "time": 4.2,
+        "run": "RUN_002",
+        "reopened": false
+      },
+      {
+        "qt_platform": "windows",
+        "renderer": "Intel(R) Iris(R) Xe Graphics",
+        "project": "桌面抓放",
+        "width": 1586,
+        "height": 848,
+        "window_scale": 1.5,
+        "time": 3.8,
+        "run": "RUN_002",
+        "reopened": true
+      }
+    ]
+  },
+  "packages": {
+    "cpu": {
+      "bytes": 262114434,
+      "sha256": {
+        "VirtLab.exe": "38d1d6ddf0edb885c1df138a7f0e33e8635868cedb9bc17a3d6699bd43991b2a",
+        "VirtLab-CLI.exe": "8ca2b06628071dba4fa819ca8992afab49666c5676b0ed6bcd469e3180ef216f"
+      },
+      "training_devices": [
+        "cpu"
+      ],
+      "robots": [
+        "go2",
+        "go2_menagerie",
+        "panda",
+        "mjx_panda"
+      ],
+      "views": [
+        {
+          "width": 1586,
+          "height": 992,
+          "lang": "zh",
+          "scale": 100,
+          "screens": 40
+        },
+        {
+          "width": 1280,
+          "height": 800,
+          "lang": "zh",
+          "scale": 100,
+          "screens": 40
+        },
+        {
+          "width": 1280,
+          "height": 800,
+          "lang": "en",
+          "scale": 125,
+          "screens": 40
+        },
+        {
+          "width": 820,
+          "height": 570,
+          "lang": "en",
+          "scale": 125,
+          "screens": 40
+        }
+      ],
+      "branch": {
+        "RUN_002": "rim_collision",
+        "BR_002": "success"
+      },
+      "desktop_worker": {
+        "id": "BC_002",
+        "device": "cpu",
+        "updates": 1
+      },
+      "migration": "matching evaluation",
+      "dataset_samples": 4,
+      "depth_warnings": 0,
+      "assets_restored": true
+    },
+    "cu126": {
+      "bytes": 4071583680,
+      "sha256": {
+        "VirtLab.exe": "18154627a9d523c812a4ae2e3155a8dd0207c0274d883df54eb8fc1f22be6cb5",
+        "VirtLab-CLI.exe": "f10161f77cf6f0bb300544096025f4f82955ddf0be64cc5ab79a5df2ba1995bb"
+      },
+      "training_devices": [
+        "cpu",
+        "cuda:0",
+        "torch:cpu"
+      ],
+      "robots": [
+        "go2",
+        "go2_menagerie",
+        "panda",
+        "mjx_panda"
+      ],
+      "views": [
+        {
+          "width": 1586,
+          "height": 992,
+          "lang": "zh",
+          "scale": 100,
+          "screens": 40
+        },
+        {
+          "width": 1280,
+          "height": 800,
+          "lang": "zh",
+          "scale": 100,
+          "screens": 40
+        },
+        {
+          "width": 1280,
+          "height": 800,
+          "lang": "en",
+          "scale": 125,
+          "screens": 40
+        },
+        {
+          "width": 820,
+          "height": 570,
+          "lang": "en",
+          "scale": 125,
+          "screens": 40
+        }
+      ],
+      "branch": {
+        "RUN_002": "rim_collision",
+        "BR_002": "success"
+      },
+      "desktop_worker": {
+        "id": "BC_004",
+        "device": "cuda:0",
+        "updates": 1
+      },
+      "migration": "matching evaluation",
+      "dataset_samples": 4,
+      "depth_warnings": 0,
+      "assets_restored": true,
+      "jobs": {
+        "BC_002": {
+          "device": "cuda:0",
+          "updates": 6,
+          "torch_policy_sha256": "63274d4c1d59fe0b43f7d8c59a03f0b43ea15c2bac323ce0247e787589bff83c",
+          "test_seeds": [
+            20001,
+            20002
+          ],
+          "initial": 0,
+          "final": 2,
+          "torch_replay": 2
+        },
+        "PPO_003": {
+          "device": "cuda:0",
+          "updates": 8,
+          "torch_policy_sha256": "482cb0596ca9a109999d1c772dc3aa93c57aa9c8f2ab64f0577c02c74044b064",
+          "test_seeds": [
+            20001,
+            20002
+          ],
+          "initial": 0,
+          "final": 2,
+          "torch_replay": 2
+        }
+      }
+    }
+  },
+  "acceptance": {
+    "verified_replays": 480,
+    "inputs_sha256": "6b3729bb60a603c9c8cec4deb3e0ef3d887befd0ffcfcad37cc45cd03397cd8c",
+    "successes": {
+      "expert": 32,
+      "idle": 0,
+      "no_release": 0,
+      "bc/7/before": 0,
+      "bc/7/after": 32,
+      "ppo/7/before": 0,
+      "ppo/7/after": 32,
+      "bc/42/before": 0,
+      "bc/42/after": 32,
+      "ppo/42/before": 0,
+      "ppo/42/after": 32,
+      "bc/113/before": 0,
+      "bc/113/after": 32,
+      "ppo/113/before": 0,
+      "ppo/113/after": 32
+    },
+    "layouts": 32,
+    "matched_cpu_policy_files": 6,
+    "native_sha256": "7e4177b6d6fc70481770b4185712a992af3520ad55e38b5c2d0e5fe0560db2bd"
+  }
+}
