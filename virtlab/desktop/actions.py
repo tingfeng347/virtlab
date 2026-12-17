@@ -381,14 +381,39 @@ class Actions:
         if self.mode != "scene":
             self.notice(self.t("请在场景工作区修改下一次运行的场景", "Edit the next run in Scene"))
             return
+        translation = (
+            key in ("cube", "bin")
+            and patch is not None
+            and set(patch) == {"position"}
+            and not self.other_robot
+            and not self.model_error
+        )
         try:
-            self.project.edit({key: patch}, base=self.state["revision"])
+            self.project.edit(
+                {key: patch},
+                base=self.state["revision"],
+                _editor_world=self.world if translation else None,
+            )
         except ValueError as exc:
             self.message(str(exc))
             self.refresh()
             return
         target = "base" if key == "panda" and self.selection == "base" else key
         self.ui["scene_selection"] = target if patch else "bin"
+        if translation and self.media.reposition(self.world, self.state, self.project.state(), key):
+            self.ui.update(debug=None, debug_time=0.0)
+            self.prepare()
+            view = self.page.center
+            view.measurements.clear()
+            view.sync_positions()
+            if self.page.inspector.key == target:
+                self.page.inspector.sync_position()
+                self.page.draw()
+                if self.chat:
+                    self.chat.refresh()
+            else:
+                self.select(target)
+            return
         self.after_edit()
 
     def after_edit(self):

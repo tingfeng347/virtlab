@@ -28,10 +28,31 @@ class Media:
         self.run = lru_cache(maxsize=8)(project.run)
         self.cache = OrderedDict()
 
-    def world(self, state, seed=0, *, standalone=False):
-        key = digest(
+    @staticmethod
+    def _world_key(state, seed=0, standalone=False):
+        return digest(
             [state["scene"], state["robot"], state["simulation"], state["protocol"], seed, standalone]
         )
+
+    def reposition(self, world, previous, current, key):
+        """Reuse the editor's native session only for resettable translations."""
+        old = self._world_key(previous)
+        if self.worlds.get(old) is not world or key not in ("cube", "bin"):
+            return False
+        scene = dict(previous["scene"])
+        scene[key] = {**scene[key], "position": current["scene"][key]["position"]}
+        new = self._world_key(current)
+        if self._world_key({**previous, "scene": scene}) != new:
+            return False
+        # A replay requesting the old state must never see the edited model.
+        del self.worlds[old]
+        world.reset(scene=scene, seed=0)
+        self.worlds[new] = world
+        self.worlds.move_to_end(new)
+        return True
+
+    def world(self, state, seed=0, *, standalone=False):
+        key = self._world_key(state, seed, standalone)
         if key not in self.worlds:
             robot = state["robot"]
             if robot and (standalone or robot["kind"] != "panda" or not robot["verified"]):

@@ -133,7 +133,14 @@ class Transport:
         t = float(np.clip(t, 0, self.duration()))
         if self.mode == "debug":
             frame = self.frames[nearest(self.frames, t)]
-            if playback and frame is self.frame:
+            if frame is self.frame:
+                # A manual scrub often visits the same recorded frame many
+                # times. Preserve playhead anchoring without repeating camera
+                # sampling, inspector refreshes or the render request. A joint
+                # preview has a distinct frame object and still gets restored.
+                self.ui["debug_time"] = frame["time"]
+                if self.playing and not playback:
+                    self.set_playing(True)
                 return
             self.frame = frame
             self.ui["debug_time"] = self.frame["time"]

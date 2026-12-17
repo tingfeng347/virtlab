@@ -54,15 +54,21 @@ class Viewport(QWidget):
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self.renderer = self.frame = self.view = self.drag = self.preview = None
+        self._surface_key = self._surface = None
         self.error = ""
         self.measurements = []
         self.handles = {}
         self.image = QImage()
         self.active = "select"
         self._disposed = False
+        self._frame_pending = self._draw_dirty = False
+        self.displayed_time = None
+        # Counts describe observer work only; no control or simulation clock
+        # depends on how many display requests are combined.
+        self.draw_stats = dict(requested=0, coalesced=0, completed=0, hidden=0)
         self._draw_timer = QTimer(self)
         self._draw_timer.setSingleShot(True)
-        self._draw_timer.timeout.connect(self._draw)
+        self._draw_timer.timeout.connect(self._flush_draw)
         self._toolbar()
 
     @property
@@ -258,9 +264,16 @@ class Viewport(QWidget):
 
     def reset_view(self):
         if self.renderer:
+            self._update_frame()
             self._change(**self._initial_view())
             self.view.pop("camera", None)
             self._labels()
+
+    def sync_positions(self):
+        # MSAA overrides can leave the viewport with a private model copy.
+        r = self.renderer
+        if r and r.model is not r.source:
+            r.model.body_pos[:] = r.source.body_pos
 
     def display(self, model, frame):
         """Display a frame without stepping the world or touching its data."""
@@ -274,7 +287,10 @@ class Viewport(QWidget):
                 self.renderer = ViewRenderer(
                     model, self.host.prefs, tabletop=self.mode in ("scene", "debug")
                 )
+                # The initial camera needs the first pose immediately. Further
+                # display requests replay only the final pose of the burst.
                 self.renderer.update(frame)
+                self._frame_pending = False
                 family = "table" if self.renderer.panda else "robot"
                 key = f"{self.mode}_{family}_view"
                 self.view = self.host.ui.setdefault(key, self._initial_view())
@@ -282,15 +298,32 @@ class Viewport(QWidget):
                 self.measurements.clear()
                 self.drag = self.preview = None
             else:
-                self.renderer.update(frame)
+                self._frame_pending = True
             self.frame = frame
             self._request_draw()
         except Exception as exc:
             self._failed(exc)
 
     def _request_draw(self):
-        if self.renderer and not self._disposed and not self._draw_timer.isActive():
+        if not self.renderer or self._disposed:
+            return
+        self.draw_stats["requested"] += 1
+        self.draw_stats["coalesced"] += int(self._draw_dirty)
+        self._draw_dirty = True
+        if not self.isVisible() or self.window().isMinimized():
+            self.draw_stats["hidden"] += 1
+            return
+        if not self._draw_timer.isActive():
             self._draw_timer.start(0)
+
+    def _flush_draw(self):
+        if self.isVisible() and not self.window().isMinimized():
+            self._draw()
+
+    def _update_frame(self):
+        if self.renderer and self._frame_pending:
+            self.renderer.update(self.frame)
+            self._frame_pending = False
 
     def _failed(self, exc):
         self.image = QImage()
@@ -298,10 +331,15 @@ class Viewport(QWidget):
         self.update()
 
     def _draw(self):
+        # Explicit screenshots and picking may consume the same request before
+        # Qt dispatches its timer. Do not render it a second time afterward.
+        self._draw_timer.stop()
         if not self.renderer or self._disposed or not self.frame:
             return
+        self._draw_dirty = False
         try:
             r, key = self.renderer, self.selected
+            self._update_frame()
             # Only the scene and debug pages have a visibility tree. Import
             # previews and replay records may refer to entirely different worlds.
             hidden = self.host.ui.get("hidden", []) if self.mode in ("scene", "debug") else []
@@ -316,12 +354,16 @@ class Viewport(QWidget):
                 r.outline(pixels, key, QColor(self.host.colors["accent"]).getRgb()[:3])
             self.image = QImage(pixels.data, r.w, r.h, pixels.strides[0], QImage.Format_RGB888).copy()
             self.error = ""
+            self.displayed_time = self.frame.get("time")
+            self.draw_stats["completed"] += 1
             self.update()
         except Exception as exc:
             self._failed(exc)
 
     def dispose(self):
         self._disposed = True
+        self._surface_key = self._surface = None
+        self.drag = self.preview = None
         self._draw_timer.stop()
         if self.renderer:
             self.renderer.close()
@@ -331,6 +373,15 @@ class Viewport(QWidget):
     def closeEvent(self, event):
         self.dispose()
         super().closeEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._draw_dirty or self.image.isNull():
+            self._request_draw()
+
+    def hideEvent(self, event):
+        self._draw_timer.stop()
+        super().hideEvent(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -362,6 +413,7 @@ class Viewport(QWidget):
     def tool(self, name):
         if name == "focus":
             if self.renderer:
+                self._update_frame()
                 pivot = self._pivot(self.selected)
                 if self.selected == "panda" and self.renderer.panda:
                     pivot += [0, 0, 0.34]
@@ -383,10 +435,22 @@ class Viewport(QWidget):
         self.setCursor(Qt.CrossCursor if name == "measure" else Qt.ArrowCursor)
         self._request_draw()
 
+    def _display_image(self):
+        # Qt's smooth raster scaling can round differently for each dirty
+        # rectangle. Scale once in device pixels so partial paints only copy.
+        ratio = self.devicePixelRatioF()
+        size = QSize(math.ceil(self.width() * ratio), math.ceil(self.height() * ratio))
+        key = self.image.cacheKey(), size, ratio
+        if self._surface_key != key:
+            image = self.image.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            image.setDevicePixelRatio(ratio)
+            self._surface = image
+            self._surface_key = key
+        return self._surface
+
     def paintEvent(self, _event):
         q = QPainter(self)
         q.setRenderHint(QPainter.Antialiasing)
-        q.setRenderHint(QPainter.SmoothPixmapTransform)
         if self.image.isNull() or not self.renderer or not self.renderer.projection:
             q.fillRect(self.rect(), QColor(self.host.colors["panel"]))
             q.setPen(QColor(self.host.colors["muted"]))
@@ -395,7 +459,7 @@ class Viewport(QWidget):
             )
             q.end()
             return
-        q.drawImage(self.rect(), self.image)
+        q.drawImage(QPoint(0, 0), self._display_image())
         self.handles = {}
         proj = self.renderer.projection
         if self.width() > 330 and self.height() > 135:
@@ -528,6 +592,8 @@ class Viewport(QWidget):
         return None
 
     def mousePressEvent(self, event):
+        if self._frame_pending:
+            self._draw()
         if not self.renderer or not self.renderer.projection:
             return
         self.setFocus(Qt.MouseFocusReason)
@@ -589,6 +655,11 @@ class Viewport(QWidget):
             self.host.teleop_target(*point.tolist())
 
     def mouseMoveEvent(self, event):
+        # A queued native input can arrive after page replacement or renderer
+        # initialization failure. It must not resume an abandoned edit.
+        if self._disposed or not self.renderer or not self.renderer.projection:
+            self.drag = self.preview = None
+            return
         pos = event.position()
         if not self.drag:
             if self.active != "measure":
@@ -673,6 +744,8 @@ class Viewport(QWidget):
         event.accept()
 
     def mouseDoubleClickEvent(self, event):
+        if self._frame_pending:
+            self._draw()
         if self.renderer and self.renderer.projection and not self.host.recording:
             key, _ = self.renderer.pick(event.position())
             self.drag = self.preview = None
