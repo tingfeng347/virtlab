@@ -55,8 +55,9 @@ if ($TorchWheel) {
     }
     $TorchWheel = $wheel.FullName
 }
-$uv = (Get-Command -Name uv.exe -CommandType Application).Path
-$compiler = (Get-Command -Name cl.exe -CommandType Application).Path
+# Follow PATH order even when multiple installations are visible.
+$uv = (Get-Command -Name uv.exe -CommandType Application)[0].Path
+$compiler = (Get-Command -Name cl.exe -CommandType Application)[0].Path
 $root = Split-Path -Parent $PSScriptRoot
 $id = [Guid]::NewGuid().ToString('N').Substring(0, 12)
 $target = Join-Path $root "dist\VirtLab-Windows-x64-$id"

@@ -15,6 +15,19 @@ from virtlab import compute, jobs
 from virtlab.project import Project
 
 
+def test_windows_physics_benchmark_without_unix_resource(monkeypatch, capsys):
+    from scripts import benchmark
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "resource", None)
+    monkeypatch.setattr(sys, "argv", ["benchmark.py", "--one", "panda", "physics"])
+    monkeypatch.setattr(benchmark, "physics", lambda robot: {"robot": robot, "repeats": 7})
+    benchmark.main()
+    row = json.loads(capsys.readouterr().out)
+    assert row["robot"] == "panda" and row["repeats"] == 7
+    assert row["peak_rss_mib"] is None
+
+
 @pytest.mark.parametrize(
     "system, frozen, executable, target",
     [
@@ -32,11 +45,18 @@ def test_probe_and_worker_use_console_sibling(tmp_path, monkeypatch, system, fro
     monkeypatch.setattr(sys, "platform", system)
     monkeypatch.setattr(sys, "frozen", frozen, raising=False)
     monkeypatch.setattr(sys, "executable", str(folder / executable))
+    monkeypatch.setattr(sys, "prefix", str(folder))
+    monkeypatch.setattr(sys, "_base_executable", str(tmp_path / executable))
     commands = []
 
     def launch(command, **options):
         commands.append(command)
         assert options["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+        if system == "win32" and not frozen and "worker" in command:
+            assert options["executable"] == str(tmp_path / "python.exe")
+            assert options["env"]["__PYVENV_LAUNCHER__"] == str(folder / target)
+        else:
+            assert "executable" not in options
         return SimpleNamespace(returncode=0, stdout='VIRTLAB_PROBE={"available":true}\n')
 
     monkeypatch.setattr(subprocess, "run", launch)

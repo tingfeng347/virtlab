@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import traceback
 from pathlib import Path
@@ -226,6 +227,11 @@ def _spawn(project, job):
         "OPENBLAS_NUM_THREADS": "1",
         "OMP_NUM_THREADS": "1",
     }
+    if sys.platform == "win32" and not getattr(sys, "frozen", False) and sys.prefix != sys.base_prefix:
+        # Match CPython's multiprocessing.popen_spawn_win32. The venv redirector
+        # has its own PID, but the scheduler must track the interpreter doing the work.
+        kwargs["executable"] = str(Path(sys._base_executable).with_name(Path(cmd[0]).name))
+        env["__PYVENV_LAUNCHER__"] = cmd[0]
     with child(directory, "worker.log").open("ab") as log:
         return subprocess.Popen(
             cmd,
