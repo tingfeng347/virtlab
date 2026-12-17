@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -38,7 +39,18 @@ class Camera:
         try:
             with self.gl.as_current():
                 self.graphics = graphics.describe(self.gl)
-                self.context = graphics.offscreen(model, mj.mjtFontScale.mjFONTSCALE_150)
+                # On Windows/NVIDIA the multisample resolve can select an off-centre
+                # depth sample and vary RGB between contexts. Calibrated sensors
+                # need a single sample per pixel. Leave the viewport model alone.
+                target = model
+                if (
+                    sys.platform == "win32"
+                    and self.graphics["vendor"].upper().startswith("NVIDIA")
+                    and model.vis.quality.offsamples
+                ):
+                    target = copy.copy(model)
+                    target.vis.quality.offsamples = 0
+                self.context = graphics.offscreen(target, mj.mjtFontScale.mjFONTSCALE_150)
                 # Apple's OpenGL lacks ARB_clip_control. Request the supported
                 # mapping directly. Keep reversed Z on native clip-control drivers.
                 self.context.readDepthMap = (

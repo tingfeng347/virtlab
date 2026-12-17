@@ -162,10 +162,11 @@ def test_picker_escape_invalid_hex_apply_and_cancel(host, prefs, qtbot):
     assert host.prefs == original and host.preferences.read() == {}
 
 
-def test_only_appearance_previews_and_reset_is_local(prefs, host, qtbot, monkeypatch):
+def test_only_appearance_previews_and_reset_is_local(prefs, host, qtbot, monkeypatch, tmp_path):
     d = prefs
     d.select("general")
-    d.findChild(QLineEdit, "project_dir").setText("/tmp/my projects")
+    project_dir = str(tmp_path / "my projects")
+    d.findChild(QLineEdit, "project_dir").setText(project_dir)
     auto = d.findChild(Toggle, "autosave")
     auto.click()
     assert not d.findChild(QComboBox, "save_minutes").isEnabled()
@@ -185,7 +186,7 @@ def test_only_appearance_previews_and_reset_is_local(prefs, host, qtbot, monkeyp
     assert host.prefs["autosave"] and host.prefs["project_dir"] == "~/VirtLab"
     d.restore_button.click()
     assert host.prefs["lang"] == "zh" and host.prefs["theme"] == "dark"
-    assert d.draft["project_dir"] == "/tmp/my projects"
+    assert d.draft["project_dir"] == project_dir
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.No)
     qtbot.keyClick(d, Qt.Key_Escape)
     assert d.isVisible() and host.preferences.read() == {}

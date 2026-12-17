@@ -43,7 +43,9 @@ def test_joint_preview_follows_playhead_without_changing_record_or_cached_world(
         expected = before["qpos"].copy()
         expected[addr] = spin.value()
         assert expected[addr] == pytest.approx(before["qpos"][addr] + spin.singleStep(), abs=0.000051)
-        assert w.frame["qpos"] == expected == w.page.center.renderer.data.qpos.tolist()
+        assert w.frame["qpos"] == expected
+        qtbot.waitUntil(lambda: w.page.center.renderer.data.qpos.tolist() == expected)
+        assert w.frame["qpos"] == expected
         assert w.frame["joints"][name] == spin.value()
         assert w.frame["time"] == w.current_time() == before["time"]
         for field in ("qvel", "ctrl", "targets"):

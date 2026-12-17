@@ -89,7 +89,7 @@ class Project(Store):
     def preview(self, changes, *, actor="human", base=None):
         return self._plan(changes, actor=actor, base=base, commit=False, allow_overlap=False)
 
-    def _plan(self, changes, *, actor, base, commit, allow_overlap):
+    def _plan(self, changes, *, actor, base, commit, allow_overlap, editor_world=None):
         # JSON object keys are strings. Reject implicit numeric-to-string
         # conversions before serialisation can alias distinct input keys.
         if isinstance(changes, dict) and any(
@@ -97,9 +97,10 @@ class Project(Store):
             for key, patch in changes.items()
         ):
             raise ValueError("Invalid object patch")
+        current = self.state()
         plan = command(
             "plan",
-            state=self.state(),
+            state=current,
             changes=changes,
             actor=actor,
             base=base,
@@ -116,14 +117,36 @@ class Project(Store):
                 robot = state["robot"]
                 if robot and (robot["kind"] != "panda" or not robot["verified"]):
                     make_world(self, {**state, "robot": None})
+                elif editor_world is not None and editor_world.scene == current["scene"]:
+                    # The editor owns a stopped world at seed zero. Exercise the
+                    # same native reset as a new world, restoring it even when
+                    # the proposal fails or the revision loses a commit race.
+                    from .runs import world_config
+
+                    config = world_config(self, state)
+                    config.pop("model_path", None)
+                    if robot and robot["digest"] != editor_world.model_digest:
+                        make_world(self, state)
+                    else:
+                        try:
+                            editor_world.reset(scene=state["scene"], seed=0, config=config)
+                        finally:
+                            editor_world.reset(scene=current["scene"], seed=0, config=config)
                 else:
                     make_world(self, state)
             except (ValueError, KeyError, RuntimeError, OSError, TypeError, AttributeError) as exc:
                 plan["errors"].append(f"场景无法加载 · {exc}")
         return plan
 
-    def edit(self, changes, *, actor="human", base=None, allow_overlap=False):
-        plan = self._plan(changes, actor=actor, base=base, commit=True, allow_overlap=allow_overlap)
+    def edit(self, changes, *, actor="human", base=None, allow_overlap=False, _editor_world=None):
+        plan = self._plan(
+            changes,
+            actor=actor,
+            base=base,
+            commit=True,
+            allow_overlap=allow_overlap,
+            editor_world=_editor_world,
+        )
         if plan["errors"]:
             raise ValueError("\n".join(plan["errors"]))
         if not plan["diff"]:

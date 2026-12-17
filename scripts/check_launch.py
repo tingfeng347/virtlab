@@ -19,6 +19,7 @@ def launch_once(out, second):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
 
+    from virtlab import graphics
     from virtlab.access import Preferences
     from virtlab.desktop import launch
     from virtlab.desktop.window import Workbench
@@ -59,6 +60,7 @@ def launch_once(out, second):
             inspected.append(
                 {
                     "qt_platform": app.platformName(),
+                    "renderer": graphics.current().get("renderer"),
                     "project": w.project.name,
                     "width": w.width(),
                     "height": w.height(),

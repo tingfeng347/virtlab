@@ -36,7 +36,7 @@ def _reason(error):
     return " ".join(str(error).split())[:300] or type(error).__name__
 
 
-def _check_updates(device):
+def _check_updates(device, remote=None):
     """Check both optimizer kernels and device-to-host transfer, not just a driver flag."""
     import numpy as np
 
@@ -46,7 +46,10 @@ def _check_updates(device):
     ppo = (np.zeros(2), 0.8, np.array([[0.1, -0.1], [-0.1, 0.1]]), np.array([0.3, 0.1]))
     for name, args in (("bc_update", bc), ("ppo_update", ppo)):
         reference, loss = getattr(algorithms, name)(*args, {}, 0.15)
-        result, observed = getattr(tensor, name)(*args, {}, 0.15, device=device)
+        if remote:
+            result, observed = remote(name.removesuffix("_update"), *args, {}, 0.15, device=device)
+        else:
+            result, observed = getattr(tensor, name)(*args, {}, 0.15, device=device)
         if not np.allclose(result, reference, rtol=1e-4, atol=1e-5) or not np.isclose(
             observed, loss, rtol=1e-4, atol=1e-5
         ):
@@ -177,6 +180,12 @@ def gamepad_ready():
 @lru_cache(maxsize=1)
 def devices():
     if importlib.util.find_spec("torch") is None:
+        from . import cuda_env
+
+        if cuda_env.supported():
+            report = cuda_env.discover()
+            report["nvidia"] = cuda_env.nvidia()
+            return report
         return _cpu_only("Optional PyTorch runtime is not installed")
     return _isolated("compute")
 

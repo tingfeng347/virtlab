@@ -92,7 +92,9 @@ def test_exit_pause_reopen_and_distinguish_eval_from_training(qtbot, tmp_path, m
     qtbot.mouseClick(window.tabs[2], Qt.LeftButton)
 
     def setup(dialog):
-        updates, batch, seed = dialog.findChildren(QSpinBox)
+        updates, batch, seed = [
+            field for field in dialog.findChildren(QSpinBox) if field.objectName() != "training-workers"
+        ]
         updates.setValue(5)
         batch.setValue(4)
         seed.setValue(113)

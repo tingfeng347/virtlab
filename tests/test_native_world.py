@@ -99,6 +99,57 @@ def test_independent_clocks_and_controller_memory_across_threads():
     assert worlds[1].cycle == 240
 
 
+def test_parallel_cold_drives_retain_their_borrowed_engine(monkeypatch):
+    import gc
+    import weakref
+    from concurrent.futures import ThreadPoolExecutor
+    from functools import lru_cache
+    from threading import Barrier
+
+    import mujoco as mj
+
+    from virtlab.physics import control, native
+    from virtlab.physics._world import WorldSession
+    from virtlab.physics.model import compile_model
+    from virtlab.physics.scoring import contact_flags
+    from virtlab.physics.world import DEFAULT_CONFIG
+
+    scene = default_scene()
+    models = [compile_model(scene)[0] for _ in range(2)]
+    barrier, references = Barrier(2), []
+
+    def cold_load():
+        result = native._load.__wrapped__()
+        references.append(weakref.ref(result[2]))
+        # lru_cache permits duplicate concurrent first calls. Ensure both
+        # native borrowers receive a distinct table before either is cached.
+        barrier.wait(timeout=10)
+        return result
+
+    monkeypatch.setattr(control, "_load", cold_load)
+    api = lru_cache(maxsize=1)(control._api.__wrapped__)
+    monkeypatch.setattr(control, "_api", api)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        drives = list(pool.map(control.PandaDrive, models))
+    gc.collect()
+    assert api.cache_info().currsize == 1
+    assert len(references) == 2
+    # Check ownership before entering C++: a missing owner would otherwise
+    # dereference freed storage and make the regression process unsafe.
+    assert all(reference() is not None for reference in references)
+    for model, drive in zip(models, drives, strict=True):
+        runtime = native.Runtime(model, mj.MjData(model), contact_flags(model))
+        session = WorldSession(runtime, drive)
+        session.reset(
+            DEFAULT_CONFIG,
+            scene,
+            np.asarray(scene["cube"]["size"]) / 2,
+            np.asarray(scene["bin"]["size"]) / 2,
+            np.random.default_rng(7),
+        )
+        assert session.step([0.4, 0.0, 0.2, 0.04]).time == 0.02
+
+
 def test_native_checkpoint_admission_is_atomic():
     from copy import deepcopy
 

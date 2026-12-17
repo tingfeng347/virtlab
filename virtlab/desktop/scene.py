@@ -384,6 +384,55 @@ def _xyz_degrees(quat):
     return np.degrees((x, y, z))
 
 
+class _CameraPreview(QLabel):
+    """Coalesce display previews independently of the sensor/control clock."""
+
+    def __init__(self, inspector):
+        super().__init__()
+        self.inspector = inspector
+        self._model = self._frame = self._channel = None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._draw)
+
+    def request(self):
+        if self.isVisible() and not self.window().isMinimized() and not self._timer.isActive():
+            self._timer.start(0)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.request()
+
+    def hideEvent(self, event):
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def _draw(self):
+        inspector = self.inspector
+        host = inspector.host
+        # A page or selection may have been replaced before this callback.
+        if (
+            not self.isVisible()
+            or self.window().isMinimized()
+            or getattr(host.page, "inspector", None) is not inspector
+        ):
+            return
+        model, frame, channel = host.world.model, host.frame, inspector.combo.currentData()
+        if model is self._model and frame is self._frame and channel == self._channel:
+            return
+        try:
+            image = host.media.render(model, frame, channel, 384, 276)
+        except (RuntimeError, OSError, ValueError, KeyError) as exc:
+            self.setText(host.t("相机预览不可用", "Camera preview unavailable"))
+            self.setToolTip(str(exc))
+            self._model = self._frame = self._channel = None
+        else:
+            self.setPixmap(image)
+            self.setToolTip("")
+            # Keep the objects themselves alive so identity cannot be recycled.
+            self._model, self._frame, self._channel = model, frame, channel
+
+
 class Inspector:
     def __init__(self, host):
         self.host = host
@@ -419,7 +468,7 @@ class Inspector:
         self.scroller = scroll(content, ui=host.ui, key=f"{host.mode}_{key}_scroll")
         column_layout.addWidget(self.scroller, 1)
         if host.mode == "debug" and not host.other_robot:
-            self.camera = QLabel()
+            self.camera = _CameraPreview(self)
             self.camera.setAlignment(Qt.AlignCenter)
             self.camera.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
             self.camera.setScaledContents(True)
@@ -527,6 +576,13 @@ class Inspector:
         editor.editingFinished.connect(apply)
         self.fields[(field, index)] = editor
         return editor
+
+    def sync_position(self):
+        self.object = self.host.scene[self.key]
+        for i, value in enumerate(self.object["position"]):
+            editor = self.fields["position", i]
+            editor.original = f"{value:.3f}"
+            editor.setText(editor.original)
 
     def transforms(self):
         t = self.host.t
@@ -713,14 +769,7 @@ class Inspector:
         host = self.host
         frame = host.frame
         if self.camera is not None:
-            try:
-                image = host.media.render(host.world.model, frame, self.combo.currentData(), 384, 276)
-            except (RuntimeError, OSError, ValueError, KeyError) as exc:
-                self.camera.setText(host.t("相机预览不可用", "Camera preview unavailable"))
-                self.camera.setToolTip(str(exc))
-            else:
-                self.camera.setPixmap(image)
-                self.camera.setToolTip("")
+            self.camera.request()
         # Scrubbing can leave the spin box focused. Preserve a partial entry
         # only for redraws of that same frame, never for a different pose.
         for (field, i), w in self.fields.items():

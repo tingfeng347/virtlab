@@ -243,7 +243,9 @@ class _Replay(Viewport):
         if self.record and self.world:
             frames = self.record["frames"]
             self.index = nearest(frames, t)
-            self.display(self.world.model, frames[self.index])
+            frame = frames[self.index]
+            if frame is not self.frame or not self.renderer or self.renderer.source is not self.world.model:
+                self.display(self.world.model, frame)
 
     def _trajectory(self, p):
         if not self.record or not self.renderer or not self.view:

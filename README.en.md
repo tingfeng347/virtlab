@@ -39,6 +39,6 @@ The first launch creates a pick-and-place example. Open Debug, press Space to pl
 
 The [C++20 core](native/) manages scenes, robot control, simulation time, branching and scoring. Python hosts the training algorithms and Agent integrations. See the [standalone C++ example](tests/integration/native_panda.cpp).
 
-The base install runs on CPU. With optional PyTorch support, VirtLab prefers an NVIDIA CUDA device that passes its compute check. Physics and scoring stay on CPU. The CUDA path still needs validation on NVIDIA hardware.
+On Windows Lite, open Settings → GPU & display → Set up CUDA to reuse a trusted Python environment, install on demand, or stay on CPU. The desktop app prefers an NVIDIA CUDA device that passes its compute check. Physics and scoring stay on CPU. [Windows 11 hardware validation](docs/Windows实测.md) covers an RTX 3050 Ti Laptop GPU with PyTorch 2.6.0 and CUDA 12.6.
 
 More documentation in Chinese · [PyTorch API](docs/PyTorch.md) · [CUDA and devices](docs/硬件适配.md) · [Training](virtlab/learning/README.md) · [Validation](docs/平台核心.md#构建和验收结果)

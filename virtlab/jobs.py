@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import traceback
 from pathlib import Path
@@ -226,6 +227,11 @@ def _spawn(project, job):
         "OPENBLAS_NUM_THREADS": "1",
         "OMP_NUM_THREADS": "1",
     }
+    if sys.platform == "win32" and not getattr(sys, "frozen", False) and sys.prefix != sys.base_prefix:
+        # Match CPython's multiprocessing.popen_spawn_win32. The venv redirector
+        # has its own PID, but the scheduler must track the interpreter doing the work.
+        kwargs["executable"] = str(Path(sys._base_executable).with_name(Path(cmd[0]).name))
+        env["__PYVENV_LAUNCHER__"] = cmd[0]
     with child(directory, "worker.log").open("ab") as log:
         return subprocess.Popen(
             cmd,
@@ -309,6 +315,7 @@ def submit(
     seed=42,
     iterations=None,
     options=None,
+    workers=1,
     actor="human",
     detached=True,
     budget=None,
@@ -317,8 +324,10 @@ def submit(
 ):
     from .learning.episodes import observations
     from .learning.policy import INTERFACE
+    from .learning.sampling import validate_workers
     from .runs import world_config
 
+    validate_workers(workers)
     prepared = command(
         "job",
         event="prepare",
@@ -360,6 +369,7 @@ def submit(
             iterations=iterations,
             options=options,
             compute=device,
+            execution={"workers": workers},
             actor=actor,
             demos=demos,
             budget=budget,
@@ -511,6 +521,7 @@ def worker(project: Project, job: str):
             seed=args["seed"],
             iterations=args["iterations"],
             options=args["options"],
+            workers=args.get("execution", {}).get("workers", 1),
             callback=update,
             resume=bool(last) or any((directory / "checkpoints").glob("step_??????.json")),
         )

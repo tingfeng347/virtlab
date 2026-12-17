@@ -491,8 +491,8 @@ class Workbench(QMainWindow, Actions, Transport):
             self.page.tick()
             if self.chat:
                 self.chat.refresh()
-            if self.mode == "training":
-                self.status()
+            # Training.refresh updates the transport when the job changes.
+            # Reapplying its icon and stylesheet on every idle poll repaints the header.
         for entry in self.requests[:]:
             future, session, ref = entry
             if future.done():

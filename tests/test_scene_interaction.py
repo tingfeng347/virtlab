@@ -250,3 +250,58 @@ def test_takeover_marks_exclude_expert_prefix_and_snap_to_the_command_frame(benc
     assert when == pytest.approx(3.8) and not closing
     qtbot.mouseClick(bar, Qt.LeftButton, pos=point.toPoint() - QPoint(4, 0))
     assert w.current_time() == when and w.frame["action"][3] == 0.075
+
+
+@pytest.mark.parametrize("key", ["cube", "bin"])
+def test_translation_preserves_renderer_and_replay_state(bench, qtbot, key):
+    w = bench
+    w.select(key)
+    view = w.page.center
+    renderer = view.renderer
+    previous = w.state
+    original = previous["scene"][key]["position"]
+    position = [original[0] + 0.015, *original[1:]]
+    w.edit(key, {"position": position})
+    qtbot.waitUntil(lambda: not view._draw_timer.isActive())
+    assert w.page.center is view and view.renderer is renderer
+    assert not view.error
+    assert w.state["revision"] == previous["revision"] + 1
+    assert w.page.inspector.fields["position", 0].text() == f"{position[0]:.3f}"
+    np.testing.assert_allclose(renderer.data.body(key).xpos, position)
+    replay = w.media.world(previous)
+    assert replay is not w.world
+    np.testing.assert_allclose(replay.data.body(key).xpos, original)
+    w.undo()
+    assert w.scene[key]["position"] == original
+    w.redo()
+    assert w.scene[key]["position"] == position
+
+
+def test_unchanged_training_poll_preserves_header(bench, monkeypatch):
+    bench.switch("training")
+    calls = []
+    monkeypatch.setattr(bench, "status", lambda: calls.append(True))
+    bench.tick()
+    assert not calls
+    bench.page.refresh()
+    assert calls
+
+
+def test_translation_validation_restores_world_before_failed_commit(bench, monkeypatch):
+    w = bench
+    original = w.scene["bin"]["position"]
+    model = w.world.model
+
+    def reject(*args):
+        np.testing.assert_allclose(w.world.data.body("bin").xpos, original)
+        raise ValueError("commit rejected")
+
+    monkeypatch.setattr(w.project, "_commit", reject)
+    with pytest.raises(ValueError, match="commit rejected"):
+        w.project.edit(
+            {"bin": {"position": [0.51, *original[1:]]}},
+            base=w.state["revision"],
+            _editor_world=w.world,
+        )
+    assert w.world.model is model
+    assert w.world.scene == w.project.state()["scene"]

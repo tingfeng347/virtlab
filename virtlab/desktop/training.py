@@ -31,9 +31,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import compute, jobs, runs
+from .. import compute, cuda_env, jobs, runs
 from ..learning import SkillLibrary
 from ..learning.policy import INTERFACE
+from ..learning.sampling import cpu_budget
 from ..learning.train import DEFAULTS
 from ..project import Conflict
 from ..storage import child
@@ -65,6 +66,17 @@ def _device_field(host):
     pending = _probes.submit(compute.devices)
     timer = QTimer(field)
 
+    def refresh():
+        nonlocal pending
+        field.clear()
+        field.addItem("CPU", "cpu")
+        field.setProperty("chosenByUser", False)
+        pending = _probes.submit(compute.devices)
+        timer.start(80)
+        populate()
+
+    field.refresh_devices = refresh
+
     def populate():
         if not pending.done():
             return
@@ -91,6 +103,10 @@ def _device_field(host):
             ):
                 field.setCurrentIndex(field.findData(preferred))
         else:
+            if report.get("nvidia"):
+                field.setItemText(0, t("CPU · 可配置 CUDA", "CPU · Set up CUDA"))
+                field.setToolTip(note + "\n" + report["nvidia"])
+                return
             field.setToolTip(
                 note + "\n" + t("未检测到可用的加速设备。", "No supported accelerator detected.")
             )
@@ -785,7 +801,7 @@ class Training:
             self.fields,
             [
                 algorithm.upper(),
-                1,
+                definition.get("execution", {}).get("workers", 1),
                 options["learning_rate"],
                 size,
                 _device_name(options.get("device", "cpu")),
@@ -829,22 +845,46 @@ class Training:
         rounds = _integers(1, 100000, 8)
         seed = _integers(0, 2**31 - 1, 42)
         batch = _integers(2, 4096, 8)
+        workers = _integers(1, min(32, cpu_budget()), 1)
+        workers.setObjectName("training-workers")
+        workers.setToolTip(
+            t(
+                "并发采样的独立世界数量；不改变批量大小。多个训练任务共用 CPU 采样预算。",
+                "Independent sampling worlds; batch size is unchanged. Jobs share a CPU sampling budget.",
+            )
+        )
         rate = QDoubleSpinBox()
         rate.setDecimals(6)
         rate.setRange(0.000001, 1.0)
         rate.setSingleStep(0.01)
         rate.setValue(0.18)
         device = _device_field(self.host)
+        device_row = QHBoxLayout()
+        device_row.addWidget(device, 1)
+        if cuda_env.supported():
+            from .cuda_setup import configure
+
+            setup = QPushButton(t("配置 CUDA…", "Set up CUDA…"))
+            setup.setObjectName("cuda-setup")
+            setup.setAutoDefault(False)
+
+            def configure_device():
+                if configure(dialog, t):
+                    device.refresh_devices()
+
+            setup.clicked.connect(configure_device)
+            device_row.addWidget(setup)
         for key, field in [
             (t("算法", "Algorithm"), algorithm),
             (t("训练轮数", "Updates"), rounds),
             (t("学习率", "Learning rate"), rate),
             (t("批量大小", "Batch size"), batch),
+            (t("采样并发", "Sampling workers"), workers),
             (t("设备", "Device"), device),
             (t("随机种子", "Random seed"), seed),
         ]:
             field.setAccessibleName(key)
-            form.addRow(key, field)
+            form.addRow(key, device_row if field is device else field)
         state = self.project.state()
         _preview_definition(self.host, form, state)
         summary = line(color=self.host.colors["muted"])
@@ -860,6 +900,7 @@ class Training:
 
         def select():
             bc = algorithm.currentText() == "BC"
+            workers.setEnabled(not bc)
             rounds.setValue(6 if bc else 8)
             defaults = DEFAULTS[algorithm.currentText().lower()]
             batch.setRange(1 if bc else 2, max(1, min(selected, 4096)) if bc else 4096)
@@ -896,6 +937,7 @@ class Training:
                 algorithm.currentText().lower(),
                 seed=seed.value(),
                 iterations=rounds.value(),
+                workers=workers.value() if algorithm.currentText() == "PPO" else 1,
                 options={
                     "batch_size": batch.value(),
                     "learning_rate": rate.value(),

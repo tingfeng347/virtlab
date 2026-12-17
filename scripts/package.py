@@ -125,10 +125,18 @@ def main():
         prepare()
     app_icon()
     notices(args.torch)
+    env = {**os.environ, "VIRTLAB_BUNDLE_TORCH": "1" if args.torch else "0"}
+    if sys.platform == "win32":
+        # Keep unrelated toolchains' ICU and OpenSSL DLLs out of the frozen app.
+        windows = Path(os.environ["SystemRoot"])
+        base = Path(sys.base_prefix)
+        env["PATH"] = os.pathsep.join(
+            map(str, (Path(sys.executable).parent, base / "DLLs", base, windows / "System32", windows))
+        )
     subprocess.run(
         [sys.executable, "-m", "PyInstaller", "--noconfirm", "scripts/VirtLab.spec"],
         check=True,
-        env={**os.environ, "VIRTLAB_BUNDLE_TORCH": "1" if args.torch else "0"},
+        env=env,
     )
 
 

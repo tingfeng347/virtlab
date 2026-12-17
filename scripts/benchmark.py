@@ -75,9 +75,10 @@ def make_project(tmp, robot):
     return project
 
 
-def replay(tmp, robot, mode, size, samples, quality):
+def replay(tmp, robot, mode, size, samples, quality, *, shadows=True, msaa=4):
     from PySide6.QtWidgets import QApplication
 
+    from virtlab import graphics
     from virtlab.access import Preferences
     from virtlab.desktop.window import Workbench
 
@@ -85,7 +86,7 @@ def replay(tmp, robot, mode, size, samples, quality):
     app.setStyle("Fusion")
     project = make_project(tmp, robot)
     project.put("layout", {"mode": mode, "debug_time": 0.0, "experiments_time": 0.0})
-    settings = {"confirm_exit": False, "quality": quality}
+    settings = {"confirm_exit": False, "quality": quality, "shadows": shadows, "msaa": msaa}
     w = Workbench(project, settings, Preferences(tmp / "prefs"))
     w.resize(*size)
     w.show()
@@ -112,9 +113,14 @@ def replay(tmp, robot, mode, size, samples, quality):
             assert abs(pane.frame["time"] - target) < 0.011
         if i >= 0:
             elapsed.append((end - start) * 1e-6)
+    viewport = graphics.current()
     result = {
         "window": size,
         "qt_platform": app.platformName(),
+        "renderer": viewport.get("renderer"),
+        "shadows": shadows,
+        "requested_msaa": msaa,
+        "msaa": viewport.get("msaa"),
         "quality": quality,
         "render_sizes": [[v.image.width(), v.image.height()] for v in panes],
         "side_camera": mode == "debug" and w.page.inspector.camera is not None,
@@ -134,21 +140,43 @@ def main():
     parser.add_argument("--size", type=int, nargs=2, default=(1586, 992))
     parser.add_argument("--samples", type=int, default=120)
     parser.add_argument("--quality", choices=["high", "medium", "low"], default="high")
+    parser.add_argument("--no-shadows", action="store_true", help="Disable viewport shadows")
+    parser.add_argument("--msaa", type=int, choices=[0, 2, 4, 8], default=4)
+    parser.add_argument(
+        "--preload-torch",
+        action="store_true",
+        help="Import PyTorch before creating the viewport to compare GPU selection on hybrid laptops",
+    )
     parser.add_argument("--one", nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 20 <= args.samples <= 200:
         parser.error("Choose 20 to 200 samples (each Go2 recording has 201 frames).")
     if args.one:
-        import resource
-
         robot, mode = args.one
+        if args.preload_torch and mode != "physics":
+            __import__("torch")
         row = (
             physics(robot)
             if mode == "physics"
-            else replay(Path.cwd(), robot, mode, args.size, args.samples, args.quality)
+            else replay(
+                Path.cwd(),
+                robot,
+                mode,
+                args.size,
+                args.samples,
+                args.quality,
+                shadows=not args.no_shadows,
+                msaa=args.msaa,
+            )
         )
-        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        row["peak_rss_mib"] = round(rss / (1024**2 if sys.platform == "darwin" else 1024), 1)
+        if sys.platform == "win32":
+            # The Unix resource module is unavailable on Windows.
+            row["peak_rss_mib"] = None
+        else:
+            import resource
+
+            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            row["peak_rss_mib"] = round(rss / (1024**2 if sys.platform == "darwin" else 1024), 1)
         print(json.dumps(row))
         return
     import mujoco
@@ -159,6 +187,7 @@ def main():
         python=platform.python_version(),
         mujoco=mujoco.__version__,
         pyside=PySide6.__version__,
+        preload_torch=args.preload_torch,
         runs={},
     )
     if sys.platform == "darwin":
@@ -184,7 +213,7 @@ def main():
                 result["runs"][key] = row
                 print(key, row, flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

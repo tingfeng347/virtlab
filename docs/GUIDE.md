@@ -60,7 +60,7 @@ open VirtLab.app
 | Apple Silicon | 本地应用，可选 MPS 或 PyTorch CPU。 |
 | Linux arm64、x86_64 | 解压对应的 `VirtLab-Linux-arm64.tar.gz` 或 `VirtLab-Linux-x86_64.tar.gz`，保留整个目录，执行 `./VirtLab/VirtLab`。两个包内置 CPU 版 PyTorch。构建环境为 Debian trixie，系统须提供可用的 OpenGL、窗口和字体环境。 |
 | Linux x86_64 + NVIDIA | 使用本机 Docker 镜像 `virtlab:0.1.0-cu132-amd64` 或在目标工作站按文档构建，或按 [CUDA 安装与验收](硬件适配.md#nvidia-cuda-快速开始)配置桌面源码环境。 |
-| Windows x64 | 将 `VirtLab-Windows-x64-PyTorch.zip` 整包解压到较短的目录。双击 `VirtLab.exe`，或在该目录运行 `.\VirtLab-CLI.exe hardware`。此包内置 PyTorch CPU。NVIDIA 用户可改用 `VirtLab-Windows-x64-CUDA-13.2.zip`，需要兼容的驱动。另有 [Windows 原生构建脚本](../scripts/windows.ps1)。程序未签名，尚未在 Windows 实机上验收。 |
+| Windows x64 | 使用 [Windows 原生构建脚本](../scripts/windows.ps1)或将已有的 ZIP 整包解压到较短的目录。双击 `VirtLab.exe`，或在该目录运行 `.\VirtLab-CLI.exe hardware`。程序未签名。[Windows 11 实测](Windows实测.md)覆盖原生 CPU 和 CUDA 12.6 构建。早期嵌入包 `VirtLab-Windows-x64-PyTorch.zip` 与 `VirtLab-Windows-x64-CUDA-13.2.zip` 另见[硬件适配](硬件适配.md)。 |
 
 有独立 NVIDIA 工作站时，可在 Mac 桌面编辑，使用[远端命令行客户端](远端实验.md)提交指定项目包，取回记录后从保存点继续。连接由用户给定的 Docker context 管理。默认桌面程序只做本地计算。
 

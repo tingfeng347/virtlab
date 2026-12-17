@@ -16,8 +16,22 @@ def parser():
     p.add_argument("-p", "--project", type=Path, default=None)
     commands = p.add_subparsers(dest="command")
     commands.add_parser("gui")
+    from .desktop.interaction_benchmark import add_arguments
+
+    add_arguments(commands.add_parser("benchmark-interaction", help=argparse.SUPPRESS))
     c = commands.add_parser("hardware", help="Test OpenGL and optional training devices")
     c.add_argument("--probe", choices=["compute", "graphics", "gamepad"], help=argparse.SUPPRESS)
+    if sys.platform == "win32":
+        c = commands.add_parser("cuda-env", help="Configure optional CUDA in the lightweight build")
+        action = c.add_mutually_exclusive_group(required=True)
+        action.add_argument(
+            "--python", type=Path, help="Use a trusted Python with NumPy and CUDA PyTorch"
+        )
+        action.add_argument(
+            "--install", action="store_true", help="Download and install a private environment"
+        )
+        action.add_argument("--detect", action="store_true", help="Check active or managed environments")
+        action.add_argument("--cpu", action="store_true", help="Disable external CUDA")
     c = commands.add_parser("review", help="Render an isolated copy for visual review")
     c.add_argument("out", type=Path)
     c.add_argument("--size", nargs=2, type=int, default=[1586, 992])
@@ -62,6 +76,7 @@ def parser():
     c.add_argument("algorithm", choices=["bc", "ppo"])
     c.add_argument("--iterations", type=int)
     c.add_argument("--seed", type=int, default=42)
+    c.add_argument("--workers", type=int, default=1, help="Independent CPU sampling workers")
     c.add_argument("--options", type=json.loads)
     c.add_argument(
         "--device", help="Optimizer: cpu (default), torch:cpu, auto, cuda:N, rocm:N, xpu:N, npu:N or mps"
@@ -111,6 +126,23 @@ def parser():
 
 def execute(a):
     c = a.command
+    if c == "cuda-env":
+        from . import cuda_env
+
+        if not cuda_env.supported():
+            raise ValueError("Requires the lightweight Windows build")
+        if a.cpu:
+            cuda_env.save(None)
+            return {"device": "cpu"}
+        if a.install:
+            return cuda_env.install()
+        return cuda_env.detect() if a.detect else cuda_env.choose(a.python)
+    if c == "benchmark-interaction":
+        from .desktop.interaction_benchmark import run_case, validate
+
+        validate(a)
+        run_case(a)
+        return {"path": str(a.out)}
     if c == "hardware":
         from . import compute
 
@@ -251,7 +283,13 @@ def execute(a):
                 raise ValueError("Pass device once, with --device or within the options object")
             a.options = {**(a.options or {}), "device": a.device}
         return jobs.submit(
-            p, a.algorithm, seed=a.seed, iterations=a.iterations, options=a.options, detached=not a.wait
+            p,
+            a.algorithm,
+            seed=a.seed,
+            iterations=a.iterations,
+            options=a.options,
+            detached=not a.wait,
+            workers=a.workers,
         )
     if c == "worker":
         return jobs.worker(p, a.job)

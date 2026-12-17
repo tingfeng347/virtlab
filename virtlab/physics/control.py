@@ -102,10 +102,12 @@ class PandaDrive:
         self._solver = _LeastSquares()
         self._check = self._solver.check if self._solver is not None else _checked
         self._handle = c.c_void_p()
-        self._lib, engine = _api()
+        # Native Drive borrows the engine table. Concurrent cold cache calls
+        # can return different tables, so the cache cannot own its lifetime.
+        self._lib, self._engine = _api()
         _checked(
             self._lib.vl_panda_drive(
-                engine,
+                self._engine,
                 model._address,
                 self.scratch._address,
                 self.jac.ctypes.data,

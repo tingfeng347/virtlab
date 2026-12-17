@@ -150,6 +150,12 @@ def test_viewport_caps_and_retries_msaa_without_altering_sensor_model(monkeypatc
     frame = {"time": 0.0}
     with Camera(model, 96, 64) as camera:
         baseline = camera.capture(frame)
+        single_sample = sys.platform == "win32" and camera.graphics["vendor"].upper().startswith(
+            "NVIDIA"
+        )
+        sensor_samples = 0 if single_sample else 4
+        assert camera.context.offSamples == sensor_samples
+        assert model.vis.quality.offsamples == 4
     attempts = []
     original, describe = mj.MjrContext, graphics.describe
 
@@ -176,7 +182,8 @@ def test_viewport_caps_and_retries_msaa_without_altering_sensor_model(monkeypatc
         assert observed["available"]
         assert observed["requested_msaa"] == 8 and observed["msaa"] == 0
         with Camera(model, 96, 64) as camera:
-            assert attempts[-1] == 4
+            assert attempts[-1] == sensor_samples
+            assert model.vis.quality.offsamples == 4
             for channel, array in camera.capture(frame).items():
                 np.testing.assert_array_equal(array, baseline[channel])
         assert graphics.current() == observed
@@ -204,6 +211,7 @@ def test_desktop_can_recover_when_viewport_and_camera_are_unavailable(qtbot, mon
         preview = window.page.inspector.camera
         viewport = window.page.center
         assert "driver offline" in viewport.error and viewport.image.isNull()
+        qtbot.waitUntil(lambda: "driver offline" in preview.toolTip())
         assert "driver offline" in preview.toolTip() and preview.text()
         assert not window.media.cameras
         window.switch("scene")
@@ -211,7 +219,7 @@ def test_desktop_can_recover_when_viewport_and_camera_are_unavailable(qtbot, mon
     window.page.draw()
     preview = window.page.inspector.camera
     viewport = window.page.center
-    qtbot.waitUntil(lambda: not viewport.image.isNull())
+    qtbot.waitUntil(lambda: not viewport.image.isNull() and not preview.pixmap().isNull())
     assert not viewport.error and not preview.toolTip()
     assert not preview.pixmap().isNull()
     window.close()
