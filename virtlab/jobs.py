@@ -315,6 +315,7 @@ def submit(
     seed=42,
     iterations=None,
     options=None,
+    workers=1,
     actor="human",
     detached=True,
     budget=None,
@@ -323,8 +324,10 @@ def submit(
 ):
     from .learning.episodes import observations
     from .learning.policy import INTERFACE
+    from .learning.sampling import validate_workers
     from .runs import world_config
 
+    validate_workers(workers)
     prepared = command(
         "job",
         event="prepare",
@@ -366,6 +369,7 @@ def submit(
             iterations=iterations,
             options=options,
             compute=device,
+            execution={"workers": workers},
             actor=actor,
             demos=demos,
             budget=budget,
@@ -517,6 +521,7 @@ def worker(project: Project, job: str):
             seed=args["seed"],
             iterations=args["iterations"],
             options=args["options"],
+            workers=args.get("execution", {}).get("workers", 1),
             callback=update,
             resume=bool(last) or any((directory / "checkpoints").glob("step_??????.json")),
         )

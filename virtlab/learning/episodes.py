@@ -1,6 +1,8 @@
 """Independent episode runner. Reward shaping never determines a formal score."""
 
 from collections import Counter
+from concurrent.futures import CancelledError
+from contextlib import nullcontext
 from copy import copy, deepcopy
 from pathlib import Path
 
@@ -98,15 +100,19 @@ class Episodes:
         self.timeout = float(self.config.get("timeout", 10.0))
         self.limit = rollout_limit(self.timeout, self.config.get("frequency", 50))
 
-    def run(self, policy, seed, *, split, record=False):
-        scene = randomized_scene(self.scene, seed, split=split)
-        if self.world is None:
-            self.world = world_factory(scene, seed, self.config)
-        else:
-            self.world.reset(scene=scene, seed=seed)
+    def run(self, policy, seed, *, split, record=False, profile=None, cancel=None):
+        measure = profile.measure if profile else lambda _stage: nullcontext()
+        with measure("randomize"):
+            scene = randomized_scene(self.scene, seed, split=split)
+        with measure("world_compile" if self.world is None else "reset"):
+            if self.world is None:
+                self.world = world_factory(scene, seed, self.config)
+            else:
+                self.world.reset(scene=scene, seed=seed)
         world = self.world
         frames = []
-        sample = world.frame() if record else world.observe()
+        with measure("initial_observation"):
+            sample = world.frame() if record else world.observe()
 
         def channels():
             # Authorized channels are scalars or flat vectors. Keep copies
@@ -115,21 +121,26 @@ class Episodes:
 
         def advance():
             nonlocal sample
-            action = list(policy(channels()))
-            if record:
-                sample.update(obs=channels(), action=action, purpose="evaluation")
-                frames.append(sample)
-                sample = world.step_frame(action)
-                frames[-1]["effective"] = sample["time"]
-            else:
-                sample = world.step(action)
+            if cancel and cancel():
+                raise CancelledError("CPU sampling cancelled")
+            with measure("control_inference"):
+                action = list(policy(channels()))
+            with measure("world_step"):
+                if record:
+                    sample.update(obs=channels(), action=action, purpose="evaluation")
+                    frames.append(sample)
+                    sample = world.step_frame(action)
+                    frames[-1]["effective"] = sample["time"]
+                else:
+                    sample = world.step(action)
             return sample["time"]
 
         steps = rollout(sample["time"], self.timeout, self.limit, advance)
         if record:
             sample.update(obs=channels(), action=None, purpose="evaluation")
             frames.append(sample)
-        score = world.score()
+        with measure("scoring"):
+            score = world.score()
         return {
             "seed": seed,
             "scene": scene,

@@ -237,7 +237,9 @@ def test_training_worker_controls_checkpoints_and_skill(host, qtbot, monkeypatch
     page = host.page
 
     def setup(dialog):
-        updates, batch, seed = dialog.findChildren(QSpinBox)
+        updates, batch, seed = [
+            field for field in dialog.findChildren(QSpinBox) if field.objectName() != "training-workers"
+        ]
         updates.setValue(4)
         batch.setValue(2)
         seed.setValue(7)
@@ -454,7 +456,14 @@ def test_training_parameters_preview_and_formal_pair(host, qtbot, monkeypatch):
 
     def configure(dialog):
         dialog.findChild(QComboBox).setCurrentText("BC")
-        updates, batch, seed = dialog.findChildren(QSpinBox)
+        # This test verifies NumPy checkpoint options. Pin CPU even when
+        # accelerator discovery finishes while the dialog is open.
+        device = dialog.findChild(QComboBox, "training-device")
+        device.setCurrentIndex(device.findData("cpu"))
+        device.activated.emit(device.currentIndex())
+        updates, batch, seed = [
+            field for field in dialog.findChildren(QSpinBox) if field.objectName() != "training-workers"
+        ]
         assert batch.maximum() == batch.value() == 1
         updates.setValue(5)
         seed.setValue(948)
@@ -627,7 +636,9 @@ def test_tensor_job_from_the_training_dialog(host, qtbot):
         picker = dialog.findChild(QComboBox, "training-device")
         qtbot.waitUntil(lambda: picker.findData(target["device"]) >= 0)
         picker.setCurrentIndex(picker.findData(target["device"]))
-        updates, batch, _ = dialog.findChildren(QSpinBox)
+        updates, batch, _ = [
+            field for field in dialog.findChildren(QSpinBox) if field.objectName() != "training-workers"
+        ]
         updates.setValue(2)
         batch.setValue(2)
 

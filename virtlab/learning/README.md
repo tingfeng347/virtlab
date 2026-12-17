@@ -15,6 +15,27 @@ python -m virtlab.learning.verify artifacts/acceptance --replay
 
 命令行未指定设备时和上述整套复现使用 NumPy 与 CPU。桌面新建任务优先选择经过计算验证的 NVIDIA CUDA。使用 PyTorch 设备时，只有 BC 和 PPO 更新在该设备上用 PyTorch float32 计算。抽样、物理、策略重放与正式评分保持在 CPU。用 `python -m virtlab hardware` 检查本机，按[设备适配说明](../../docs/硬件适配.md)运行可选的独立续训实验。
 
+## CPU 采样并发与剖析
+
+PPO 可通过命令行 `train --workers 4`、桌面新建任务的「采样并发」，或 Python API 的 `train(..., workers=4)` 启用独立世界并行采样。默认仍为 `workers=1`，BC 保持串行。并发不改变批量大小、回合数量、策略采样、正式评分或更新轮数；各回合按原索引收集和归约，Worker 数不进入策略与检查点身份。
+
+Python API 的 `profile` 接受 JSON 路径或 `TrainingProfile` 对象，例如：
+
+~~~python
+from virtlab.learning import train
+
+train(
+    "ppo", "artifacts/ppo-parallel", seed=42, iterations=8, workers=4,
+    profile="artifacts/ppo-parallel/profile.json",
+)
+~~~
+
+运行参数另存为 `execution.json`，计时文件与它均不属于确定性训练产物。保持原输入、种子、算法选项和后端时，可用 `resume=True` 更改 Worker 数续训；按位一致的支持范围是同机、同运行时、同后端。检查点仍在完整更新后写入，中途取消会丢弃未完成更新，恢复时重算该轮。
+
+同一用户的采样进程共用 CPU 预算，默认 `min(8, max(1, os.cpu_count() - 2))`，通过环境变量 `VIRTLAB_CPU_BUDGET=1..32` 调整。所有参与进程应设置相同预算；该预算只约束 VirtLab 回合采样，不限制 PyTorch 更新或外部程序。请求的 Worker 数可为 1 至 32，实际并发受预算限制。
+
+固定 1/2/4/8 Worker、冷启动与预热对照使用 `scripts/benchmark_training.py`。完整复现命令、阶段计时口径、正确性证据与剩余验收见[性能与并行仿真实施记录](../../docs/性能与并行仿真实施记录.md)。
+
 ## 算法和边界
 
 - BC 把示范中的控制轨迹分解为沿测得目标连线的位移、三维残差和手指间距，按夹爪闭合与打开时刻对齐，用带动量的梯度下降拟合 201 个时间节点的控制值。轨迹的阶段和运动来自示范。训练读取示范的观测与动作。

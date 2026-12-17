@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import time
+from concurrent.futures import CancelledError
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
@@ -15,6 +19,8 @@ from . import tensor
 from .algorithms import bc_update, encode_demos, explore, ppo_update
 from .episodes import Episodes, reward_weights, training_reward
 from .policy import CHECKPOINT, KNOTS, Policy, load_policy
+from .profiling import TrainingProfile
+from .sampling import EpisodePool, cpu_budget, validate_workers
 from .storage import read, write
 
 DEFAULTS = {
@@ -95,18 +101,23 @@ def _load_latest(checkpoints, training_id):
     return state, policy
 
 
-def _batch_ppo(episodes, policy, rng, options, optimizer, update):
+def _batch_ppo(episodes, policy, rng, options, optimizer, update, profile=None):
     # One latent pair is held for the whole rollout. Keep exploration stable
     # across restarts and taper only by completed updates, not by planned length.
     std = max(0.42, 0.96**policy.iteration)
     samples = explore(policy.weights, std, options["batch_size"], rng)
     rollouts = []
     trial_seeds = rng.integers(0, 2**31, size=(len(samples) + 1) // 2)
-    for i, latent in enumerate(samples):
-        # Pair antithetic samples on the same geometry and detector seed.
-        trial = episodes.run(
-            Policy("ppo", latent), int(trial_seeds[i % len(trial_seeds)]), split="train"
-        )
+    tasks = [
+        (Policy("ppo", latent), int(trial_seeds[i % len(trial_seeds)]))
+        for i, latent in enumerate(samples)
+    ]
+    # Pair antithetic samples on the same geometry and detector seed. The
+    # scheduler never draws random values and returns results by fixed index.
+    measure = profile.measure if profile else lambda _stage: nullcontext()
+    with measure("sampling_wall"):
+        trials = episodes.run_many(tasks, split="train")
+    for trial in trials:
         rollouts.append(
             {
                 "steps": trial["steps"],
@@ -115,11 +126,14 @@ def _batch_ppo(episodes, policy, rng, options, optimizer, update):
             }
         )
     returns = np.array([row["reward"] for row in rollouts])
-    weights, loss = update(policy.weights, std, samples, returns, optimizer, options["learning_rate"])
+    with measure("parameter_update"):
+        weights, loss = update(
+            policy.weights, std, samples, returns, optimizer, options["learning_rate"]
+        )
     return weights, loss, rollouts
 
 
-def train(
+def _train(
     algorithm,
     directory,
     *,
@@ -131,6 +145,9 @@ def train(
     resume=False,
     callback=None,
     options=None,
+    workers=1,
+    profile=None,
+    cancel=None,
 ):
     """Train or continue to an absolute update count, saving before callbacks.
 
@@ -139,6 +156,7 @@ def train(
     middle of an update repeats it deterministically from the previous file.
     """
     options = _options(algorithm, options)
+    measure = profile.measure if profile else lambda _stage: nullcontext()
     iterations = (6 if algorithm == "bc" else 8) if iterations is None else iterations
     if not isinstance(iterations, int) or not 1 <= iterations <= 100_000:
         raise ValueError("Invalid iteration count")
@@ -176,61 +194,157 @@ def train(
         policy.save(root / "initial.json")
 
     device = options.get("device")
+    external = nullcontext()
     if device:
         update = partial(tensor.bc_update if algorithm == "bc" else tensor.ppo_update, device=device)
+        if device.startswith("cuda:"):
+            from .. import compute, cuda_env
+
+            if cuda_env.supported():
+                if not (exe := compute.devices().get("python")):
+                    raise ValueError("No verified CUDA Python environment")
+                external = cuda_env.session(exe)
     else:
         update = bc_update if algorithm == "bc" else ppo_update
-    while policy.iteration < iterations:
-        iteration = policy.iteration + 1
-        if algorithm == "bc":
-            size = min(options["batch_size"], len(targets))
-            batch = rng.choice(len(targets), size, replace=False)
-            weights, loss = update(policy.weights, targets[batch], optimizer, options["learning_rate"])
-            steps += size * KNOTS
-        else:
-            weights, loss, rollouts = _batch_ppo(episodes, policy, rng, options, optimizer, update)
-            steps += sum(row["steps"] for row in rollouts)
-        policy = Policy(algorithm, weights, duration, iteration, training_id)
-        if algorithm == "bc":
-            trial = episodes.run(policy, int(rng.integers(2**31)), split="train")
-            rollouts = [
-                {
-                    "reward": training_reward(trial["score"], reward_weights()),
-                    "success": trial["success"],
-                }
-            ]
+    pool = EpisodePool(episodes, workers if algorithm == "ppo" else 1, profile=profile, cancel=cancel)
+    write(
+        root / "execution.json",
+        {
+            "schema": "virtlab.training-execution.v1",
+            "requested_workers": workers,
+            "effective_workers": pool.workers,
+            "cpu_sampling_budget": pool.slots.capacity,
+            "device": options.get("device", "cpu"),
+            "shared_budget": "per-user OS file locks; sampling only",
+            "thread_environment": {
+                key: os.environ.get(key)
+                for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+            },
+        },
+    )
+    with pool, external as client:
+        if client is not None:
+            from .. import compute
 
-        relative = f"checkpoints/step_{iteration:06d}.json"
-        metrics = {
-            "algorithm": algorithm,
-            "iteration": iteration,
-            "iterations": iterations,
-            "steps": steps,
-            "step_unit": "samples" if algorithm == "bc" else "controls",
-            "reward": float(np.mean([row["reward"] for row in rollouts])),
-            "success_rate": float(np.mean([row["success"] for row in rollouts])),
-            "episodes": len(rollouts),
-            "loss": loss,
-            "checkpoint": relative,
-            "policy_sha256": policy.sha256,
-        }
-        if device:
-            metrics["device"] = device
-        if algorithm == "ppo":
-            metrics["rollouts"] = rollouts
-        state = {
-            "format": CHECKPOINT,
-            "policy": policy.as_dict(),
-            "optimizer": optimizer,
-            "rng": rng.bit_generator.state,
-            "metrics": metrics,
-            "options": options,
-            "seed": seed,
-        }
-        if isinstance(identity, dict):
-            state["bc_input_schema"] = identity["schema"]
-        write(root / relative, {**state, "digest": digest(state)})
-        policy.save(root / "policy.json")
-        if callback and callback(metrics.copy()) is False:
-            break
+            pinned = compute.select(device)
+            if (client.version, client.runtime) != (pinned["torch"], pinned["runtime"]):
+                raise ValueError("CUDA runtime changed after device validation")
+            update = partial(client.update, algorithm, device=device)
+        while policy.iteration < iterations:
+            if pool.cancelled():
+                raise CancelledError("CPU sampling cancelled")
+            started = time.perf_counter() if profile else None
+            iteration = policy.iteration + 1
+            if algorithm == "bc":
+                size = min(options["batch_size"], len(targets))
+                batch = rng.choice(len(targets), size, replace=False)
+                with measure("parameter_update"):
+                    weights, loss = update(
+                        policy.weights, targets[batch], optimizer, options["learning_rate"]
+                    )
+                steps += size * KNOTS
+            else:
+                weights, loss, rollouts = _batch_ppo(
+                    pool, policy, rng, options, optimizer, update, profile
+                )
+                steps += sum(row["steps"] for row in rollouts)
+            policy = Policy(algorithm, weights, duration, iteration, training_id)
+            if algorithm == "bc":
+                with measure("sampling_wall"):
+                    trial = pool.run(policy, int(rng.integers(2**31)), split="train")
+                rollouts = [
+                    {
+                        "reward": training_reward(trial["score"], reward_weights()),
+                        "success": trial["success"],
+                    }
+                ]
+
+            relative = f"checkpoints/step_{iteration:06d}.json"
+            metrics = {
+                "algorithm": algorithm,
+                "iteration": iteration,
+                "iterations": iterations,
+                "steps": steps,
+                "step_unit": "samples" if algorithm == "bc" else "controls",
+                "reward": float(np.mean([row["reward"] for row in rollouts])),
+                "success_rate": float(np.mean([row["success"] for row in rollouts])),
+                "episodes": len(rollouts),
+                "loss": loss,
+                "checkpoint": relative,
+                "policy_sha256": policy.sha256,
+            }
+            if device:
+                metrics["device"] = device
+            if algorithm == "ppo":
+                metrics["rollouts"] = rollouts
+            state = {
+                "format": CHECKPOINT,
+                "policy": policy.as_dict(),
+                "optimizer": optimizer,
+                "rng": rng.bit_generator.state,
+                "metrics": metrics,
+                "options": options,
+                "seed": seed,
+            }
+            if isinstance(identity, dict):
+                state["bc_input_schema"] = identity["schema"]
+            if pool.cancelled():
+                raise CancelledError("CPU sampling cancelled")
+            with measure("checkpoint_write"):
+                write(root / relative, {**state, "digest": digest(state)})
+                policy.save(root / "policy.json")
+            if profile:
+                profile.completed_update(iteration, time.perf_counter() - started)
+            if callback and callback(metrics.copy()) is False:
+                break
     return metrics
+
+
+def train(
+    algorithm,
+    directory,
+    *,
+    scene=None,
+    config=None,
+    demos=None,
+    seed=0,
+    iterations=None,
+    resume=False,
+    callback=None,
+    options=None,
+    workers=1,
+    profile=None,
+    cancel=None,
+):
+    """Train with optional CPU execution concurrency, independently of sample count.
+
+    Worker count and timing never enter policy/checkpoint identity. ``profile``
+    is a JSON path or TrainingProfile. A thread-safe ``cancel`` callable aborts
+    the incomplete update; resuming repeats it from the last full checkpoint.
+    Pause callbacks retain their existing completed-update semantics.
+    """
+    validate_workers(workers)
+    cpu_budget()
+    destination = None if isinstance(profile, TrainingProfile) else profile
+    profiler = (
+        profile if isinstance(profile, TrainingProfile) else (TrainingProfile() if profile else None)
+    )
+    try:
+        return _train(
+            algorithm,
+            directory,
+            scene=scene,
+            config=config,
+            demos=demos,
+            seed=seed,
+            iterations=iterations,
+            resume=resume,
+            callback=callback,
+            options=options,
+            workers=workers,
+            profile=profiler,
+            cancel=cancel,
+        )
+    finally:
+        if destination:
+            profiler.save(destination, requested_workers=workers)
