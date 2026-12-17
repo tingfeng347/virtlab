@@ -22,11 +22,12 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import __version__
+from .. import __version__, cuda_env
 from .common import icon, line, mix, panel, theme
 from .prefs_defaults import defaults
 from .prefs_pages import AdvancedPages
@@ -48,7 +49,9 @@ CATEGORIES = {
     "appearance": ("monitor", "外观", "Appearance"),
     "shortcuts": ("keyboard", "快捷键", "Shortcuts"),
     "simulation": ("flask-conical", "仿真", "Simulation"),
-    "rendering": ("layers", "渲染", "Rendering"),
+    "rendering": ("layers", "渲染与计算", "GPU & display")
+    if cuda_env.supported()
+    else ("layers", "渲染", "Rendering"),
     "agent": ("cpu", "Agent", "Agent"),
     "plugins": ("puzzle", "插件", "Plugins"),
     "about": ("info", "关于", "About"),
@@ -92,6 +95,26 @@ class _Number(QDoubleSpinBox):
             super().wheelEvent(event)
         else:
             event.ignore()
+
+
+class _DeviceLabel(QLabel):
+    """Expose full driver information without widening a compact sheet."""
+
+    def __init__(self, text, name, *, small=False):
+        super().__init__(text)
+        self.full_text = text
+        self.setObjectName(name)
+        self.setAccessibleName(text)
+        self.setToolTip(text)
+        self.setFixedHeight(18)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setMinimumWidth(0)
+        if small:
+            self.setStyleSheet("font-size:12px")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setText(self.fontMetrics().elidedText(self.full_text, Qt.ElideRight, self.width()))
 
 
 def _folder(value):
@@ -654,10 +677,33 @@ class Settings(QDialog, AdvancedPages):
         from ..graphics import current
 
         t = self.t
-        self.group(t("视口", "Viewport"))
+        self.group(t("视口", "Viewport"), height=36)
         column = t(166, 194)
+        context = current()
+        info, details = panel(gap=0)
+        info.setObjectName("device")
+        if context["available"]:
+            renderer = context["renderer"]
+            driver = f"{context['vendor']} · OpenGL {context['version']}"
+            sampling = t(
+                f"当前请求 {context['requested_msaa']}× · 实际 {context['msaa']}× MSAA",
+                f"Active request {context['requested_msaa']}× · actual {context['msaa']}× MSAA",
+            )
+            if context["software"]:
+                renderer += t(" · 软件渲染", " · Software rendering")
+            info.setToolTip(f"{driver}\n{context['backend'].upper()} · {sampling}")
+        else:
+            renderer = t("尚未创建视口", "No active viewport")
+            driver = t("OpenGL 设备由系统选择", "OpenGL device selected by the system")
+            sampling = t("当前实际采样 —", "Active samples —")
+        for text, name, small in (
+            (renderer, "renderDevice", False),
+            (driver, "renderDriver", True),
+            (sampling, "renderSamples", True),
+        ):
+            details.addWidget(_DeviceLabel(text, name, small=small))
+        self.row(t("显示设备", "Display device"), info, height=68, column=column)
         for key, label, items in (
-            ("device", t("当前设备", "Device"), [("auto", t("自动", "Auto"))]),
             (
                 "quality",
                 t("视口画质", "Quality"),
@@ -675,27 +721,61 @@ class Settings(QDialog, AdvancedPages):
             ),
         ):
             field = self.combo(key, items)
-            if key == "device":
-                context = current()
-                detail = t("由系统选择 OpenGL 设备。", "OpenGL device selected by the system.")
-                if context["available"]:
-                    detail = (
-                        f"{context['renderer']} · OpenGL {context['version']}\n"
-                        f"{context['backend'].upper()} · {context['msaa']}× MSAA"
-                    )
-                    if context["software"]:
-                        detail += t(" · 软件渲染", " · Software rendering")
-                field.setToolTip(detail)
-            self.row(label, field, height=48, column=column)
-        self.form.addSpacing(10)
-        self.group(t("显示选项", "Display"))
+            self.row(label, field, height=44, column=column)
+        explanation, row = panel(horizontal=True, gap=5)
+        explanation.setFixedHeight(26)
+        note = _DeviceLabel(
+            t("训练设备在训练对话框中单独选择", "Training device is chosen in the training dialog"),
+            "renderTrainingNote",
+            small=True,
+        )
+        row.addWidget(note, 1)
+        if cuda_env.supported():
+            from .cuda_setup import configure, watch_device
+
+            refresh = watch_device(note, t)
+
+            def setup():
+                if configure(self, t):
+                    refresh()
+
+            row.addWidget(
+                self.button(t("配置 CUDA…", "Set up CUDA…"), setup, t(118, 142), 24, "cuda-setup")
+            )
+        row.addWidget(
+            self.button(
+                t("设备说明", "Device help"),
+                self._render_device_help,
+                t(76, 104),
+                24,
+                "renderDeviceHelp",
+            )
+        )
+        self.form.addWidget(explanation)
+        self.group(t("显示选项", "Display"), height=36)
         for key, zh, en in (
             ("vsync", "垂直同步", "Vertical sync"),
             ("shadows", "阴影", "Shadows"),
             ("ao", "环境光遮蔽", "Ambient occlusion"),
             ("grid", "显示网格", "Show grid"),
         ):
-            self.row(t(zh, en), self.toggle(key), height=46, column=column)
+            self.row(t(zh, en), self.toggle(key), height=42, column=column)
+
+    def _render_device_help(self):
+        detail = self.t(
+            "显示设备由系统在创建 OpenGL 上下文时选择。训练设备在训练对话框中单独配置；选择 CUDA 训练不会切换已经创建的视口。",
+            "The system selects the display device when creating the OpenGL context. Choose the training device separately in the training dialog. Selecting CUDA for training does not switch an existing viewport.",
+        )
+        if platform.system() == "Windows":
+            detail += self.t(
+                "\n\nWindows：设置 → 系统 → 显示 → 图形，为当前 VirtLab.exe 或源码使用的 python.exe 选择图形偏好。源码、轻量版与 CUDA 版的可执行文件需要分别设置。完全退出后重新启动，再回到此页核对实际渲染器。系统偏好是否生效，以这里的实际设备为准。",
+                "\n\nWindows: Settings → System → Display → Graphics. Set the graphics preference for the current VirtLab.exe or the python.exe used for source runs. Configure source, lightweight and CUDA executables separately. Fully exit and restart the application, then check the actual renderer here. The measured device confirms whether the system preference took effect.",
+            )
+        detail += self.t(
+            "\n\n关闭阴影可减少显示负载；此项不会更改标定相机、观测或正式评测。",
+            "\n\nDisabling shadows reduces display work. Calibrated cameras, observations and formal evaluation retain their own settings.",
+        )
+        QMessageBox.information(self, self.t("显示与训练设备", "Display and training devices"), detail)
 
     def _about(self):
         t = self.t

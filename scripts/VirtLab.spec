@@ -24,6 +24,7 @@ binaries += [
     if f.suffix in (".dylib", ".dll") or ".so" in f.name
 ]
 data = [
+    (str(root / "virtlab" / "learning" / "tensor.py"), "virtlab/learning"),
     (str(root / "virtlab" / "models"), "virtlab/models"),
     (str(desktop / "thumbs"), "virtlab/desktop/thumbs"),
     (str(build / "NOTICE.txt"), "virtlab/desktop"),

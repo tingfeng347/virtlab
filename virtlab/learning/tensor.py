@@ -89,3 +89,39 @@ def ppo_update(mean, std, samples, returns, optimizer, lr, *, device):
     loss = -objective.mean().item()
     optimizer.update(m=m.cpu().tolist(), v=v.cpu().tolist(), step=step)
     return current.cpu().numpy(), loss
+
+
+def _serve():
+    """Private, data-only optimizer protocol for the optional Windows environment."""
+    import json
+    import site
+    import sys
+
+    # Isolated mode ignores PYTHONPATH and the working directory. Standalone
+    # Python installs can still have packages installed with pip --user.
+    if sys.prefix == sys.base_prefix:
+        site.addsitedir(site.getusersitepackages())
+    try:
+        import torch
+    except (ImportError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}), flush=True)
+        return
+
+    cards = []
+    if torch.version.cuda and not torch.version.hip and torch.cuda.is_available():
+        for i in range(torch.cuda.device_count()):
+            cards.append(torch.cuda.get_device_name(i))
+    print(json.dumps([torch.__version__, torch.version.cuda, cards]), flush=True)
+    for line in sys.stdin:
+        try:
+            algorithm, args, optimizer, rate, device = json.loads(line)
+            update = {"bc": bc_update, "ppo": ppo_update}[algorithm]
+            weights, loss = update(*args, optimizer, rate, device=device)
+            response = json.dumps([weights.tolist(), loss, optimizer], allow_nan=False)
+        except Exception as exc:
+            response = json.dumps({"error": str(exc)[:500]})
+        print(response, flush=True)
+
+
+if __name__ == "__main__":
+    _serve()
